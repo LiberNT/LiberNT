@@ -27,6 +27,67 @@ FN_GetFinalPathNameByHandleW* pGetFinalPathNameByHandleW = NULL;
 #define FILE_NAME_NORMALIZED 0x0
 #define FILE_NAME_OPENED 0x8
 
+static void Test_Ansi(HANDLE hFile)
+{
+    typedef DWORD (WINAPI *QUERY_PATH_A)(HANDLE, LPSTR, DWORD, DWORD);
+    static const DWORD Flags[] = { VOLUME_NAME_NONE, VOLUME_NAME_NT };
+    HMODULE Kernel32 = GetModuleHandleW(L"kernel32.dll");
+    QUERY_PATH_A QueryA = (QUERY_PATH_A)GetProcAddress(Kernel32, "GetFinalPathNameByHandleA");
+    WCHAR Wide[2 * MAX_PATH];
+    CHAR Expected[4 * ARRAYSIZE(Wide)], Buffer[sizeof(Expected) + 1];
+    DWORD Result, Error, i;
+    int Bytes;
+
+    if (!QueryA)
+    {
+        skip("GetFinalPathNameByHandleA unavailable\n");
+        return;
+    }
+
+    for (i = 0; i < ARRAYSIZE(Flags); ++i)
+    {
+        Result = pGetFinalPathNameByHandleW(hFile, Wide, ARRAYSIZE(Wide), Flags[i]);
+        ok(Result && Result < ARRAYSIZE(Wide), "Flags %lu: wide length %lu\n", Flags[i], Result);
+        if (!Result || Result >= ARRAYSIZE(Wide))
+            continue;
+
+        Bytes = WideCharToMultiByte(CP_ACP, 0, Wide, Result + 1, Expected, sizeof(Expected), NULL, NULL);
+        ok(Bytes > 1, "Flags %lu: conversion failed with %lu\n", Flags[i], GetLastError());
+        if (Bytes <= 1)
+            continue;
+
+        SetLastError(0xdeadbeef);
+        Result = QueryA(hFile, NULL, 0, Flags[i]);
+        Error = GetLastError();
+        ok_eq_ulong(Result, (DWORD)Bytes - 1);
+        ok_eq_ulong(Error, 0xdeadbeef);
+
+        memset(Buffer, 0xCC, sizeof(Buffer));
+        SetLastError(0xdeadbeef);
+        Result = QueryA(hFile, Buffer, Bytes - 1, Flags[i]);
+        Error = GetLastError();
+        ok_eq_ulong(Result, (DWORD)Bytes - 1);
+        ok_eq_ulong(Error, 0xdeadbeef);
+        ok_eq_int((BYTE)Buffer[0], 0xCC);
+        ok_eq_int((BYTE)Buffer[Bytes - 1], 0xCC);
+
+        memset(Buffer, 0xCC, sizeof(Buffer));
+        SetLastError(0xdeadbeef);
+        Result = QueryA(hFile, Buffer, Bytes, Flags[i]);
+        Error = GetLastError();
+        ok_eq_ulong(Result, (DWORD)Bytes - 1);
+        ok_eq_ulong(Error, 0xdeadbeef);
+        ok(!memcmp(Buffer, Expected, Bytes), "Flags %lu: wrong ANSI path\n", Flags[i]);
+        ok_eq_int((BYTE)Buffer[Bytes], 0xCC);
+    }
+
+    SetLastError(0xdeadbeef);
+    Result = QueryA(hFile, Buffer, sizeof(Buffer), VOLUME_NAME_NT | VOLUME_NAME_NONE);
+    Error = GetLastError();
+    ok_eq_ulong(Result, 0);
+    ok_eq_ulong(Error, ERROR_INVALID_PARAMETER);
+}
+
 static void Test_File(void)
 {
     WCHAR FilePath[MAX_PATH];
@@ -62,6 +123,8 @@ static void Test_File(void)
         skip("File '%S': Opening failed\n", FilePath);
         return;
     }
+
+    Test_Ansi(hFile);
 
     /* Expected string for VOLUME_NAME_DOS:
        L"\\\\?\\C:\\ReactOS\\bin\\kernel32_apitest.exe" */
@@ -441,6 +504,74 @@ static void Test_Other(void)
 }
 
 
+static void Test_AnsiOemMode(void)
+{
+    static const DWORD Flags[] = { VOLUME_NAME_NONE, VOLUME_NAME_NT };
+    WCHAR Path[MAX_PATH], Wide[2 * MAX_PATH];
+    CHAR Ansi[4 * ARRAYSIZE(Wide)], Oem[sizeof(Ansi)], Buffer[sizeof(Ansi) + 1];
+    DWORD Length, Error, i, Result;
+    HANDLE File;
+    BOOL WasAnsi;
+    int Bytes, OemBytes;
+
+    Length = GetTempPathW(ARRAYSIZE(Path), Path);
+    if (!Length || Length >= ARRAYSIZE(Path) ||
+        FAILED(StringCchPrintfW(Path + Length, ARRAYSIZE(Path) - Length,
+                                L"LntPath-%lu-\x00C4.tmp", GetCurrentProcessId())))
+    {
+        skip("No temporary path for ANSI query\n");
+        return;
+    }
+    File = CreateFileW(Path, GENERIC_READ, FILE_SHARE_READ, NULL, CREATE_NEW, FILE_FLAG_DELETE_ON_CLOSE, NULL);
+    if (File == INVALID_HANDLE_VALUE)
+    {
+        skip("Creating the test file failed: %lu\n", GetLastError());
+        return;
+    }
+
+    WasAnsi = AreFileApisANSI();
+    SetFileApisToOEM();
+    ok(!AreFileApisANSI(), "Failed to select OEM mode\n");
+    for (i = 0; i < ARRAYSIZE(Flags); ++i)
+    {
+        Length = pGetFinalPathNameByHandleW(File, Wide, ARRAYSIZE(Wide), Flags[i]);
+        ok(Length && Length < ARRAYSIZE(Wide), "Flags %lu: wide length %lu\n", Flags[i], Length);
+        if (!Length || Length >= ARRAYSIZE(Wide))
+            continue;
+
+        Bytes = WideCharToMultiByte(CP_ACP, 0, Wide, -1, Ansi, sizeof(Ansi), NULL, NULL);
+        OemBytes = WideCharToMultiByte(CP_OEMCP, 0, Wide, -1, Oem, sizeof(Oem), NULL, NULL);
+        ok(Bytes > 1 && OemBytes > 1, "Flags %lu: conversion failed\n", Flags[i]);
+        if (Bytes <= 1 || OemBytes <= 1)
+            continue;
+        if (Bytes == OemBytes && !memcmp(Ansi, Oem, Bytes))
+        {
+            skip("Flags %lu: ANSI and OEM paths are identical\n", Flags[i]);
+            continue;
+        }
+
+        memset(Buffer, 0xcc, sizeof(Buffer));
+        SetLastError(0xdeadbeef);
+        Result = GetFinalPathNameByHandleA(File, Buffer, Bytes - 1, Flags[i]);
+        Error = GetLastError();
+        ok_eq_ulong(Result, (DWORD)Bytes - 1);
+        ok_eq_ulong(Error, 0xdeadbeef);
+        ok_eq_int((BYTE)Buffer[0], 0xcc);
+
+        SetLastError(0xdeadbeef);
+        Result = GetFinalPathNameByHandleA(File, Buffer, Bytes, Flags[i]);
+        Error = GetLastError();
+        ok_eq_ulong(Result, (DWORD)Bytes - 1);
+        ok_eq_ulong(Error, 0xdeadbeef);
+        ok(!memcmp(Buffer, Ansi, Bytes), "Flags %lu: wrong ANSI path\n", Flags[i]);
+        ok_eq_int((BYTE)Buffer[Bytes], 0xcc);
+    }
+    if (WasAnsi)
+        SetFileApisToANSI();
+    ok(AreFileApisANSI() == WasAnsi, "File API mode changed\n");
+    CloseHandle(File);
+}
+
 START_TEST(GetFinalPathNameByHandle)
 {
     HMODULE hmodKernel32 = GetModuleHandleW(L"kernel32.dll");
@@ -453,6 +584,7 @@ START_TEST(GetFinalPathNameByHandle)
     }
 
     Test_File();
+    Test_AnsiOemMode();
     Test_NetworkShare();
     Test_Other();
 }

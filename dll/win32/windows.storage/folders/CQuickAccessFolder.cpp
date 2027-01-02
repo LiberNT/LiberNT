@@ -320,10 +320,10 @@ ResolvePinTarget(IShellItem *Item, PIDLIST_ABSOLUTE *Pidl)
 }
 
 static HRESULT
-QuickAccessInsertPins(IShellItemArray *Items, PCWSTR Before)
+QuickAccessInsertPins(IShellItemArray *Items, PCWSTR AnchorName, bool After, bool Move)
 {
     CComHeapPtr<ITEMIDLIST> Anchor;
-    HRESULT hr = SHParseDisplayName(Before, NULL, &Anchor, 0, NULL);
+    HRESULT hr = SHParseDisplayName(AnchorName, NULL, &Anchor, 0, NULL);
     if (FAILED(hr))
         return hr;
 
@@ -340,11 +340,15 @@ QuickAccessInsertPins(IShellItemArray *Items, PCWSTR Before)
     int Index = Pins.Find(Anchor);
     if (Index < 0)
         return HRESULT_FROM_WIN32(ERROR_NOT_FOUND);
+    if (After)
+        ++Index;
 
     DWORD Count;
     hr = Items->GetCount(&Count);
     if (FAILED(hr))
         return hr;
+    if (Move && Count != 1)
+        return E_INVALIDARG;
     bool Changed = false;
     for (DWORD i = 0; i < Count; ++i)
     {
@@ -362,17 +366,32 @@ QuickAccessInsertPins(IShellItemArray *Items, PCWSTR Before)
         hr = ResolvePinTarget(Item, &Pidl);
         if (FAILED(hr))
             return hr;
-        if (Pins.Find(Pidl) >= 0)
-            continue;
-        hr = Pins.Add(Pidl.Detach());
-        if (FAILED(hr))
-            return hr;
+        int From = Pins.Find(Pidl);
+        if (Move)
+        {
+            /* Resolve both ends in the same store snapshot. A stale drag must never repin a folder. */
+            if (From < 0)
+                return HRESULT_FROM_WIN32(ERROR_NOT_FOUND);
+            if (From < Index)
+                --Index;
+            if (From == Index)
+                return S_FALSE;
+        }
+        else
+        {
+            if (From >= 0)
+                continue;
+            hr = Pins.Add(Pidl.Detach());
+            if (FAILED(hr))
+                return hr;
+            From = Pins.m_Pins.GetSize() - 1;
+        }
 
-        int Last = Pins.m_Pins.GetSize() - 1;
-        PIDLIST_ABSOLUTE Added = Pins.m_Pins[Last];
-        for (; Last > Index; --Last)
-            Pins.m_Pins[Last] = Pins.m_Pins[Last - 1];
-        Pins.m_Pins[Index++] = Added;
+        PIDLIST_ABSOLUTE Pin = Pins.m_Pins[From];
+        int Step = From < Index ? 1 : -1;
+        for (; From != Index; From += Step)
+            Pins.m_Pins[From] = Pins.m_Pins[From + Step];
+        Pins.m_Pins[Index++] = Pin;
         Changed = true;
     }
 
@@ -745,10 +764,27 @@ STDMETHODIMP CFrequentCommand::SetKeyState(DWORD grfKeyState)
 
 STDMETHODIMP CFrequentCommand::SetParameters(LPCWSTR pszParameters)
 {
-    m_PinBefore.Free();
-    const WCHAR Prefix[] = L"/insert-before ";
-    if (!m_UnpinOnly && pszParameters && !wcsncmp(pszParameters, Prefix, _countof(Prefix) - 1))
-        return SHStrDupW(pszParameters + _countof(Prefix) - 1, &m_PinBefore);
+    static const struct { PCWSTR Prefix; bool Move; bool After; } Actions[] =
+    {
+        { L"/insert-before ", false, false },
+        { L"/insert-after ", false, true },
+        { L"/move-before ", true, false },
+        { L"/move-after ", true, true }
+    };
+
+    m_PinAnchor.Free();
+    if (m_UnpinOnly || !pszParameters)
+        return S_OK;
+    for (const auto &Action : Actions)
+    {
+        size_t Length = wcslen(Action.Prefix);
+        if (!wcsncmp(pszParameters, Action.Prefix, Length))
+        {
+            m_MovePin = Action.Move;
+            m_AfterPin = Action.After;
+            return pszParameters[Length] ? SHStrDupW(pszParameters + Length, &m_PinAnchor) : E_INVALIDARG;
+        }
+    }
     return S_OK;
 }
 
@@ -779,8 +815,8 @@ STDMETHODIMP CFrequentCommand::Execute()
 
     if (!m_Selection)
         return E_UNEXPECTED;
-    if (m_PinBefore)
-        return QuickAccessInsertPins(m_Selection, m_PinBefore);
+    if (m_PinAnchor)
+        return QuickAccessInsertPins(m_Selection, m_PinAnchor, m_AfterPin, m_MovePin);
     hr = m_Selection->GetCount(&Count);
     for (DWORD i = 0; SUCCEEDED(hr) && i < Count; i++)
     {

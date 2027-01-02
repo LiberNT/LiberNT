@@ -52,11 +52,17 @@ int main(void)
 
     /* emulated thread, expansion index: the x86 block holds a 32-bit pointer to its expansion cells */
     Reset((LONG)FIELD_OFFSET(__typeof__(Block), Teb32));
+#ifndef __APPLE__
     HOST_CHECK((ULONG_PTR)Expansion32 < 0x100000000ULL);
-    Block.Teb32.TlsExpansionSlots = (ULONG)(ULONG_PTR)Expansion32;
-    Expansion32[3] = 0x3333;
-    HOST_CHECK(PspZeroTebTlsCell(&Block.Teb, TRUE, TLS_MINIMUM_AVAILABLE + 3) == STATUS_SUCCESS);
-    HOST_CHECK(Expansion32[3] == 0 && Block.Teb32.TlsSlots[3] == 0 && Block.Teb.TlsSlots[10] == NATIVE);
+#endif
+    /* macOS maps nothing that a 32-bit pointer reaches */
+    if ((ULONG_PTR)Expansion32 < 0x100000000ULL)
+    {
+        Block.Teb32.TlsExpansionSlots = (ULONG)(ULONG_PTR)Expansion32;
+        Expansion32[3] = 0x3333;
+        HOST_CHECK(PspZeroTebTlsCell(&Block.Teb, TRUE, TLS_MINIMUM_AVAILABLE + 3) == STATUS_SUCCESS);
+        HOST_CHECK(Expansion32[3] == 0 && Block.Teb32.TlsSlots[3] == 0 && Block.Teb.TlsSlots[10] == NATIVE);
+    }
 
     /* The process cleared its own offset: the x86 block cannot be found, and the native cell is not its code's */
     Reset(0);

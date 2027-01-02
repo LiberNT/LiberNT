@@ -1,0 +1,74 @@
+/*
+ * PROJECT:     LiberNT user32
+ * LICENSE:     LGPL-2.1-or-later (https://spdx.org/licenses/LGPL-2.1-or-later)
+ * PURPOSE:     nl-NL resources, from the translations of Wine
+ * COPYRIGHT:   Copyright the authors of the Wine nl.po translation
+ */
+
+LANGUAGE LANG_DUTCH, SUBLANG_NEUTRAL
+
+SYSMENU MENU
+{
+    MENUITEM "&Herstellen", 61728
+    MENUITEM "Ve&rplaatsen", 61456
+    MENUITEM "&Grootte", 61440
+    MENUITEM "Mi&nimaliseren", 61472
+    MENUITEM "Ma&ximaliseren", 61488
+    MENUITEM SEPARATOR
+    MENUITEM "&Sluiten\tAlt+F4", 61536
+}
+
+SYSMENUMDI MENU
+{
+    MENUITEM "&Herstellen", 61728
+    MENUITEM "Ve&rplaatsen", 61456
+    MENUITEM "&Grootte", 61440
+    MENUITEM "Mi&nimaliseren", 61472
+    MENUITEM "Ma&ximaliseren", 61488
+    MENUITEM SEPARATOR
+    MENUITEM "&Sluiten\tCtrl+F4", 61536
+    MENUITEM SEPARATOR
+    MENUITEM "Volgende\tCtrl+F6", 61504
+}
+
+EDITMENU MENU
+{
+    POPUP ""
+    BEGIN
+        MENUITEM "&Ongedaan maken", EM_UNDO
+        MENUITEM SEPARATOR
+        MENUITEM "K&nippen", WM_CUT
+        MENUITEM "&Kopiëren", WM_COPY
+        MENUITEM "&Plakken", WM_PASTE
+        MENUITEM "Ver&wijderen", WM_CLEAR
+        MENUITEM SEPARATOR
+        MENUITEM "&Alles selecteren", EM_SETSEL
+    END
+}
+
+STRINGTABLE
+{
+    IDS_ERROR "Fout"
+    IDS_MDI_MOREWINDOWS "Ov&erige vensters..."
+    IDS_STRING_OK, "OK"
+    IDS_STRING_CANCEL, "Annuleren"
+    IDS_STRING_ABORT, "A&fbreken"
+    IDS_STRING_RETRY, "O&pnieuw"
+    IDS_STRING_IGNORE, "N&egeren"
+    IDS_STRING_YES, "&Ja"
+    IDS_STRING_NO, "&Nee"
+    IDS_STRING_CLOSE, "&Afsluiten"
+    IDS_STRING_HELP, "Help"
+    IDS_STRING_TRYAGAIN, "P&robeer opnieuw"
+    IDS_STRING_CONTINUE, "&Verder"
+}
+
+MDI_MOREWINDOWS DIALOG 20, 20, 232, 122
+STYLE DS_MODALFRAME | WS_POPUP | WS_CAPTION | WS_SYSMENU
+CAPTION "Venster selecteren"
+FONT 8, "MS Shell Dlg"
+BEGIN
+    LISTBOX         MDI_IDC_LISTBOX, 5, 7, 222, 90, WS_VSCROLL | WS_HSCROLL /* defined in mdi.h */
+    DEFPUSHBUTTON   "OK", IDOK, 75, 100, 35, 14
+    PUSHBUTTON      "Annuleren", IDCANCEL, 120, 100, 35, 14
+END

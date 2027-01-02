@@ -33,7 +33,7 @@ target_link_libraries(rpi5vc4 displib libcntpr)
 # make this binary less Win11-portable, not more.
 add_importlibs(rpi5vc4 ntoskrnl hal)
 add_pch(rpi5vc4 rpi5vc4.h "${SOURCE}")
-add_cd_file(TARGET rpi5vc4 DESTINATION reactos/system32/drivers FOR all)
+add_cd_file(TARGET rpi5vc4 DESTINATION libernt/system32/drivers FOR all)
 set(RPI5VC4_OPENGL_ICD rpi5vc4ogl.dll)
 if(TARGET mesa_gallium AND NOT RPI5VC4_MESA_V3D_ICD)
     set(RPI5VC4_OPENGL_ICD mesa_gallium.dll)

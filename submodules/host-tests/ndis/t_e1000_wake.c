@@ -54,7 +54,7 @@ static VOID CheckReceive(VOID)
                    *At(E1000_REG_RDBAH), *At(E1000_REG_RDBAL), *At(E1000_REG_RDLEN));
     HOST_CHECK_MSG(*At(E1000_REG_RDH) == Queue->Head && *At(E1000_REG_RDT) == Queue->Tail, "the device has %u to %u, the driver %u to %u",
                    *At(E1000_REG_RDH), *At(E1000_REG_RDT), (unsigned)Queue->Head, (unsigned)Queue->Tail);
-    HOST_CHECK(Adapter.IsIgc || Queue->CleanedCount == 0);
+    HOST_CHECK(Queue->CleanedCount == 0);
     for (Index = *At(E1000_REG_RDH); Index != *At(E1000_REG_RDT) && Index < RING; Index = (Index + 1) % RING)
     {
         const E1000_ADV_RECEIVE_DESCRIPTOR *Advanced = (const VOID *)&RxRing[Index];
@@ -77,9 +77,49 @@ static VOID CheckTransmit(VOID)
                    *At(E1000_REG_TDH), *At(E1000_REG_TDT), (unsigned)Queue->Head, (unsigned)Queue->Tail);
 }
 
+/* 82576 manual, 8.10.10 and 8.12.13: the enable bit remains zero while the receiver or the transmitter is off */
+static BOOLEAN QueueRuns(ULONG Queue, ULONG Engine, ULONG EngineOn)
+{
+    return (*At(Queue) & E1000_IGC_DCTL_ENABLE) && (*At(Engine) & EngineOn);
+}
+
+static BOOLEAN ReceiveRuns(VOID)
+{
+    return QueueRuns(E1000_REG_IGC_RXDCTL, E1000_REG_RCTL, E1000_RCTL_EN);
+}
+
+static BOOLEAN TransmitRuns(VOID)
+{
+    return QueueRuns(E1000_REG_TXDCTL, E1000_REG_TCTL, E1000_TCTL_EN);
+}
+
 static ULONG ReadRegister(volatile ULONG *Register)
 {
+    ULONG Offset = (ULONG)((PUCHAR)Register - Registers);
+
+    if (Adapter.IsIgb && ((Offset == E1000_REG_IGC_RXDCTL && !ReceiveRuns()) || (Offset == E1000_REG_TXDCTL && !TransmitRuns())))
+        return *Register & ~E1000_IGC_DCTL_ENABLE;
     return *Register;
+}
+
+/* What a queue of these devices may own when it starts: nothing yet, or what the driver gave it */
+static VOID CheckQueueStart(BOOLEAN Ring, ULONG Head, ULONG Tail, ULONG DriverHead, ULONG DriverTail)
+{
+    HOST_CHECK(Ring);
+    HOST_CHECK_MSG(Head == Tail || (Head == DriverHead && Tail == DriverTail), "the queue starts with %u to %u, the driver has %u to %u",
+                   (unsigned)Head, (unsigned)Tail, (unsigned)DriverHead, (unsigned)DriverTail);
+}
+
+static VOID CheckReceiveStart(VOID)
+{
+    CheckQueueStart(RingIs(E1000_REG_RDBAL, E1000_REG_RDBAH, E1000_REG_RDLEN, RX_RING_ADDRESS), *At(E1000_REG_RDH), *At(E1000_REG_RDT),
+                    Adapter.RxQueues[0].Head, Adapter.RxQueues[0].Tail);
+}
+
+static VOID CheckTransmitStart(VOID)
+{
+    CheckQueueStart(RingIs(E1000_REG_TDBAL, E1000_REG_TDBAH, E1000_REG_TDLEN, TX_RING_ADDRESS), *At(E1000_REG_TDH), *At(E1000_REG_TDT),
+                    Adapter.TxQueues[0].Head, Adapter.TxQueues[0].Tail);
 }
 
 static VOID WriteRegister(volatile ULONG *Register, ULONG Value)
@@ -91,6 +131,8 @@ static VOID WriteRegister(volatile ULONG *Register, ULONG Value)
         HOST_CHECK(Adapter.IsIgc && !Adapter.IsIgb ? !(Value & E1000_CTRL_RST) : !!(Value & E1000_CTRL_RST));
         RtlZeroMemory(Registers, sizeof(Registers));
         *At(E1000_REG_EECD) = E1000_IGC_EECD_AUTO_RD;
+        if (Adapter.IsIgb)
+            *At(E1000_REG_IGC_RXDCTL) = *At(E1000_REG_TXDCTL) = E1000_IGC_DCTL_ENABLE;
         Resets++;
         return;
     }
@@ -98,23 +140,38 @@ static VOID WriteRegister(volatile ULONG *Register, ULONG Value)
         Value |= E1000_MDIC_R;
     /* These devices take a queue over when it is enabled, and the ring may not move after that */
     if (Offset == E1000_REG_IGC_RXDCTL && Adapter.IsIgc && (Value & E1000_IGC_DCTL_ENABLE))
-        HOST_CHECK(RingIs(E1000_REG_RDBAL, E1000_REG_RDBAH, E1000_REG_RDLEN, RX_RING_ADDRESS));
+        HOST_CHECK(RingIs(E1000_REG_RDBAL, E1000_REG_RDBAH, E1000_REG_RDLEN, RX_RING_ADDRESS) && !(*At(E1000_REG_RCTL) & E1000_RCTL_EN));
     if (Offset == E1000_REG_TXDCTL && Adapter.IsIgc && (Value & E1000_IGC_DCTL_ENABLE))
-        CheckTransmit();
+        HOST_CHECK(RingIs(E1000_REG_TDBAL, E1000_REG_TDBAH, E1000_REG_TDLEN, TX_RING_ADDRESS) && !(*At(E1000_REG_TCTL) & E1000_TCTL_EN));
     if (Adapter.IsIgc && (Offset == E1000_REG_RDBAL || Offset == E1000_REG_RDLEN || Offset == E1000_REG_RDH))
-        HOST_CHECK(!(*At(E1000_REG_IGC_RXDCTL) & E1000_IGC_DCTL_ENABLE));
+        HOST_CHECK(Adapter.IsIgb ? !ReceiveRuns() : !(*At(E1000_REG_IGC_RXDCTL) & E1000_IGC_DCTL_ENABLE));
+    /* 82576 manual, 4.5.9, 4.5.10 and 8.10.9: no tail moves before its queue runs, and RDT ignores the write */
+    if (Offset == E1000_REG_TDT && Adapter.IsIgb)
+        HOST_CHECK_MSG(TransmitRuns(), "the transmit tail moved to %u before the queue ran", (unsigned)Value);
+    if (Offset == E1000_REG_RDT && Adapter.IsIgb)
+    {
+        HOST_CHECK_MSG(ReceiveRuns(), "the receive tail moved to %u before the queue ran", (unsigned)Value);
+        if (!ReceiveRuns())
+            return;
+    }
     if (Offset == E1000_REG_RCTL && (Value & E1000_RCTL_EN) && !(*Register & E1000_RCTL_EN))
     {
         Enables++;
         if (Listening)
-            HOST_CHECK_MSG(*At(E1000_REG_RDH) == *At(E1000_REG_RDT), "the sleeping device could write to %u descriptors", *At(E1000_REG_RDT));
+            HOST_CHECK_MSG(*At(E1000_REG_RDH) == *At(E1000_REG_RDT) || (Adapter.IsIgc && !(*At(E1000_REG_IGC_RXDCTL) & E1000_IGC_DCTL_ENABLE)),
+                           "the sleeping device could write to the descriptors %u to %u", *At(E1000_REG_RDH), *At(E1000_REG_RDT));
+        else if (Adapter.IsIgc)
+            CheckReceiveStart();
         else
             CheckReceive();
     }
     if (Offset == E1000_REG_TCTL && (Value & E1000_TCTL_EN) && !(*Register & E1000_TCTL_EN))
     {
         Enables++;
-        CheckTransmit();
+        if (Adapter.IsIgc)
+            CheckTransmitStart();
+        else
+            CheckTransmit();
     }
     *Register = Value;
 }
@@ -140,6 +197,7 @@ static VOID Start(ULONG RxHead, ULONG RxTail, ULONG TxHead, ULONG TxTail)
     RtlZeroMemory(&Adapter, sizeof(Adapter));
     RtlZeroMemory(Registers, sizeof(Registers));
     RtlZeroMemory(TxBuffers, sizeof(TxBuffers));
+    RtlZeroMemory(RxBuffers, sizeof(RxBuffers));
     Adapter.IoBase = (PVOID)Registers;
     Adapter.IsIgc = Igc;
     Adapter.IsIgb = Igb;
@@ -163,6 +221,8 @@ static VOID Start(ULONG RxHead, ULONG RxTail, ULONG TxHead, ULONG TxTail)
     NdisAllocateSpinLock(&Tx->Lock);
     for (Index = 0; Index < RING; Index++)
     {
+        TxBuffers[Index].Length = Index;
+        TxRing[Index].Address = 0x5000ULL + Index;
         RxBuffers[Index].PhysicalAddress.QuadPart = 0x9000ULL + Index;
         RxRing[Index].Address = 0x9000ULL + Index;
         RxRing[Index].Status = E1000_RXDESC_STAT_DD;
@@ -174,11 +234,36 @@ static VOID Start(ULONG RxHead, ULONG RxTail, ULONG TxHead, ULONG TxTail)
             ((E1000_ADV_RECEIVE_DESCRIPTOR *)&RxRing[Index])->Length = 1514;
         }
     }
+    /* The tail stops before the head, or at a buffer that a protocol driver still holds */
+    if ((RxTail + 1) % RING != RxHead)
+        RxBuffers[RxTail].Flags = E1000_RX_BUFFER_IN_USE;
     Resets = Enables = SendsFailed = 0;
+}
+
+static VOID CheckSends(ULONG First, ULONG Count)
+{
+    ULONG Index, Entry;
+
+    for (Index = 0; Index < Count; Index++)
+    {
+        Entry = (Adapter.TxQueues[0].Head + Index) % RING;
+        HOST_CHECK_MSG(TxBuffers[Entry].Length == (First + Index) % RING && TxRing[Entry].Address == 0x5000ULL + (First + Index) % RING,
+                       "send %u of %u is not in its place", (unsigned)Index, (unsigned)Count);
+    }
+}
+
+static VOID CheckReceiveOwners(VOID)
+{
+    ULONG Index;
+
+    for (Index = *At(E1000_REG_RDH); Index != *At(E1000_REG_RDT) && Index < RING; Index = (Index + 1) % RING)
+        HOST_CHECK_MSG(!(RxBuffers[Index].Flags & E1000_RX_BUFFER_IN_USE), "the device has buffer %u of a protocol driver", (unsigned)Index);
 }
 
 static VOID Wake(ULONG RxHead, ULONG RxTail, ULONG TxHead, ULONG TxTail)
 {
+    const ULONG Sends = (TxTail + RING - TxHead) % RING;
+
     Start(RxHead, RxTail, TxHead, TxTail);
     HOST_CHECK(E1000SetPower(&Adapter, NdisDeviceStateD3) == NDIS_STATUS_SUCCESS);
     HOST_CHECK(Adapter.NdisPowerState == NdisDeviceStateD3 && Enables == 0);
@@ -186,8 +271,16 @@ static VOID Wake(ULONG RxHead, ULONG RxTail, ULONG TxHead, ULONG TxTail)
     HOST_CHECK(E1000SetPower(&Adapter, NdisDeviceStateD0) == NDIS_STATUS_SUCCESS);
     HOST_CHECK(Adapter.NdisPowerState == NdisDeviceStateD0 && E1000IsAdapterStarted(&Adapter));
     HOST_CHECK_MSG(Resets == 1 && Enables == 2, "%lu resets, %lu engines enabled", (unsigned long)Resets, (unsigned long)Enables);
-    HOST_CHECK(Adapter.RxQueues[0].Head == RxHead && Adapter.RxQueues[0].Tail == RxTail);
-    HOST_CHECK(Adapter.TxQueues[0].Head == TxHead && Adapter.TxQueues[0].Tail == TxTail);
+    if (Igc)
+        HOST_CHECK(RxBuffers[Adapter.RxQueues[0].Tail].Flags || (Adapter.RxQueues[0].Tail + 1) % RING == Adapter.RxQueues[0].Head);
+    else
+        HOST_CHECK(Adapter.RxQueues[0].Head == RxHead && Adapter.RxQueues[0].Tail == RxTail);
+    HOST_CHECK((Adapter.TxQueues[0].Tail + RING - Adapter.TxQueues[0].Head) % RING == Sends);
+    CheckReceive();
+    CheckTransmit();
+    CheckReceiveOwners();
+    CheckSends(TxHead, Sends);
+    HOST_CHECK(!Igb || (ReceiveRuns() && TransmitRuns()));
 }
 
 /* Intel's Software Developer's Manual: the filters are in WUFC, WUC holds PME_En, and the receiver and the link stay on */
@@ -202,6 +295,10 @@ static VOID WakeOnLan(BOOLEAN Magic, BOOLEAN Link, ULONG Filters)
     *At(E1000_REG_CTRL) = E1000_CTRL_SLU;
     *At(E1000_REG_RDH) = 20;
     *At(E1000_REG_RDT) = 19;
+    *At(E1000_REG_RCTL) = E1000_RCTL_EN;
+    *At(E1000_REG_TCTL) = E1000_TCTL_EN;
+    if (Igc)
+        *At(E1000_REG_IGC_RXDCTL) = *At(E1000_REG_TXDCTL) = E1000_IGC_DCTL_ENABLE;
     Listening = TRUE;
     HOST_CHECK(E1000SetPower(&Adapter, NdisDeviceStateD3) == NDIS_STATUS_SUCCESS);
     Listening = FALSE;
@@ -255,7 +352,7 @@ static VOID Promise(const char *Name, UCHAR Id, UCHAR Next, USHORT Pmc, BOOLEAN 
 int main(void)
 {
     static NET_BUFFER_LIST List;
-    BOOLEAN AddressingReset = TRUE;
+    BOOLEAN AddressingReset;
     ULONG Kind, Head, Tail;
 
     Wake(0, RING - 1, 0, 0);
@@ -284,18 +381,24 @@ int main(void)
     Promise("a list that leads into the header", 0x05, 0x04, 0xFFFF, FALSE, FALSE);
     Promise("in the chipset", 0x01, 0, 0xC822, TRUE, FALSE);
 
-    WakeOnLan(FALSE, FALSE, 0);
-    WakeOnLan(TRUE, FALSE, 1 << 1);
-    WakeOnLan(FALSE, TRUE, 1 << 0);
-    WakeOnLan(TRUE, TRUE, (1 << 1) | (1 << 0));
+    for (Kind = 0; Kind < 3; Kind++)
+    {
+        Igc = Kind != 0;
+        Igb = Kind == 2;
+        WakeOnLan(FALSE, FALSE, 0);
+        WakeOnLan(TRUE, FALSE, 1 << 1);
+        WakeOnLan(FALSE, TRUE, 1 << 0);
+        WakeOnLan(TRUE, TRUE, (1 << 1) | (1 << 0));
 
-    Start(20, 19, 5, 6);
-    TxBuffers[5].NetBufferList = &List;
-    HOST_CHECK(E1000MiniportResetEx(&Adapter, &AddressingReset) == NDIS_STATUS_SUCCESS);
-    HOST_CHECK(Resets == 1 && Enables == 2 && SendsFailed == 1 && !AddressingReset);
-    HOST_CHECK(Adapter.RxQueues[0].Head == 20 && Adapter.RxQueues[0].Tail == 19);
-    HOST_CHECK(Adapter.TxQueues[0].Head == 0 && Adapter.TxQueues[0].Tail == 0 && Adapter.TxQueues[0].Available == RING);
-    CheckReceive();
-    CheckTransmit();
+        Start(20, 19, 5, 6);
+        TxBuffers[5].NetBufferList = &List;
+        AddressingReset = TRUE;
+        HOST_CHECK(E1000MiniportResetEx(&Adapter, &AddressingReset) == NDIS_STATUS_SUCCESS);
+        HOST_CHECK(Resets == 1 && Enables == 2 && SendsFailed == 1 && !AddressingReset);
+        HOST_CHECK(Igc || (Adapter.RxQueues[0].Head == 20 && Adapter.RxQueues[0].Tail == 19));
+        HOST_CHECK(Adapter.TxQueues[0].Head == 0 && Adapter.TxQueues[0].Tail == 0 && Adapter.TxQueues[0].Available == RING);
+        CheckReceive();
+        CheckTransmit();
+    }
     return HOST_CHECK_DONE();
 }

@@ -336,6 +336,8 @@ DxgkPagingExecuteBatch(PDXGKRNL_ADAPTER a, PDXGKRNL_DEVICE d, CONST DXGKRNL_PAGI
         }
     }
     *OutFenceId = 1;
+    if (OutQueued != NULL)
+        *OutQueued = TRUE;
     return STATUS_SUCCESS;
 }
 

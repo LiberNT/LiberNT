@@ -1,8 +1,8 @@
 # Hack to replace the old CRT include directory with the UCRT include directory
 get_property(INCLUDE_DIRS DIRECTORY . PROPERTY INCLUDE_DIRECTORIES)
-list(REMOVE_ITEM INCLUDE_DIRS "${REACTOS_SOURCE_DIR}/sdk/include/crt")
+list(REMOVE_ITEM INCLUDE_DIRS "${LIBERNT_SOURCE_DIR}/sdk/include/crt")
 set_property(DIRECTORY . PROPERTY INCLUDE_DIRECTORIES ${INCLUDE_DIRS})
-include_directories(${REACTOS_SOURCE_DIR}/sdk/include/ucrt)
+include_directories(${LIBERNT_SOURCE_DIR}/sdk/include/ucrt)
 
 if(CMAKE_C_COMPILER_ID STREQUAL "GNU" OR CMAKE_C_COMPILER_ID STREQUAL "Clang")
     add_compile_options(-fno-builtin)
@@ -43,6 +43,14 @@ list(APPEND SOURCE
     lowio_locking.c
     lowio_state.c
     lowio_create.c
+    lowio_read.c
+    lowio_write.c
+    lowio_pipe_create.c
+    lowio_pipe_binary.c
+    lowio_pipe_text.c
+    lowio_dup.c
+    lowio_dup2.c
+    lowio_close.c
     locking_modes.c
     locking_regions.c
     locking_validation.c
@@ -70,6 +78,9 @@ list(APPEND SOURCE
     thread_begin.c
     thread_beginex.c
     thread_beginex_suspend.c
+    fpclass_classify.c
+    fpclass_finite.c
+    fpclass_sign.c
     fpclass_helpers_classify.c
     fpclass_helpers_sign.c
     fpclass_float_sign.c
@@ -124,10 +135,13 @@ list(APPEND SOURCE
     wcsupr_s.c
     complex_math.c
     math_scale.c
+    matherr_calls.c
     math_internal_longdouble.c
     math_poly_log.c
     math_trig_internal.c
     math_dint.c
+    complex_variants.c
+    math_longdouble.c
     unexpected_handler.c
     cbrt.c
     _wcslwr_s_l.c
@@ -138,6 +152,8 @@ list(APPEND SOURCE
     mbsconv_to_wide.c
     mbsconv_wctomb.c
     iswxdigit.c
+    ../crt/fmod.c
+    ../crt/_cabs.c
     fmod_special.c
     float_legacy.c
     _wctomb_l.c
@@ -193,6 +209,7 @@ search_lfind.c
     ../crt/ceil.c
     strstr.c
     iswupper.c
+    ../crt/floor.c
     nearbyint.c
     _mblen_l.c
     iswalpha.c
@@ -240,9 +257,14 @@ search_lfind.c
     gmtime32.c
     itoa_boundary.c
     heap_alloc.c
+    heap_base.c
+    heap_handle_check.c
+    heap_minimize.c
+    heap_walk.c
     heap_resize.c
     heap_aligned_alloc.c
     heap_aligned_realloc.c
+    heap_aligned_offset_realloc.c
     ldexp_status.c
     bsearch.c
     ../crt/fma.c
@@ -361,6 +383,9 @@ search_lfind.c
     mbtowc.c
     splitpath_s.c
     strcat_s.c
+    strncnt_narrow.c
+    strncnt_wide.c
+    strncnt_edges.c
     strncat_s.c
     wcstombs_s.c
     ../crt/sqrt.c
@@ -476,7 +501,13 @@ search_lfind.c
     directory.c
     environment.c
     stdio_position.c
+    stdio_word_write.c
+    stdio_word_read.c
+    stdio_word_validate.c
     stdio_block_transfer.c
+    stdio_char_narrow.c
+    stdio_char_wide.c
+    stdio_char_text.c
     stdio_character_transfer.c
     stdio_wide_transfer.c
     stdio_buffering.c
@@ -487,6 +518,9 @@ search_lfind.c
     stdio_lock_file.c
     stdio_open_close.c
     stdio_file_management.c
+    global_stream_accessors.c
+    global_mode_accessors.c
+    global_misc_accessors.c
     stdio_stream_state.c
     tempname_mktemp.c
     tempname_wmktemp.c
@@ -507,6 +541,7 @@ search_lfind.c
     stdio_format_out.c
     stdio_format_in.c
     printfa.c
+    localepin.c
     stdio_wformat_out.c
     stdio_wformat_in.c
     stdio_vformat_in.c
@@ -553,6 +588,7 @@ search_lfind.c
 if(ARCH STREQUAL "i386")
     add_asm_files(ucrtbase_apitest_asm
         i386/fabs_bits.s
+        i386/fpclass_bits.s
         i386/trig_regs.s
         ../crt/i386/setjmp_helper.s
     )

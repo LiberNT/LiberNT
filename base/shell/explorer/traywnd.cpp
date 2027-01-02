@@ -18,7 +18,6 @@
 #include <dwmapi.h>
 #include <libernt/dwmframe.h>
 #include <libernt/shelltoast.h>
-#include <libernt/windowrefit.h>
 
 HRESULT TrayWindowCtxMenuCreator(ITrayWindow * TrayWnd, IContextMenu ** ppCtxMenu);
 
@@ -72,6 +71,8 @@ HRESULT TrayWindowCtxMenuCreator(ITrayWindow * TrayWnd, IContextMenu ** ppCtxMen
 #define IDHK_ACCESSIBILITY 0x20c
 #define IDHK_SCREENSHOT 0x20d
 #define IDHK_QUICK_LINKS 0x20e
+#define IDHK_CAPTURE_REGION 0x20f
+#define IDHK_CAPTURE_RECORD 0x210
 
 enum { NONE, TILED, CASCADED } g_Arrangement = NONE;
 
@@ -2733,6 +2734,12 @@ public:
         case IDHK_SCREENSHOT:
             TrayScreenshot_Capture();
             break;
+        case IDHK_CAPTURE_REGION:
+            ShellExecuteW(NULL, NULL, L"capture.exe", L"/region", NULL, SW_SHOWNORMAL);
+            break;
+        case IDHK_CAPTURE_RECORD:
+            ShellExecuteW(NULL, NULL, L"capture.exe", L"/record", NULL, SW_SHOWNORMAL);
+            break;
         case IDHK_QUICK_LINKS:
             ShowQuickLinks(NULL);
             break;
@@ -3600,17 +3607,6 @@ ChangePos:
 #endif
     }
 
-    /* The window's own thread places it, after the moves of its display that it has not seen yet */
-    static BOOL CALLBACK RefitZoomedProc(HWND hwnd, LPARAM lParam)
-    {
-        DWORD Style = (DWORD)::GetWindowLongPtrW(hwnd, GWL_STYLE);
-
-        if (::IsWindowVisible(hwnd) && ::IsZoomed(hwnd) && !::IsIconic(hwnd) &&
-            (Style & (WS_CAPTION | WS_MAXIMIZEBOX)) == (WS_CAPTION | WS_MAXIMIZEBOX))
-            NtUserCallHwnd(hwnd, ROS_REFIT_MAXIMIZED);
-        return TRUE;
-    }
-
     VOID SetMonitorWorkArea(HMONITOR hMonitor, LPCRECT prcWorkArea)
     {
         MONITORINFO mi = { sizeof(mi) };
@@ -3619,8 +3615,6 @@ ChangePos:
         if (bKnown && EqualRect(&mi.rcWork, prcWorkArea))
             return;
 
-        if (bKnown && SystemParametersInfoW(SPI_SETWORKAREA, 1, (PVOID)prcWorkArea, 0))
-            EnumWindows(RefitZoomedProc, 0);
         SystemParametersInfoW(SPI_SETWORKAREA,
                               1,
                               (PVOID)prcWorkArea,
@@ -5321,6 +5315,8 @@ ChangePos:
             MAKELONG(IDHK_SETTINGS,       MAKEWORD('I', MOD_WIN)),
             MAKELONG(IDHK_ACCESSIBILITY,  MAKEWORD('U', MOD_WIN)),
             MAKELONG(IDHK_SCREENSHOT,     MAKEWORD(VK_SNAPSHOT, MOD_WIN)),
+            MAKELONG(IDHK_CAPTURE_REGION, MAKEWORD('S', MOD_WIN|MOD_SHIFT)),
+            MAKELONG(IDHK_CAPTURE_RECORD, MAKEWORD('R', MOD_WIN|MOD_SHIFT)),
             MAKELONG(IDHK_QUICK_LINKS,    MAKEWORD('X', MOD_WIN)),
         };
         static const UINT taskmods[] =
@@ -5627,9 +5623,6 @@ ChangePos:
             CheckTrayWndPosition();
 
             UpdateSecondaryTrays();
-
-            /* The windows were placed while the work areas were changing */
-            EnumWindows(RefitZoomedProc, 0);
         } while (m_DisplayChangePending);
         m_DisplayChanging = FALSE;
         return TRUE;

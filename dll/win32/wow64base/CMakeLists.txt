@@ -9,4 +9,4 @@ list(APPEND SOURCE
 add_library(wow64base MODULE ${SOURCE})
 set_module_type(wow64base win32dll)
 add_importlibs(wow64base msvcrt kernel32 ntdll)
-add_cd_file(TARGET wow64base DESTINATION reactos/system32 FOR all)
+add_cd_file(TARGET wow64base DESTINATION libernt/system32 FOR all)

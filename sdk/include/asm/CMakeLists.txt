@@ -20,7 +20,7 @@ if(ARM64EC_RUNTIME)
 endif()
 
 add_library(genincdata MODULE genincdata.c)
-target_compile_definitions(genincdata PRIVATE NTDDI_VERSION=${REACTOS_TARGET_NTDDI})
+target_compile_definitions(genincdata PRIVATE NTDDI_VERSION=${LIBERNT_TARGET_NTDDI})
 if(MSVC AND LTCG)
     target_compile_options(genincdata PRIVATE /GL-)
 endif()

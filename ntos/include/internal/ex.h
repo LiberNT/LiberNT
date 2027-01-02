@@ -289,8 +289,6 @@ typedef BOOLEAN
 }
 #endif
 
-extern PKWIN32_GLOBALATOMTABLE_CALLOUT ExpGlobalAtomTableCallout;
-
 PEX_CALLBACK_ROUTINE_BLOCK
 NTAPI
 ExAllocateCallBack(
@@ -672,6 +670,17 @@ ExpSetTimeZoneInformation(
 VOID
 NTAPI
 ExTimerRundown(VOID);
+
+BOOLEAN
+NTAPI
+ExQueryWakeTimer(
+    _Out_ PULONGLONG Deadline,
+    _Out_ PLONG Generation);
+
+BOOLEAN
+NTAPI
+ExWakeTimersChanged(
+    _In_ LONG Generation);
 
 CODE_SEG("INIT")
 BOOLEAN

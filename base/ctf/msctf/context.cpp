@@ -530,14 +530,15 @@ STDMETHODIMP CContext::GetSelection(
     _Out_ TF_SELECTION *pSelection,
     _Out_ ULONG *pcFetched)
 {
-    ULONG count, i;
-    ULONG totalFetched = 0;
-    HRESULT hr = S_OK;
+    TS_SELECTION_ACP stackAcps[8];
+    TS_SELECTION_ACP *acps = stackAcps;
+    ULONG count, fetched = 0, totalFetched = 0, i;
+    HRESULT hr;
 
+    if (pcFetched)
+        *pcFetched = 0;
     if (!pSelection || !pcFetched)
         return E_INVALIDARG;
-
-    *pcFetched = 0;
 
     if (!m_connected)
         return TF_E_DISCONNECTED;
@@ -551,26 +552,60 @@ STDMETHODIMP CContext::GetSelection(
         return E_NOTIMPL;
     }
 
-    count = (ulIndex == (ULONG)TF_DEFAULT_SELECTION) ? 1 : ulCount;
-
-    for (i = 0; i < count; i++)
+    count = (ulIndex == (ULONG)TF_DEFAULT_SELECTION) ? min(ulCount, 1UL) : ulCount;
+    if (count > _countof(stackAcps))
     {
-        DWORD fetched;
-        TS_SELECTION_ACP acps;
+        if ((SIZE_T)count > SIZE_MAX / sizeof(TS_SELECTION_ACP))
+            return E_OUTOFMEMORY;
+        acps = static_cast<TS_SELECTION_ACP *>(cicMemAlloc((SIZE_T)count * sizeof(TS_SELECTION_ACP)));
+        if (!acps)
+            return E_OUTOFMEMORY;
+    }
 
-        hr = m_pITextStoreACP->GetSelection(ulIndex + i, 1, &acps, &fetched);
-        if (hr == TS_E_NOLOCK)
-            return TF_E_NOLOCK;
-        else if (FAILED(hr))
-            break;
+    if (count > 0)
+        ZeroMemory(acps, count * sizeof(TS_SELECTION_ACP));
 
-        pSelection[totalFetched].style.ase = (TfActiveSelEnd)acps.style.ase;
-        pSelection[totalFetched].style.fInterimChar = acps.style.fInterimChar;
-        Range_Constructor(this, acps.acpStart, acps.acpEnd, &pSelection[totalFetched].range);
+    hr = m_pITextStoreACP->GetSelection(ulIndex, count, acps, &fetched);
+    if (hr == TS_E_NOLOCK)
+    {
+        hr = TF_E_NOLOCK;
+        goto Cleanup;
+    }
+    if (FAILED(hr))
+        goto Cleanup;
+
+    if (fetched > count)
+        fetched = count;
+
+    for (i = 0; i < fetched; i++)
+    {
+        ITfRange *pRange = NULL;
+        hr = Range_Constructor(this, acps[i].acpStart, acps[i].acpEnd, &pRange);
+        if (FAILED(hr))
+        {
+            while (totalFetched > 0)
+            {
+                --totalFetched;
+                if (pSelection[totalFetched].range)
+                {
+                    pSelection[totalFetched].range->Release();
+                    pSelection[totalFetched].range = NULL;
+                }
+            }
+            goto Cleanup;
+        }
+        pSelection[totalFetched].range = pRange;
+        pSelection[totalFetched].style.ase = (TfActiveSelEnd)acps[i].style.ase;
+        pSelection[totalFetched].style.fInterimChar = acps[i].style.fInterimChar;
         totalFetched++;
     }
 
     *pcFetched = totalFetched;
+    hr = S_OK;
+
+Cleanup:
+    if (acps != stackAcps)
+        cicMemFree(acps);
     return hr;
 }
 
@@ -1125,11 +1160,14 @@ STDMETHODIMP CContext::InsertTextAtSelection(
     _Out_ ITfRange **ppRange)
 {
     EditCookie *cookie;
-    LONG acpStart, acpEnd;
+    LONG acpStart = 0, acpEnd = 0;
     TS_TEXTCHANGE change;
     HRESULT hr;
 
     TRACE("(%p) %i %x %s %p\n", this, ec, dwFlags, debugstr_wn(pchText,cch), ppRange);
+
+    if (ppRange)
+        *ppRange = NULL;
 
     if (!m_connected)
         return TF_E_DISCONNECTED;
@@ -1148,7 +1186,25 @@ STDMETHODIMP CContext::InsertTextAtSelection(
         return E_NOTIMPL;
     }
 
+    ZeroMemory(&change, sizeof(change));
     hr = m_pITextStoreACP->InsertTextAtSelection(dwFlags, pchText, cch, &acpStart, &acpEnd, &change);
+    if (hr == E_NOTIMPL && (dwFlags & TF_IAS_QUERYONLY))
+    {
+        TS_SELECTION_ACP acp;
+        ULONG fetched = 0;
+        ZeroMemory(&acp, sizeof(acp));
+        hr = m_pITextStoreACP->GetSelection(TF_DEFAULT_SELECTION, 1, &acp, &fetched);
+        if (hr == TS_E_NOLOCK)
+            return TF_E_NOLOCK;
+        if (SUCCEEDED(hr))
+        {
+            if (fetched == 0)
+                return TF_E_NOSELECTION;
+            acpStart = acp.acpStart;
+            acpEnd = acp.acpEnd;
+        }
+    }
+
     if (SUCCEEDED(hr))
     {
         if (!(dwFlags & TF_IAS_QUERYONLY))
@@ -1159,7 +1215,8 @@ STDMETHODIMP CContext::InsertTextAtSelection(
             acpStart = change.acpStart;
             acpEnd = change.acpNewEnd;
         }
-        if (ppRange) hr = Range_Constructor(this, acpStart, acpEnd, ppRange);
+        if (ppRange)
+            hr = Range_Constructor(this, acpStart, acpEnd, ppRange);
     }
 
     return hr;

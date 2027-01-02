@@ -8,6 +8,6 @@
 add_library(vdrvroot MODULE vdrvroot.c vdrvroot.rc)
 set_module_type(vdrvroot kernelmodedriver)
 add_importlibs(vdrvroot ntoskrnl hal)
-add_cd_file(TARGET vdrvroot DESTINATION reactos/system32/drivers NO_CAB FOR all)
+add_cd_file(TARGET vdrvroot DESTINATION libernt/system32/drivers NO_CAB FOR all)
 add_registry_inf(vdrvroot_reg.inf)
 add_driver_inf(vdrvroot vdrvroot.inf)

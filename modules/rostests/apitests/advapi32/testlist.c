@@ -2,6 +2,7 @@
 #define STANDALONE
 #include <apitest.h>
 
+extern void func_LsaLookupMemory(void);
 extern void func_TraceCallback(void);
 extern void func_TraceClassDelivery(void);
 extern void func_BcdStoreAccess(void);
@@ -51,6 +52,7 @@ extern void func_ServiceAccountLookup(void);
 extern void func_ServiceAccountName(void);
 extern void func_LookupAccountSid(void);
 extern void func_MachineGuid(void);
+extern void func_MsdtcKey(void);
 extern void func_MaximumAllowedServiceAccess(void);
 extern void func_NotifyBootConfigStatus(void);
 extern void func_WindowsVersionValues(void);
@@ -103,6 +105,7 @@ extern void func_ServiceDependents(void);
 extern void func_ServiceDriverStart(void);
 extern void func_ServiceDriverStatus(void);
 extern void func_ServiceInitialStatus(void);
+extern void func_ServiceLongArgs(void);
 extern void func_ServiceDelayedStart(void);
 extern void func_ServiceDisplay(void);
 extern void func_LsaAccountRights(void);
@@ -140,10 +143,12 @@ extern void func_TraceEnable(void);
 extern void func_TraceQueryInformation(void);
 extern void func_CredProtect(void);
 extern void func_SddlNullAcl(void);
+extern void func_SddlObjectAce(void);
 extern void func_SetSecurityInfoKey(void);
 extern void func_TokenRegLsaAppMgmt(void);
 const struct test winetest_testlist[] =
 {
+    { "LsaLookupMemory", func_LsaLookupMemory },
     { "TraceCallback", func_TraceCallback },
     { "TraceClassDelivery", func_TraceClassDelivery },
     { "BcdStoreAccess", func_BcdStoreAccess },
@@ -193,6 +198,7 @@ const struct test winetest_testlist[] =
     { "ServiceAccountName", func_ServiceAccountName },
     { "LookupAccountSid", func_LookupAccountSid },
     { "MachineGuid", func_MachineGuid },
+    { "MsdtcKey", func_MsdtcKey },
     { "MaximumAllowedServiceAccess", func_MaximumAllowedServiceAccess },
     { "NotifyBootConfigStatus", func_NotifyBootConfigStatus },
     { "WindowsVersionValues", func_WindowsVersionValues },
@@ -245,6 +251,7 @@ const struct test winetest_testlist[] =
     { "ServiceDriverStart", func_ServiceDriverStart },
     { "ServiceDriverStatus", func_ServiceDriverStatus },
     { "ServiceInitialStatus", func_ServiceInitialStatus },
+    { "ServiceLongArgs", func_ServiceLongArgs },
     { "ServiceDelayedStart", func_ServiceDelayedStart },
     { "ServiceDisplay", func_ServiceDisplay },
     { "LsaAccountRights", func_LsaAccountRights },
@@ -281,6 +288,7 @@ const struct test winetest_testlist[] =
     { "TraceQueryInformation", func_TraceQueryInformation },
     { "CredProtect", func_CredProtect },
     { "SddlNullAcl", func_SddlNullAcl },
+    { "SddlObjectAce", func_SddlObjectAce },
     { "SetSecurityInfoKey", func_SetSecurityInfoKey },
     { "TokenRegLsaAppMgmt", func_TokenRegLsaAppMgmt },
     { 0, 0 }

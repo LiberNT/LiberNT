@@ -7,6 +7,7 @@
 
 #include <ntoskrnl.h>
 #include "../ioint.h"
+#include "../pnpio.h"
 #include <umpnpmgr/sysguid.h>
 #include <wdmguid.h>
 #include <devpkey.h>
@@ -119,6 +120,67 @@ PiSetMultiSzValue(
     RtlInitUnicodeString(&Name, ValueName);
 
     return ZwSetValueKey(Key, &Name, 0, REG_MULTI_SZ, MultiSz, Length);
+}
+
+/* TRUE when the device was known under other IDs. New IDs are stored only once the choice of a driver is requested:
+ * without them the next start of the device sees the change again */
+static
+BOOLEAN
+PiUpdateIds(
+    _In_ HANDLE InstanceKey,
+    _In_ PWSTR ValueName,
+    _In_ PWSTR Ids,
+    _Inout_ PBOOLEAN Requested)
+{
+    PKEY_VALUE_FULL_INFORMATION Stored;
+    BOOLEAN Changed = FALSE;
+    PCWSTR Id = Ids;
+    SIZE_T Length;
+    NTSTATUS Status;
+
+    PAGED_CODE();
+    ASSERT(InstanceKey != NULL);
+    ASSERT(Ids != NULL);
+
+    while (*Id != UNICODE_NULL) Id += wcslen(Id) + 1;
+    Length = (Id - Ids + 1) * sizeof(WCHAR);
+
+    Status = IopGetRegistryValue(InstanceKey, ValueName, &Stored);
+    if (NT_SUCCESS(Status))
+    {
+        Changed = Stored->Type != REG_MULTI_SZ || Stored->DataLength != Length ||
+                  RtlCompareMemory((PUCHAR)Stored + Stored->DataOffset, Ids, Length) != Length;
+        ExFreePool(Stored);
+        if (!Changed || !IopRequestDriverChoice(InstanceKey, Requested)) return FALSE;
+    }
+    else if (Status != STATUS_OBJECT_NAME_NOT_FOUND)
+    {
+        return FALSE;
+    }
+
+    PiSetMultiSzValue(InstanceKey, ValueName, Ids);
+    return Changed;
+}
+
+static
+ULONG
+PiGetDwordValue(
+    _In_ HANDLE Key,
+    _In_ PCWSTR ValueName,
+    _In_ ULONG Default);
+
+/* The IDs of a device user mode created are in the registry already: its creator asks for the installation */
+static
+BOOLEAN
+PiIsSoftwareDeviceReinstall(
+    _In_ PDEVICE_NODE DeviceNode,
+    _In_ HANDLE InstanceKey)
+{
+    PAGED_CODE();
+
+    if (DeviceNode->Parent != IopRootDeviceNode || !PnpSwIsDevice(DeviceNode->PhysicalDeviceObject)) return FALSE;
+
+    return (PiGetDwordValue(InstanceKey, L"ConfigFlags", 0) & CONFIGFLAG_REINSTALL) != 0;
 }
 
 static
@@ -367,9 +429,16 @@ PiReserveBootConfiguration(
 
     if (NT_SUCCESS(PiIrpQueryResources(DeviceNode, &BootResources)) && BootResources != NULL)
     {
+        NTSTATUS Status = IopResDbReserveBoot(DeviceNode, BootResources);
+
+        if (!NT_SUCCESS(Status))
+        {
+            DPRINT1("PnP: cannot reserve boot configuration for %p (%lx)\n", DeviceNode->PhysicalDeviceObject, Status);
+            ExFreePool(BootResources);
+            return;
+        }
         DeviceNode->BootResources = BootResources;
         PiSetDevNodeFlag(DeviceNode, DNF_HAS_BOOT_CONFIG);
-        IopResDbReserveBoot(DeviceNode, BootResources);
     }
 }
 
@@ -421,6 +490,7 @@ PiQueryAndSaveIds(
     BOOLEAN HaveCapabilities;
     BOOLEAN UniqueId;
     BOOLEAN Arriving;
+    BOOLEAN IdsChanged = FALSE, Requested = FALSE;
     UNICODE_STRING KeyPath;
     NTSTATUS Status;
     HANDLE EnumKey;
@@ -493,24 +563,26 @@ PiQueryAndSaveIds(
     Status = PiIrpQueryId(DeviceNode, BusQueryHardwareIDs, &HardwareIds);
     if (NT_SUCCESS(Status) && HardwareIds != NULL)
     {
-        PiSetMultiSzValue(EnumKey, L"HardwareID", HardwareIds);
+        IdsChanged |= PiUpdateIds(EnumKey, L"HardwareID", HardwareIds, &Requested);
         ExFreePool(HardwareIds);
     }
 
     Status = PiIrpQueryId(DeviceNode, BusQueryCompatibleIDs, &CompatibleIds);
     if (NT_SUCCESS(Status) && CompatibleIds != NULL)
     {
-        PiSetMultiSzValue(EnumKey, L"CompatibleIDs", CompatibleIds);
+        IdsChanged |= PiUpdateIds(EnumKey, L"CompatibleIDs", CompatibleIds, &Requested);
         ExFreePool(CompatibleIds);
     }
+
+    if (PiIsSoftwareDeviceReinstall(DeviceNode, EnumKey)) IdsChanged = Requested = TRUE;
 
     PiSaveContainerId(DeviceNode, EnumKey);
 
     ASSERT(DeviceNode->InstancePath.Length != 0);
     ASSERT(DeviceNode->PhysicalDeviceObject != NULL);
     ASSERT(DeviceNode->Parent != NULL);
-    /* A device the registry knows no driver for is configured from the driver database */
-    if (IopConfigureDeviceFromDriverDatabase(DeviceNode))
+    /* A device the registry knows no driver for, or that returned as another one, is configured from the driver database */
+    if (IopConfigureDeviceFromDriverDatabase(DeviceNode, IdsChanged, Requested))
     {
         LARGE_INTEGER Now, First;
         ULONG Size;
@@ -1081,9 +1153,9 @@ PiSetStackExtensionFlag(
     for (Device = PhysicalDeviceObject; Device != NULL; Device = Device->AttachedDevice)
     {
         if (Set)
-            IoGetDevObjExtension(Device)->ExtensionFlags |= Flag;
+            InterlockedOr((PLONG)&IoGetDevObjExtension(Device)->ExtensionFlags, Flag);
         else
-            IoGetDevObjExtension(Device)->ExtensionFlags &= ~Flag;
+            InterlockedAnd((PLONG)&IoGetDevObjExtension(Device)->ExtensionFlags, ~Flag);
     }
 
     KeReleaseSpinLock(&IopDeviceTreeLock, OldIrql);
@@ -1123,6 +1195,12 @@ PiAttachDeviceDrivers(
         return STATUS_SUCCESS;
     }
 
+    if (LbpWaitingForController(DeviceNode->PhysicalDeviceObject))
+    {
+        PiSetDevNodeProblem(DeviceNode, CM_PROB_WAITING_ON_DEPENDENCY);
+        return STATUS_SUCCESS;
+    }
+
     RtlZeroMemory(&List, sizeof(List));
     List.FunctionIndex = MAXULONG;
 
@@ -1143,6 +1221,17 @@ PiAttachDeviceDrivers(
         (List.FunctionIndex == MAXULONG) &&
         !(PiGetDwordValue(InstanceKey, L"Capabilities", 0) & PI_CAPABILITY_RAW_DEVICE_OK))
     {
+        PIO_RESOURCE_REQUIREMENTS_LIST Requirements;
+
+        ASSERT(DeviceNode->PhysicalDeviceObject != NULL);
+        if (!DeviceNode->ResourceRequirements &&
+            NT_SUCCESS(PiIrpQueryResourceRequirements(DeviceNode, &Requirements)) && Requirements)
+        {
+            ASSERT(Requirements->ListSize >= FIELD_OFFSET(IO_RESOURCE_REQUIREMENTS_LIST, List));
+            DeviceNode->ResourceRequirements = Requirements;
+            PiSetDevNodeFlag(DeviceNode, DNF_RESOURCE_REQUIREMENTS_NEED_FILTERED);
+        }
+
         ConfigFlags = PiGetDwordValue(InstanceKey, L"ConfigFlags", 0);
 
         /* Configured with a null driver (AddService = ,2): Windows 11 leaves it down, without a problem */
@@ -1710,6 +1799,58 @@ PiCompleteStartDevice(
                                &DeviceNode->InstancePath);
 }
 
+/* A bridge forwards more to a device that does not fit behind it, as long as no other device behind it was given resources */
+static
+BOOLEAN
+PiRebalanceParent(
+    _In_ PDEVICE_NODE DeviceNode)
+{
+    PDEVICE_NODE Parent = DeviceNode->Parent;
+    PCM_RESOURCE_LIST Translated;
+    PCM_RESOURCE_LIST Raw;
+    PDEVICE_NODE Sibling;
+    NTSTATUS Status;
+
+    PAGED_CODE();
+
+    if (Parent == NULL || Parent->State != DeviceNodeStarted || Parent->ResourceList == NULL) return FALSE;
+
+    for (Sibling = Parent->Child; Sibling != NULL; Sibling = Sibling->Sibling)
+    {
+        if (Sibling->ResourceList != NULL) return FALSE;
+    }
+
+    Status = PiIrpQueryStopDevice(Parent);
+    if (NT_SUCCESS(Status)) Status = IopReassignDeviceResources(Parent, &Raw, &Translated);
+    if (!NT_SUCCESS(Status))
+    {
+        PiIrpCancelStopDevice(Parent);
+        return FALSE;
+    }
+
+    PiIrpStopDevice(Parent);
+
+    Status = PiIrpStartDevice(Parent);
+    if (!NT_SUCCESS(Status))
+    {
+        DPRINT1("PnP: %wZ did not start with other resources (%lx)\n", &Parent->InstancePath, Status);
+
+        IopRestoreDeviceResources(Parent, &Raw, &Translated);
+        Status = PiIrpStartDevice(Parent);
+        if (!NT_SUCCESS(Status))
+        {
+            PiSetDevNodeProblemStatus(Parent, CM_PROB_FAILED_START, Status);
+            PiQueueDeviceAction(Parent->PhysicalDeviceObject, PiActionRemoveDevice, NULL, NULL);
+        }
+        return FALSE;
+    }
+
+    IopReleaseDeviceLists(&Raw, &Translated);
+    IopUpdateControlKeyWithResources(Parent);
+    IopUpdateResourceMapForPnPDevice(Parent);
+    return TRUE;
+}
+
 /* A start the stack holds pending is finished once it completes; the walk goes on with the other devices */
 static
 VOID
@@ -1728,6 +1869,8 @@ PiProcessStartDevice(
         return;
 
     Status = IopAssignDeviceResources(DeviceNode);
+    if (!NT_SUCCESS(Status) && PiRebalanceParent(DeviceNode))
+        Status = IopAssignDeviceResources(DeviceNode);
     if (!NT_SUCCESS(Status))
     {
         PiSetDevNodeProblem(DeviceNode, CM_PROB_NORMAL_CONFLICT);
@@ -1963,7 +2106,7 @@ PiProcessNewChildren(
         PiSetDevNodeFlag(ChildNode, DNF_ENUMERATED);
         PiInsertDevNode(ChildNode, DeviceNode);
 
-        Child->Flags |= DO_BUS_ENUMERATED_DEVICE;
+        InterlockedOr((PLONG)&Child->Flags, DO_BUS_ENUMERATED_DEVICE);
 
         PiReserveBootConfiguration(ChildNode);
 

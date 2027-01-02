@@ -1,5 +1,5 @@
 
-include_directories(${REACTOS_SOURCE_DIR})
+include_directories(${LIBERNT_SOURCE_DIR})
 
 list(APPEND SOURCE
     chanmgr.c
@@ -8,10 +8,15 @@ list(APPEND SOURCE
     concmd.c
     conmgr.c
     data.c
+    device.c
     dispatch.c
     init.c
+    machine.c
     memory.c
+    message.c
     rawchan.c
+    registry.c
+    utf8.c
     util.c
     vtutf8chan.c
     sacdrv.h)
@@ -21,5 +26,5 @@ set_module_type(sacdrv kernelmodedriver)
 add_importlibs(sacdrv ntoskrnl hal)
 add_dependencies(sacdrv sacmsg)
 add_pch(sacdrv sacdrv.h SOURCE)
-add_cd_file(TARGET sacdrv DESTINATION reactos/system32/drivers NO_CAB FOR all)
+add_cd_file(TARGET sacdrv DESTINATION libernt/system32/drivers NO_CAB FOR all)
 add_registry_inf(sacdrv_reg.inf)

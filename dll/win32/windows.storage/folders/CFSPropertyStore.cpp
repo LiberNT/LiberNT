@@ -94,6 +94,41 @@ GetOwnerName(PCWSTR pszPath, PWSTR pszOwner, UINT cchOwner)
     return StringCchCopyW(pszOwner, cchOwner, szName);
 }
 
+static ULONG
+GetZone(PCWSTR pszPath)
+{
+    WCHAR szStream[MAX_PATH + 32];
+    PCWSTR pszPrefix = L"\\\\?\\";
+    CHAR szText[1024];
+    PCSTR pszZone;
+    HANDLE hFile;
+    DWORD cbRead = 0;
+
+    /* The stream name makes the path longer than MAX_PATH */
+    if (!wcsncmp(pszPath, pszPrefix, 4))
+    {
+        pszPrefix = L"";
+    }
+    else if (PathIsUNCW(pszPath))
+    {
+        pszPrefix = L"\\\\?\\UNC";
+        pszPath++;
+    }
+    if (FAILED(StringCchPrintfW(szStream, _countof(szStream), L"%s%s:Zone.Identifier", pszPrefix, pszPath)))
+        return URLZONE_LOCAL_MACHINE;
+    hFile = CreateFileW(szStream, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL,
+                        OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
+    if (hFile == INVALID_HANDLE_VALUE)
+        return URLZONE_LOCAL_MACHINE;
+    if (!ReadFile(hFile, szText, sizeof(szText) - 1, &cbRead, NULL))
+        cbRead = 0;
+    CloseHandle(hFile);
+    szText[cbRead] = ANSI_NULL;
+    pszZone = StrStrIA(szText, "[ZoneTransfer]");
+    pszZone = pszZone ? StrStrIA(pszZone, "ZoneId=") : NULL;
+    return pszZone ? StrToIntA(pszZone + _countof("ZoneId=") - 1) : URLZONE_LOCAL_MACHINE;
+}
+
 static HRESULT
 GetVolumeId(PCWSTR pszPath, GUID *pVolumeId)
 {
@@ -370,8 +405,7 @@ CFSPropertyStoreFactory::AddFileSystemProperties(IPropertyStore *pStore)
     }
     else
     {
-        StringCchPrintfW(szText, _countof(szText), L"%s:Zone.Identifier", m_szPath);
-        StoreUInt32(pStore, PKEY_ZoneIdentifier, GetPrivateProfileIntW(L"ZoneTransfer", L"ZoneId", 0, szText));
+        StoreUInt32(pStore, PKEY_ZoneIdentifier, GetZone(m_szPath));
     }
     StoreNarrowPath(pStore, PKEY_ItemFolderPathDisplayNarrow, PathFindFileNameW(szFolder), szGrandParent);
     StoreString(pStore, PKEY_FileName, pszFileName);

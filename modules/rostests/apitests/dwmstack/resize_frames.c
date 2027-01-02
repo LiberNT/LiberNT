@@ -168,3 +168,67 @@ START_TEST(resize_frames)
     UnregisterClassW(ResizeClass, Class.hInstance);
     FreeLibrary(Profiler);
 }
+
+static ULONG BetweenFlushes;
+
+/* The first message after a new size comes before anything drew: a frame composed here has the size without its picture */
+static LRESULT CALLBACK
+BetweenWndProc(HWND Window, UINT Message, WPARAM WParam, LPARAM LParam)
+{
+    if (Message == WM_NCPAINT || Message == WM_ERASEBKGND)
+    {
+        ok_hr(DwmFlush(), S_OK);
+        BetweenFlushes++;
+    }
+    return ResizeWndProc(Window, Message, WParam, LParam);
+}
+
+START_TEST(resize_between)
+{
+    static const SIZE Sizes[] = {{420, 300}, {200, 150}, {500, 160}, {220, 400}, {640, 440}};
+    HMODULE Profiler = LoadLibraryW(L"dwmprof.dll");
+    RESIZE_START Start = Profiler ? (RESIZE_START)GetProcAddress(Profiler, "DwmProfileStartCapture") : NULL;
+    RESIZE_STOP Stop = Profiler ? (RESIZE_STOP)GetProcAddress(Profiler, "DwmProfileStopCapture") : NULL;
+    WNDCLASSW Class = {0};
+    ULONG Session = 0, Step;
+    HWND Window;
+    HRESULT Hr;
+
+    if (!Start || !Stop)
+    {
+        skip("The compositor profiler is unavailable\n");
+        if (Profiler) FreeLibrary(Profiler);
+        return;
+    }
+    Class.lpfnWndProc = BetweenWndProc;
+    Class.hInstance = GetModuleHandleW(NULL);
+    Class.lpszClassName = L"DwmStackResizeBetween";
+    Class.hbrBackground = (HBRUSH)(COLOR_WINDOW + 1);
+    ok(RegisterClassW(&Class) != 0, "RegisterClassW failed, error %lu\n", GetLastError());
+    Window = CreateWindowExW(0, Class.lpszClassName, L"resize between", WS_OVERLAPPEDWINDOW | WS_VISIBLE,
+                             64, 64, 320, 240, NULL, NULL, Class.hInstance, NULL);
+    ok(Window != NULL, "CreateWindowExW failed, error %lu\n", GetLastError());
+    if (Window)
+    {
+        UpdateWindow(Window);
+        DwmFlush();
+        Hr = Start(&Session);
+        ok(SUCCEEDED(Hr), "DwmProfileStartCapture failed, hr %#lx\n", Hr);
+        if (SUCCEEDED(Hr))
+        {
+            for (Step = 0; Step < ARRAYSIZE(Sizes); ++Step)
+            {
+                BetweenFlushes = 0;
+                SetWindowPos(Window, NULL, 0, 0, Sizes[Step].cx, Sizes[Step].cy,
+                             SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+                ok(BetweenFlushes != 0, "Step %lu: no message came before the drawing\n", Step);
+                ResizePump();
+            }
+            DwmFlush();
+            FramesCheck(Stop, Session);
+        }
+        DestroyWindow(Window);
+    }
+    UnregisterClassW(Class.lpszClassName, Class.hInstance);
+    FreeLibrary(Profiler);
+}

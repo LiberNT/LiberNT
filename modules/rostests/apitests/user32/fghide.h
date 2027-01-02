@@ -10,6 +10,8 @@
 #define FGHIDE_CONTROL_CLASS L"ForegroundAfterHideControl"
 #define FGHIDE_WINDOW_CLASS  L"ForegroundAfterHideWindow"
 #define FGHIDE_READY_EVENT   L"ForegroundAfterHideReady"
+#define FGHIDE_FOCUS_EVENT   L"ForegroundAfterHideFocus"
+#define FGHIDE_CLICK_EVENT   L"ForegroundAfterHideClick"
 
 #define FGHIDE_CREATE   (WM_APP + 1)
 #define FGHIDE_DESTROY  (WM_APP + 2)

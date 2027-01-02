@@ -1571,6 +1571,8 @@ UINT MSI_OpenPackageW(LPCWSTR szPackage, DWORD dwOptions, MSIPACKAGE **pPackage)
 #ifdef __LIBERNT__
             if (r == ERROR_FUNCTION_FAILED)
                 return ERROR_INSTALL_PACKAGE_INVALID;
+            if (r == ERROR_OPEN_FAILED)
+                return ERROR_INSTALL_PACKAGE_OPEN_FAILED;
 #endif
             return r;
         }
@@ -1615,7 +1617,12 @@ UINT MSI_OpenPackageW(LPCWSTR szPackage, DWORD dwOptions, MSIPACKAGE **pPackage)
             product_version = get_product_version( db );
         msiobj_release( &db->hdr );
         TRACE("opening package %s\n", debugstr_w( localfile ));
+#ifdef __LIBERNT__
+        r = MSI_OpenDatabaseW( localfile, (dwOptions & MSI_OPENPACKAGEFLAGS_WRITABLE) ? MSIDBOPEN_TRANSACT
+                                                                                      : MSIDBOPEN_READONLY, &db );
+#else
         r = MSI_OpenDatabaseW( localfile, MSIDBOPEN_TRANSACT, &db );
+#endif
         if (r != ERROR_SUCCESS)
         {
             free( product_version );

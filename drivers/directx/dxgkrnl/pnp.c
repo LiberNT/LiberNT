@@ -1005,12 +1005,44 @@ DxgkpChildReportable(
 
 static BOOLEAN
 DxgkpChildWithheld(
+    _In_ PDXGKRNL_ADAPTER Adapter,
     _Inout_ PDXGK_CHILD_PDO_EXTENSION Child)
 {
+    ASSERT(Child->ParentAdapter == Adapter);
+    if (Child->Descriptor.ChildDeviceType == TypeVideoOutput && !Child->Reported &&
+        DxgkHotPlugWorkCoreAwaitsRebuildLocked(Child->Connected, Child->ConnectSequence, Adapter->HotPlugRebuiltGeneration))
+    {
+        Child->AwaitsRebuild = TRUE;
+        return TRUE;
+    }
     /* A monitor that came back before the PnP manager saw it go leaves before its new device arrives */
     if (Child->Reported && Child->Connected && Child->ConnectSequence != Child->ReportedConnectSequence)
         Child->ReconnectPending = TRUE;
     return Child->ReconnectPending;
+}
+
+/* Whether the PnP manager has to ask again for monitors that waited for this rebuild */
+BOOLEAN
+DxgkPnpReleaseRebuiltMonitorsLocked(
+    _In_ PDXGKRNL_ADAPTER Adapter)
+{
+    PLIST_ENTRY Entry;
+    BOOLEAN Released = FALSE;
+
+    ASSERT(KeGetCurrentIrql() == DISPATCH_LEVEL);
+    for (Entry = Adapter->ChildListHead.Flink; Entry != &Adapter->ChildListHead; Entry = Entry->Flink)
+    {
+        PDXGK_CHILD_PDO_EXTENSION Child = CONTAINING_RECORD(Entry, DXGK_CHILD_PDO_EXTENSION, ListEntry);
+
+        if (!Child->AwaitsRebuild ||
+            DxgkHotPlugWorkCoreAwaitsRebuildLocked(Child->Connected, Child->ConnectSequence, Adapter->HotPlugRebuiltGeneration))
+        {
+            continue;
+        }
+        Child->AwaitsRebuild = FALSE;
+        Released = Released || Child->Connected;
+    }
+    return Released;
 }
 
 static BOOLEAN
@@ -1100,6 +1132,7 @@ DxgkpEnsureChildDeviceObjects(
     for (;;)
     {
         PDXGK_CHILD_PDO_EXTENSION Pending = NULL;
+        PDEVICE_OBJECT Published = NULL;
         PDEVICE_OBJECT Pdo;
         PLIST_ENTRY Entry;
         KIRQL OldIrql;
@@ -1127,9 +1160,20 @@ DxgkpEnsureChildDeviceObjects(
         if (Pending->DeviceObject == NULL)
         {
             Pending->DeviceObject = Pdo;
+            if (Pending->Descriptor.ChildDeviceType == TypeVideoOutput &&
+                (InterlockedCompareExchange(&Adapter->ConsoleDisplayOff, 0, 0) || Pending->DevicePowerState != PowerDeviceD0))
+            {
+                Published = Pdo;
+                ObReferenceObject(Published);
+            }
             Pdo = NULL;
         }
         KeReleaseSpinLock(&Adapter->ChildListLock, OldIrql);
+        if (Published != NULL)
+        {
+            DxgkpChildFollowDisplayState(Adapter, Published);
+            ObDereferenceObject(Published);
+        }
         if (Pdo != NULL)
             DxgkpDeleteChildDeviceObject(Pdo);
     }
@@ -2110,7 +2154,7 @@ DxgkpQueryBusRelations(
         {
             PDXGK_CHILD_PDO_EXTENSION Child =
                 CONTAINING_RECORD(Entry, DXGK_CHILD_PDO_EXTENSION, ListEntry);
-            if (DxgkpChildReportable(Child, ExpectedEpoch) && Child->DeviceObject != NULL && !DxgkpChildWithheld(Child))
+            if (DxgkpChildReportable(Child, ExpectedEpoch) && Child->DeviceObject != NULL && !DxgkpChildWithheld(Adapter, Child))
                 Count++;
         }
         KeReleaseSpinLock(&Adapter->ChildListLock, OldIrql);
@@ -2148,7 +2192,7 @@ DxgkpQueryBusRelations(
         {
             PDXGK_CHILD_PDO_EXTENSION Child =
                 CONTAINING_RECORD(Entry, DXGK_CHILD_PDO_EXTENSION, ListEntry);
-            if (DxgkpChildWithheld(Child))
+            if (DxgkpChildWithheld(Adapter, Child))
             {
                 Child->Reported = FALSE;
                 continue;
@@ -2656,6 +2700,13 @@ DxgkpChildPdoPnpDispatch(
             DXGKRNL_TRACE("DxgkpChildPdoPnpDispatch: START_DEVICE ChildUid=%lu\n",
                           ChildExt->Descriptor.ChildUid);
             DxgkpChildPublishMonitor(DeviceObject, ChildExt);
+            /* While its driver was replaced, the monitor may have refused a power request */
+            if (ChildExt->ParentAdapter != NULL && ChildExt->Descriptor.ChildDeviceType == TypeVideoOutput &&
+                (ChildExt->DevicePowerState == PowerDeviceD3) !=
+                (InterlockedCompareExchange(&ChildExt->ParentAdapter->ConsoleDisplayOff, 0, 0) != FALSE))
+            {
+                DxgkpChildFollowDisplayState(ChildExt->ParentAdapter, DeviceObject);
+            }
             Status = STATUS_SUCCESS;
             Irp->IoStatus.Status = Status;
             IoCompleteRequest(Irp, IO_NO_INCREMENT);

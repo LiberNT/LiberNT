@@ -2792,6 +2792,132 @@ Done:
     CoUninitialize();
 }
 
+static BOOL WriteFolderFile(LPCWSTR Folder, LPCWSTR Name, PCSTR Text)
+{
+    WCHAR Path[MAX_PATH];
+    HANDLE File;
+    DWORD Size = lstrlenA(Text), Written = 0;
+    BOOL Done;
+
+    StringCchPrintfW(Path, ARRAYSIZE(Path), L"%s\\%s", Folder, Name);
+    File = CreateFileW(Path, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
+    ok(File != INVALID_HANDLE_VALUE, "CreateFile(%ls) failed %lu\n", Path, GetLastError());
+    if (File == INVALID_HANDLE_VALUE)
+        return FALSE;
+    Done = WriteFile(File, Text, Size, &Written, NULL) && Written == Size;
+    CloseHandle(File);
+    return Done;
+}
+
+static void CheckFolderPage(LPCWSTR Folder, PCSTR Mark, PCSTR Reference, LPCWSTR Expected)
+{
+    IHTMLDocument2 *Document;
+    IPersistMoniker *Persist = NULL;
+    IMoniker *Moniker = NULL;
+    WCHAR Path[MAX_PATH], Url[INTERNET_MAX_URL_LENGTH];
+    CHAR Html[1024];
+    DWORD Size = ARRAYSIZE(Url);
+    HRESULT hr;
+
+    StringCchPrintfA(Html, ARRAYSIZE(Html),
+                     "<!DOCTYPE html>\r\n%s<html><head><title>start</title>"
+                     "<meta http-equiv=\"X-UA-Compatible\" content=\"IE=EDGE\">"
+                     "<script type=\"text/javascript\" src=\"%s\"></script></head><body>page</body></html>",
+                     Mark, Reference);
+    if (!WriteFolderFile(Folder, L"page.html", Html))
+        return;
+    StringCchPrintfW(Path, ARRAYSIZE(Path), L"%s\\page.html", Folder);
+    Document = CreateDocument();
+    if (!Document)
+        return;
+    hr = UrlCreateFromPathW(Path, Url, &Size, 0);
+    ok(hr == S_OK, "UrlCreateFromPathW returned %08lx\n", hr);
+    hr = CreateURLMoniker(NULL, Url, &Moniker);
+    ok(hr == S_OK, "CreateURLMoniker returned %08lx\n", hr);
+    hr = IHTMLDocument2_QueryInterface(Document, &IID_IPersistMoniker, (VOID **)&Persist);
+    ok(hr == S_OK, "IPersistMoniker returned %08lx\n", hr);
+    if (Persist && Moniker)
+    {
+        hr = IPersistMoniker_Load(Persist, FALSE, Moniker, NULL, 0);
+        ok(hr == S_OK, "IPersistMoniker::Load returned %08lx\n", hr);
+        if (SUCCEEDED(hr) && WaitReadyState(Document, READYSTATE_COMPLETE, Reference))
+            CheckTitle(Document, Expected, Reference);
+    }
+    if (Persist)
+        IPersistMoniker_Release(Persist);
+    if (Moniker)
+        IMoniker_Release(Moniker);
+    IHTMLDocument2_Release(Document);
+    PumpMessages();
+}
+
+START_TEST(DocumentFileFolders)
+{
+    static const PCSTR Marks[] = { "", "<!-- saved from url=(0014)about:internet -->\r\n" };
+    static const LPCWSTR Folders[] = { L"", L"\\pages", L"\\pages\\one", L"\\pages\\one\\sub", L"\\pages\\two" };
+    static const struct { UINT Folder; LPCWSTR Name; PCSTR Text; } Scripts[] =
+    {
+        { 0, L"above.js", "document.title += '-above';" },
+        { 2, L"same.js", "document.title += '-same';" },
+        { 3, L"below.js", "document.title += '-below';" },
+        { 4, L"beside.js", "document.title += '-beside';" },
+    };
+    WCHAR Root[MAX_PATH], Other[MAX_PATH], Folder[ARRAYSIZE(Folders)][MAX_PATH], Path[MAX_PATH];
+    WCHAR Url[INTERNET_MAX_URL_LENGTH];
+    CHAR Address[INTERNET_MAX_URL_LENGTH];
+    DWORD Size = ARRAYSIZE(Url);
+    UINT i;
+
+    Size = GetTempPathW(ARRAYSIZE(Root), Root);
+    ok(Size && Size < 160, "GetTempPathW returned %lu\n", Size);
+    if (!Size || Size >= 160)
+        return;
+    StringCchPrintfW(Root + Size, ARRAYSIZE(Root) - Size, L"mshtml folders %lu", GetCurrentProcessId());
+    ok(GetWindowsDirectoryW(Other, ARRAYSIZE(Other)) >= 3, "GetWindowsDirectoryW failed %lu\n", GetLastError());
+    StringCchPrintfW(Other + 3, ARRAYSIZE(Other) - 3, L"mshtml-other-%lu", GetCurrentProcessId());
+    ok(CreateDirectoryW(Other, NULL), "CreateDirectory(%ls) failed %lu\n", Other, GetLastError());
+    WriteFolderFile(Other, L"other.js", "document.title += '-other';");
+    for (i = 0; i < ARRAYSIZE(Folders); i++)
+    {
+        StringCchPrintfW(Folder[i], MAX_PATH, L"%s%s", Root, Folders[i]);
+        ok(CreateDirectoryW(Folder[i], NULL), "CreateDirectory(%ls) failed %lu\n", Folder[i], GetLastError());
+    }
+    for (i = 0; i < ARRAYSIZE(Scripts); i++)
+        WriteFolderFile(Folder[Scripts[i].Folder], Scripts[i].Name, Scripts[i].Text);
+    StringCchPrintfW(Path, ARRAYSIZE(Path), L"%s\\other.js", Other);
+    Size = ARRAYSIZE(Url);
+    ok(UrlCreateFromPathW(Path, Url, &Size, 0) == S_OK, "UrlCreateFromPathW failed\n");
+    StringCchPrintfA(Address, ARRAYSIZE(Address), "%ls", Url);
+
+    CoInitialize(NULL);
+    for (i = 0; i < ARRAYSIZE(Marks); i++)
+    {
+        winetest_push_context(i ? "marked page" : "plain page");
+        CheckFolderPage(Folder[2], Marks[i], "same.js", L"start-same");
+        CheckFolderPage(Folder[2], Marks[i], "sub/below.js", L"start-below");
+        CheckFolderPage(Folder[2], Marks[i], "sub\\below.js", L"start-below");
+        CheckFolderPage(Folder[2], Marks[i], "../../above.js", L"start-above");
+        CheckFolderPage(Folder[2], Marks[i], "..\\two\\beside.js", L"start-beside");
+        CheckFolderPage(Folder[2], Marks[i], Address, L"start-other");
+        CheckFolderPage(Folder[2], Marks[i], "../missing.js", L"start");
+        winetest_pop_context();
+    }
+    CoUninitialize();
+
+    for (i = 0; i < ARRAYSIZE(Scripts); i++)
+    {
+        StringCchPrintfW(Path, ARRAYSIZE(Path), L"%s\\%s", Folder[Scripts[i].Folder], Scripts[i].Name);
+        DeleteFileW(Path);
+    }
+    StringCchPrintfW(Path, ARRAYSIZE(Path), L"%s\\page.html", Folder[2]);
+    DeleteFileW(Path);
+    for (i = ARRAYSIZE(Folders); i-- > 0;)
+        RemoveDirectoryW(Folder[i]);
+    StringCchPrintfW(Path, ARRAYSIZE(Path), L"%s\\other.js", Other);
+    DeleteFileW(Path);
+    RemoveDirectoryW(Other);
+}
+
 static void CheckResourceScript(LPCWSTR Module, UINT Id, LPCWSTR Expected)
 {
     WCHAR Url[INTERNET_MAX_URL_LENGTH];
@@ -2901,6 +3027,89 @@ START_TEST(DocumentDeferredScript)
 
     if (ResourceScriptModule(Module))
         CheckResourceScript(Module, 102, L"start-head-inline-body-first-second");
+}
+
+START_TEST(DocumentEncodedResource)
+{
+    static const struct
+    {
+        PCSTR What;
+        PCWSTR Expected;
+    } Checks[] =
+    {
+        { "script beside the page", L"loaded" },
+        { "location.href", L"same" },
+        { "location as text", L"same" },
+        { "unknown ActiveX object", L"800a01ad" },
+        { "XML file of another module", L"started" },
+        { "XML file beside the page", L"started" },
+        { "text of the XML file", L"text" },
+    };
+    WCHAR Module[MAX_PATH], Url[INTERNET_MAX_URL_LENGTH] = L"res://";
+    IHTMLDocument2 *Document = NULL;
+    IPersistMoniker *Persist = NULL;
+    IMoniker *Moniker = NULL;
+    BSTR Title = NULL;
+    PWSTR Next, End;
+    PCWSTR Source;
+    HRESULT hr;
+    UINT Index;
+
+    if (!ResourceScriptModule(Module))
+        return;
+    for (Source = Module; *Source; Source++)
+    {
+        WCHAR Single[2] = { *Source, 0 };
+        StringCchCatW(Url, ARRAYSIZE(Url), *Source == L'\\' ? L"%5C" : Single);
+    }
+    hr = StringCchCatW(Url, ARRAYSIZE(Url), L"/103");
+    ok(hr == S_OK, "StringCchCatW returned %08lx\n", hr);
+
+    CoInitialize(NULL);
+    Document = CreateDocument();
+    if (!Document)
+        goto Cleanup;
+    hr = CreateURLMoniker(NULL, Url, &Moniker);
+    ok(hr == S_OK, "CreateURLMoniker returned %08lx\n", hr);
+    if (FAILED(hr))
+        goto Cleanup;
+    hr = IHTMLDocument2_QueryInterface(Document, &IID_IPersistMoniker, (VOID **)&Persist);
+    ok(hr == S_OK, "IPersistMoniker returned %08lx\n", hr);
+    if (FAILED(hr))
+        goto Cleanup;
+    hr = IPersistMoniker_Load(Persist, FALSE, Moniker, NULL, 0);
+    ok(hr == S_OK, "IPersistMoniker::Load returned %08lx\n", hr);
+    if (FAILED(hr))
+        goto Cleanup;
+    for (;;)
+    {
+        PumpMessages();
+        SysFreeString(Title);
+        Title = NULL;
+        if (SUCCEEDED(GetTitle(Document, &Title)) && Title && !wcsncmp(Title, L"done;", 5))
+            break;
+        WaitForMessage();
+    }
+    Next = Title + 5;
+    for (Index = 0; Index < ARRAYSIZE(Checks); Index++)
+    {
+        End = Next ? wcschr(Next, L';') : NULL;
+        if (End)
+            *End++ = 0;
+        ok(Next && !wcscmp(Next, Checks[Index].Expected), "%s: \"%ls\", expected \"%ls\"\n",
+           Checks[Index].What, Next ? Next : L"(null)", Checks[Index].Expected);
+        Next = End;
+    }
+Cleanup:
+    SysFreeString(Title);
+    if (Persist)
+        IPersistMoniker_Release(Persist);
+    if (Moniker)
+        IMoniker_Release(Moniker);
+    if (Document)
+        IHTMLDocument2_Release(Document);
+    PumpMessages();
+    CoUninitialize();
 }
 
 START_TEST(DocumentSelectorAlias)

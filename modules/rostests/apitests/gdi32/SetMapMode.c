@@ -487,9 +487,101 @@ static void Test_ScreenExtentsFollowMode(void)
     ReleaseDC(NULL, hHeldDC);
 }
 
+/* An isotropic extent shrinks to equal scales when the mapping is used, not when something else of the DC is read or set */
+static void Test_IsotropicFit(void)
+{
+    typedef BOOL (WINAPI *SETVIRTUALRESOLUTION)(HDC, DWORD, DWORD, DWORD, DWORD);
+    SETVIRTUALRESOLUTION pSetVirtualResolution;
+    INT Width = GetDeviceCaps(GetDC(0), HORZRES), Height = GetDeviceCaps(GetDC(0), VERTRES);
+    SIZE Extent;
+    POINT Point;
+    BOOL Fits;
+    UINT Case;
+    HDC hDC;
+
+    pSetVirtualResolution = (SETVIRTUALRESOLUTION)GetProcAddress(GetModuleHandleW(L"gdi32.dll"), "SetVirtualResolution");
+    ok(pSetVirtualResolution != NULL, "SetVirtualResolution is not exported\n");
+    if (pSetVirtualResolution == NULL)
+        return;
+
+    for (Case = 0; Case < 13; Case++)
+    {
+        hDC = CreateCompatibleDC(NULL);
+        SetMapMode(hDC, MM_ISOTROPIC);
+        /* Twice as tall as it is wide for the same number of pixels: the fitted height is half the height */
+        ok(pSetVirtualResolution(hDC, 1000, 1000, 100, 200), "case %u: SetVirtualResolution failed\n", Case);
+        Fits = FALSE;
+        switch (Case)
+        {
+            case 0:
+                GetViewportExtEx(hDC, &Extent);
+                Fits = TRUE;
+                break;
+            case 1:
+                Point.x = Point.y = 100;
+                LPtoDP(hDC, &Point, 1);
+                Fits = TRUE;
+                break;
+            case 2:
+                SetMapMode(hDC, MM_ISOTROPIC);
+                GetViewportExtEx(hDC, &Extent);
+                Fits = TRUE;
+                break;
+            case 3:
+                SaveDC(hDC);
+                GetViewportExtEx(hDC, &Extent);
+                RestoreDC(hDC, -1);
+                GetViewportExtEx(hDC, &Extent);
+                Fits = TRUE;
+                break;
+            case 4:
+                break;
+            case 5:
+                GetMapMode(hDC);
+                GetWindowExtEx(hDC, &Extent);
+                break;
+            case 6:
+                SetBkColor(hDC, RGB(1, 2, 3));
+                SetTextColor(hDC, RGB(1, 2, 3));
+                SetBkMode(hDC, TRANSPARENT);
+                break;
+            case 7:
+                SetViewportOrgEx(hDC, 5, 5, NULL);
+                break;
+            case 8:
+                SaveDC(hDC);
+                RestoreDC(hDC, -1);
+                break;
+            case 9:
+                SetGraphicsMode(hDC, GM_ADVANCED);
+                break;
+            case 10:
+                SelectObject(hDC, GetStockObject(SYSTEM_FONT));
+                break;
+            case 11:
+                GetDeviceCaps(hDC, HORZRES);
+                break;
+            case 12:
+                SetROP2(hDC, R2_NOT);
+                SetTextAlign(hDC, TA_CENTER);
+                break;
+        }
+        SetMapMode(hDC, MM_ANISOTROPIC);
+        Extent.cx = Extent.cy = 0;
+        ok(GetViewportExtEx(hDC, &Extent), "case %u: GetViewportExtEx failed\n", Case);
+        ok(Extent.cx == Width, "case %u: the width is %ld, not %d\n", Case, Extent.cx, Width);
+        if (Fits)
+            ok(Extent.cy < -Height / 2 + 4 && Extent.cy > -Height / 2 - 4, "case %u: the height is %ld, not half of %d\n", Case, Extent.cy, -Height);
+        else
+            ok(Extent.cy == -Height, "case %u: the height is %ld, not %d\n", Case, Extent.cy, -Height);
+        DeleteDC(hDC);
+    }
+}
+
 START_TEST(SetMapMode)
 {
     Test_SetMapMode();
     Test_VirtualResolution();
     Test_ScreenExtentsFollowMode();
+    Test_IsotropicFit();
 }

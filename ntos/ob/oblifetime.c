@@ -563,9 +563,9 @@ ObpSetPermanentObject(
     ObpAcquireObjectLock(Header);
 
     if (Permanent)
-        Header->Flags |= OB_FLAG_PERMANENT;
+        InterlockedOr8((PCHAR)&Header->Flags, OB_FLAG_PERMANENT);
     else
-        Header->Flags &= ~OB_FLAG_PERMANENT;
+        InterlockedAnd8((PCHAR)&Header->Flags, (CHAR)~OB_FLAG_PERMANENT);
 
     ObpReleaseObjectLock(Header);
 
@@ -615,7 +615,7 @@ ObDeleteCapturedInsertInfo(
             Header->ObjectCreateInfo = NULL;
         }
 
-        Header->Flags &= ~OB_FLAG_CREATE_INFO;
+        InterlockedAnd8((PCHAR)&Header->Flags, (CHAR)~OB_FLAG_CREATE_INFO);
     }
 }
 
@@ -967,7 +967,7 @@ ObpPublishObjectType(
     if (CreatorInfo != NULL)
     {
         InsertTailList(&ObpTypeObjectType->TypeList, &CreatorInfo->TypeList);
-        Header->Flags &= ~OB_FLAG_CREATE_INFO;
+        InterlockedAnd8((PCHAR)&Header->Flags, (CHAR)~OB_FLAG_CREATE_INFO);
     }
 
     ASSERT(ObpTypeObjectType->TotalNumberOfObjects < RTL_NUMBER_OF(ObTypeIndexTable));

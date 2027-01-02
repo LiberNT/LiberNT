@@ -207,6 +207,8 @@ struct channel
     WS_MESSAGE             *msg;
     WS_ENCODING             encoding;
     enum session_state      session_state;
+    BOOL                    session_ended;
+    HANDLE                  accept_cancel;
     struct dictionary       dict_send;
     struct dictionary       dict_recv;
     struct queue            send_q;
@@ -229,6 +231,12 @@ struct channel
         {
             SOCKET socket;
         } udp;
+        struct
+        {
+            SRWLOCK      lock;
+            struct pipe *pipe;
+        } pipe;
+        struct custom_channel *custom;
     } u;
     char                   *read_buf;
     ULONG                   read_buflen;
@@ -264,6 +272,18 @@ static struct channel *alloc_channel(void)
     return ret;
 }
 
+struct custom_channel *channel_get_custom( WS_CHANNEL *handle )
+{
+    struct channel *channel = (struct channel *)handle;
+    struct custom_channel *custom = NULL;
+
+    if (!channel) return NULL;
+    EnterCriticalSection( &channel->cs );
+    if (channel->magic == CHANNEL_MAGIC && channel->binding == WS_CUSTOM_CHANNEL_BINDING) custom = channel->u.custom;
+    LeaveCriticalSection( &channel->cs );
+    return custom;
+}
+
 static void clear_addr( WS_ENDPOINT_ADDRESS *addr )
 {
     free( addr->url.chars );
@@ -293,8 +313,40 @@ static void clear_queue( struct queue *queue )
     queue->ready   = NULL;
 }
 
+static struct pipe *get_pipe( struct channel *channel )
+{
+    struct pipe *pipe;
+
+    AcquireSRWLockShared( &channel->u.pipe.lock );
+    if ((pipe = channel->u.pipe.pipe)) pipe_addref( pipe );
+    ReleaseSRWLockShared( &channel->u.pipe.lock );
+    return pipe;
+}
+
+static void set_pipe( struct channel *channel, struct pipe *pipe )
+{
+    struct pipe *old;
+
+    AcquireSRWLockExclusive( &channel->u.pipe.lock );
+    old = channel->u.pipe.pipe;
+    channel->u.pipe.pipe = pipe;
+    ReleaseSRWLockExclusive( &channel->u.pipe.lock );
+    if (!old) return;
+    pipe_cancel( old );
+    pipe_release( old );
+}
+
 static void abort_channel( struct channel *channel )
 {
+    if (channel->binding == WS_NAMEDPIPE_CHANNEL_BINDING)
+    {
+        struct pipe *pipe = get_pipe( channel );
+        if (pipe)
+        {
+            pipe_cancel( pipe );
+            pipe_release( pipe );
+        }
+    }
     clear_queue( &channel->send_q );
     clear_queue( &channel->recv_q );
 }
@@ -305,8 +357,11 @@ static void abort_channel( struct channel *channel )
 HRESULT WINAPI WsAbortChannel( WS_CHANNEL *handle, WS_ERROR *error )
 {
     struct channel *channel = (struct channel *)handle;
+    struct custom_channel *custom;
 
     TRACE( "%p %p\n", handle, error );
+
+    if ((custom = channel_get_custom( handle ))) return custom_channel_abort( custom, error );
 
     EnterCriticalSection( &channel->cs );
 
@@ -317,6 +372,11 @@ HRESULT WINAPI WsAbortChannel( WS_CHANNEL *handle, WS_ERROR *error )
     }
 
     abort_channel( channel );
+    if (channel->binding == WS_NAMEDPIPE_CHANNEL_BINDING)
+    {
+        set_pipe( channel, NULL );
+        if (channel->state == WS_CHANNEL_STATE_OPEN) channel->state = WS_CHANNEL_STATE_FAULTED;
+    }
 
     LeaveCriticalSection( &channel->cs );
     return S_OK;
@@ -326,6 +386,7 @@ static void reset_channel( struct channel *channel )
 {
     channel->state         = WS_CHANNEL_STATE_CREATED;
     channel->session_state = SESSION_STATE_UNINITIALIZED;
+    channel->session_ended = FALSE;
     clear_addr( &channel->addr );
     init_dict( &channel->dict_send, channel->dict_size );
     init_dict( &channel->dict_recv, channel->dict_size );
@@ -357,6 +418,10 @@ static void reset_channel( struct channel *channel )
         channel->u.udp.socket = -1;
         break;
 
+    case WS_NAMEDPIPE_CHANNEL_BINDING:
+        set_pipe( channel, NULL );
+        break;
+
     default: break;
     }
 }
@@ -385,6 +450,7 @@ static void free_channel( struct channel *channel )
 {
     abort_channel( channel );
     reset_channel( channel );
+    if (channel->binding == WS_CUSTOM_CHANNEL_BINDING) custom_channel_free( channel->u.custom );
 
     WsFreeWriter( channel->writer );
     WsFreeReader( channel->reader );
@@ -458,7 +524,7 @@ static HRESULT create_channel( WS_CHANNEL_TYPE type, WS_CHANNEL_BINDING binding,
                                const WS_CHANNEL_PROPERTY *properties, ULONG count, struct channel **ret )
 {
     struct channel *channel;
-    ULONG i, msg_size = 65536;
+    ULONG i, msg_size = 65536, connect_timeout = 30000;
     WS_ENVELOPE_VERSION env_version = WS_ENVELOPE_VERSION_SOAP_1_2;
     WS_ADDRESSING_VERSION addr_version = WS_ADDRESSING_VERSION_1_0;
     HRESULT hr;
@@ -492,6 +558,15 @@ static HRESULT create_channel( WS_CHANNEL_TYPE type, WS_CHANNEL_BINDING binding,
     case WS_UDP_CHANNEL_BINDING:
         channel->u.udp.socket = -1;
         channel->encoding     = WS_ENCODING_XML_UTF8;
+        break;
+
+    case WS_NAMEDPIPE_CHANNEL_BINDING:
+        channel->encoding     = WS_ENCODING_XML_BINARY_SESSION_1;
+        channel->dict_size    = 2048;
+        channel->dict_send.str_bytes_max = channel->dict_size;
+        channel->dict_recv.str_bytes_max = channel->dict_size;
+        prop_set( channel->prop, channel->prop_count, WS_CHANNEL_PROPERTY_CONNECT_TIMEOUT,
+                  &connect_timeout, sizeof(connect_timeout) );
         break;
 
     default: break;
@@ -539,7 +614,8 @@ static HRESULT create_channel( WS_CHANNEL_TYPE type, WS_CHANNEL_BINDING binding,
 
         }
         case WS_CHANNEL_PROPERTY_MAX_SESSION_DICTIONARY_SIZE:
-            if (channel->binding != WS_TCP_CHANNEL_BINDING || !prop->value || prop->valueSize != sizeof(channel->dict_size))
+            if ((channel->binding != WS_TCP_CHANNEL_BINDING && channel->binding != WS_NAMEDPIPE_CHANNEL_BINDING) ||
+                !prop->value || prop->valueSize != sizeof(channel->dict_size))
             {
                 free_channel( channel );
                 return E_INVALIDARG;
@@ -564,6 +640,28 @@ static HRESULT create_channel( WS_CHANNEL_TYPE type, WS_CHANNEL_BINDING binding,
     return S_OK;
 }
 
+static HRESULT create_custom_channel( WS_CHANNEL_TYPE type, const WS_CHANNEL_PROPERTY *properties, ULONG count,
+                                      struct custom_listener *listener, WS_CHANNEL **handle, WS_ERROR *error )
+{
+    struct custom_channel *custom;
+    struct channel *channel;
+    HRESULT hr;
+
+    if ((hr = custom_channel_create( type, properties, count, listener, &custom, error )) != S_OK) return hr;
+    if (!(channel = alloc_channel()))
+    {
+        custom_channel_free( custom );
+        return E_OUTOFMEMORY;
+    }
+    channel->type     = type;
+    channel->binding  = WS_CUSTOM_CHANNEL_BINDING;
+    channel->u.custom = custom;
+
+    TRACE( "created %p\n", channel );
+    *handle = (WS_CHANNEL *)channel;
+    return S_OK;
+}
+
 /**************************************************************************
  *          WsCreateChannel		[webservices.@]
  */
@@ -581,6 +679,9 @@ HRESULT WINAPI WsCreateChannel( WS_CHANNEL_TYPE type, WS_CHANNEL_BINDING binding
 
     if (!handle) return E_INVALIDARG;
 
+    if (binding == WS_CUSTOM_CHANNEL_BINDING)
+        return create_custom_channel( type, properties, count, NULL, handle, error );
+    if (binding == WS_NAMEDPIPE_CHANNEL_BINDING && type != WS_CHANNEL_TYPE_DUPLEX_SESSION) return E_INVALIDARG;
     if (type != WS_CHANNEL_TYPE_REQUEST && type != WS_CHANNEL_TYPE_DUPLEX &&
         type != WS_CHANNEL_TYPE_DUPLEX_SESSION)
     {
@@ -588,7 +689,7 @@ HRESULT WINAPI WsCreateChannel( WS_CHANNEL_TYPE type, WS_CHANNEL_BINDING binding
         return E_NOTIMPL;
     }
     if (binding != WS_HTTP_CHANNEL_BINDING && binding != WS_TCP_CHANNEL_BINDING &&
-        binding != WS_UDP_CHANNEL_BINDING)
+        binding != WS_UDP_CHANNEL_BINDING && binding != WS_NAMEDPIPE_CHANNEL_BINDING)
     {
         FIXME( "channel binding %u not implemented\n", binding );
         return E_NOTIMPL;
@@ -623,6 +724,8 @@ HRESULT WINAPI WsCreateChannelForListener( WS_LISTENER *listener_handle, const W
     if ((hr = WsGetListenerProperty( listener_handle, WS_LISTENER_PROPERTY_CHANNEL_BINDING, &binding,
                                      sizeof(binding), NULL )) != S_OK) return hr;
 
+    if (binding == WS_CUSTOM_CHANNEL_BINDING)
+        return create_custom_channel( type, properties, count, listener_get_custom( listener_handle ), handle, error );
     if ((hr = create_channel( type, binding, properties, count, &channel )) != S_OK) return hr;
 
     TRACE( "created %p\n", channel );
@@ -661,12 +764,15 @@ void WINAPI WsFreeChannel( WS_CHANNEL *handle )
 HRESULT WINAPI WsResetChannel( WS_CHANNEL *handle, WS_ERROR *error )
 {
     struct channel *channel = (struct channel *)handle;
+    struct custom_channel *custom;
     HRESULT hr = S_OK;
 
     TRACE( "%p %p\n", handle, error );
     if (error) FIXME( "ignoring error parameter\n" );
 
     if (!channel) return E_INVALIDARG;
+
+    if ((custom = channel_get_custom( handle ))) return custom_channel_reset( custom, error );
 
     EnterCriticalSection( &channel->cs );
 
@@ -696,12 +802,15 @@ HRESULT WINAPI WsGetChannelProperty( WS_CHANNEL *handle, WS_CHANNEL_PROPERTY_ID 
                                      ULONG size, WS_ERROR *error )
 {
     struct channel *channel = (struct channel *)handle;
+    struct custom_channel *custom;
     HRESULT hr = S_OK;
 
     TRACE( "%p %u %p %lu %p\n", handle, id, buf, size, error );
     if (error) FIXME( "ignoring error parameter\n" );
 
     if (!channel) return E_INVALIDARG;
+
+    if ((custom = channel_get_custom( handle ))) return custom_channel_get_property( custom, id, buf, size, error );
 
     EnterCriticalSection( &channel->cs );
 
@@ -729,7 +838,8 @@ HRESULT WINAPI WsGetChannelProperty( WS_CHANNEL *handle, WS_CHANNEL_PROPERTY_ID 
         break;
 
     case WS_CHANNEL_PROPERTY_MAX_SESSION_DICTIONARY_SIZE:
-        if (channel->binding != WS_TCP_CHANNEL_BINDING || !buf || size != sizeof(channel->dict_size))
+        if ((channel->binding != WS_TCP_CHANNEL_BINDING && channel->binding != WS_NAMEDPIPE_CHANNEL_BINDING) ||
+            !buf || size != sizeof(channel->dict_size))
             hr = E_INVALIDARG;
         else
             *(ULONG *)buf = channel->dict_size;
@@ -751,12 +861,15 @@ HRESULT WINAPI WsSetChannelProperty( WS_CHANNEL *handle, WS_CHANNEL_PROPERTY_ID 
                                      ULONG size, WS_ERROR *error )
 {
     struct channel *channel = (struct channel *)handle;
+    struct custom_channel *custom;
     HRESULT hr;
 
     TRACE( "%p %u %p %lu %p\n", handle, id, value, size, error );
     if (error) FIXME( "ignoring error parameter\n" );
 
     if (!channel) return E_INVALIDARG;
+
+    if ((custom = channel_get_custom( handle ))) return custom_channel_set_property( custom, id, value, size, error );
 
     EnterCriticalSection( &channel->cs );
 
@@ -796,6 +909,28 @@ static HRESULT send_byte( SOCKET socket, BYTE byte )
     if (count < 0) return HRESULT_FROM_WIN32( WSAGetLastError() );
     if (count != 1) return WS_E_OTHER;
     return S_OK;
+}
+
+static HRESULT send_pipe( struct channel *channel, const void *bytes, ULONG len )
+{
+    struct pipe *pipe;
+    HRESULT hr;
+
+    if (!(pipe = get_pipe( channel ))) return WS_E_OPERATION_ABORTED;
+    hr = pipe_send( pipe, bytes, len );
+    pipe_release( pipe );
+    return hr;
+}
+
+static HRESULT receive_pipe( struct channel *channel, void *bytes, ULONG len )
+{
+    struct pipe *pipe;
+    HRESULT hr;
+
+    if (!(pipe = get_pipe( channel ))) return WS_E_OPERATION_ABORTED;
+    hr = pipe_receive( pipe, bytes, len, channel->accept_cancel, pipe_deadline( INFINITE ) );
+    pipe_release( pipe );
+    return hr;
 }
 
 struct async
@@ -840,6 +975,14 @@ static HRESULT shutdown_session( struct channel *channel )
         if ((hr = send_byte( channel->u.tcp.socket, FRAME_RECORD_TYPE_END )) != S_OK) return hr;
         channel->session_state = SESSION_STATE_SHUTDOWN;
         return S_OK;
+
+    case WS_NAMEDPIPE_CHANNEL_BINDING:
+    {
+        BYTE end = FRAME_RECORD_TYPE_END;
+        if ((hr = send_pipe( channel, &end, sizeof(end) )) != S_OK) return hr;
+        channel->session_state = SESSION_STATE_SHUTDOWN;
+        return S_OK;
+    }
 
     default:
         FIXME( "unhandled binding %u\n", channel->binding );
@@ -887,6 +1030,7 @@ static HRESULT check_state( struct channel *channel, WS_CHANNEL_STATE state_expe
 HRESULT WINAPI WsShutdownSessionChannel( WS_CHANNEL *handle, const WS_ASYNC_CONTEXT *ctx, WS_ERROR *error )
 {
     struct channel *channel = (struct channel *)handle;
+    struct custom_channel *custom;
     WS_ASYNC_CONTEXT ctx_local;
     struct async async;
     HRESULT hr;
@@ -895,6 +1039,8 @@ HRESULT WINAPI WsShutdownSessionChannel( WS_CHANNEL *handle, const WS_ASYNC_CONT
     if (error) FIXME( "ignoring error parameter\n" );
 
     if (!channel) return E_INVALIDARG;
+
+    if ((custom = channel_get_custom( handle ))) return custom_channel_shutdown( custom, ctx, error );
 
     EnterCriticalSection( &channel->cs );
 
@@ -963,6 +1109,7 @@ static HRESULT queue_close_channel( struct channel *channel, const WS_ASYNC_CONT
 HRESULT WINAPI WsCloseChannel( WS_CHANNEL *handle, const WS_ASYNC_CONTEXT *ctx, WS_ERROR *error )
 {
     struct channel *channel = (struct channel *)handle;
+    struct custom_channel *custom;
     WS_ASYNC_CONTEXT ctx_local;
     struct async async;
     HRESULT hr;
@@ -971,6 +1118,8 @@ HRESULT WINAPI WsCloseChannel( WS_CHANNEL *handle, const WS_ASYNC_CONTEXT *ctx, 
     if (error) FIXME( "ignoring error parameter\n" );
 
     if (!channel) return E_INVALIDARG;
+
+    if ((custom = channel_get_custom( handle ))) return custom_channel_close( custom, ctx, error );
 
     EnterCriticalSection( &channel->cs );
 
@@ -1172,6 +1321,34 @@ static HRESULT open_channel_udp( struct channel *channel )
     return S_OK;
 }
 
+static HRESULT send_preamble( struct channel *channel );
+
+static HRESULT open_channel_pipe( struct channel *channel )
+{
+    ULONGLONG deadline;
+    struct pipe *pipe;
+    ULONG timeout;
+    HRESULT hr;
+    BYTE byte;
+
+    prop_get( channel->prop, channel->prop_count, WS_CHANNEL_PROPERTY_CONNECT_TIMEOUT, &timeout, sizeof(timeout) );
+    deadline = pipe_deadline( timeout );
+
+    if ((hr = pipe_create( &pipe )) != S_OK) return hr;
+    set_pipe( channel, pipe_addref( pipe ) );
+
+    if ((hr = pipe_connect( pipe, &channel->addr.url, deadline )) != S_OK) goto done;
+    if ((hr = send_preamble( channel )) != S_OK) goto done;
+    if ((hr = pipe_receive( pipe, &byte, sizeof(byte), NULL, deadline )) != S_OK) goto done;
+    if (byte == FRAME_RECORD_TYPE_PREAMBLE_ACK) channel->session_state = SESSION_STATE_SETUP_COMPLETE;
+    else hr = byte == FRAME_RECORD_TYPE_FAULT ? WS_E_OTHER : WS_E_INVALID_FORMAT;
+
+done:
+    if (hr != S_OK) set_pipe( channel, NULL );
+    pipe_release( pipe );
+    return hr;
+}
+
 static HRESULT open_channel( struct channel *channel, const WS_ENDPOINT_ADDRESS *endpoint )
 {
     HRESULT hr;
@@ -1200,6 +1377,10 @@ static HRESULT open_channel( struct channel *channel, const WS_ENDPOINT_ADDRESS 
 
     case WS_UDP_CHANNEL_BINDING:
         hr = open_channel_udp( channel );
+        break;
+
+    case WS_NAMEDPIPE_CHANNEL_BINDING:
+        hr = open_channel_pipe( channel );
         break;
 
     default:
@@ -1251,6 +1432,7 @@ HRESULT WINAPI WsOpenChannel( WS_CHANNEL *handle, const WS_ENDPOINT_ADDRESS *end
                               WS_ERROR *error )
 {
     struct channel *channel = (struct channel *)handle;
+    struct custom_channel *custom;
     WS_ASYNC_CONTEXT ctx_local;
     struct async async;
     HRESULT hr;
@@ -1259,6 +1441,8 @@ HRESULT WINAPI WsOpenChannel( WS_CHANNEL *handle, const WS_ENDPOINT_ADDRESS *end
     if (error) FIXME( "ignoring error parameter\n" );
 
     if (!channel || !endpoint) return E_INVALIDARG;
+
+    if ((custom = channel_get_custom( handle ))) return custom_channel_open( custom, endpoint, ctx, error );
 
     EnterCriticalSection( &channel->cs );
 
@@ -1482,18 +1666,28 @@ static HRESULT send_bytes( SOCKET socket, char *bytes, int len )
     return S_OK;
 }
 
+static HRESULT send_frame( struct channel *channel )
+{
+    if (channel->binding == WS_NAMEDPIPE_CHANNEL_BINDING)
+        return send_pipe( channel, channel->send_buf, channel->send_size );
+    return send_bytes( channel->u.tcp.socket, channel->send_buf, channel->send_size );
+}
+
 static HRESULT send_preamble( struct channel *channel )
 {
     HRESULT hr;
     if ((hr = write_preamble( channel )) != S_OK) return hr;
-    if ((hr = send_bytes( channel->u.tcp.socket, channel->send_buf, channel->send_size )) != S_OK) return hr;
+    if ((hr = send_frame( channel )) != S_OK) return hr;
     channel->send_size = 0;
     return S_OK;
 }
 
 static HRESULT receive_bytes( struct channel *channel, unsigned char *bytes, int len )
 {
-    int count = recv( channel->u.tcp.socket, (char *)bytes, len, 0 );
+    int count;
+
+    if (channel->binding == WS_NAMEDPIPE_CHANNEL_BINDING) return receive_pipe( channel, bytes, len );
+    count = recv( channel->u.tcp.socket, (char *)bytes, len, 0 );
     if (count < 0) return HRESULT_FROM_WIN32( WSAGetLastError() );
     if (count != len) return WS_E_INVALID_FORMAT;
     return S_OK;
@@ -1526,7 +1720,7 @@ static HRESULT send_sized_envelope( struct channel *channel, BYTE *data, ULONG l
 {
     HRESULT hr;
     if ((hr = write_sized_envelope( channel, data, len )) != S_OK) return hr;
-    if ((hr = send_bytes( channel->u.tcp.socket, channel->send_buf, channel->send_size )) != S_OK) return hr;
+    if ((hr = send_frame( channel )) != S_OK) return hr;
     channel->send_size = 0;
     return S_OK;
 }
@@ -1559,6 +1753,10 @@ static HRESULT send_message_bytes( struct channel *channel, WS_MESSAGE *msg )
         if ((hr = open_http_request( channel, &channel->u.http.request )) != S_OK) return hr;
         if ((hr = message_insert_http_headers( msg, channel->u.http.request )) != S_OK) return hr;
         return send_message_http( channel->u.http.request, buf.bytes, buf.length );
+
+    case WS_NAMEDPIPE_CHANNEL_BINDING:
+        if (channel->session_state != SESSION_STATE_SETUP_COMPLETE) return WS_E_INVALID_OPERATION;
+        return send_sized_envelope( channel, buf.bytes, buf.length );
 
     case WS_TCP_CHANNEL_BINDING:
         if (channel->type & WS_CHANNEL_TYPE_SESSION)
@@ -1608,7 +1806,7 @@ HRESULT channel_send_message( WS_CHANNEL *handle, WS_MESSAGE *msg )
     }
 
     hr = send_message_bytes( channel, msg );
-    if (hr != S_OK) channel->state = WS_CHANNEL_STATE_FAULTED;
+    if (FAILED(hr)) channel->state = WS_CHANNEL_STATE_FAULTED;
 
     LeaveCriticalSection( &channel->cs );
     return hr;
@@ -1784,6 +1982,7 @@ HRESULT WINAPI WsSendMessage( WS_CHANNEL *handle, WS_MESSAGE *msg, const WS_MESS
                               WS_ERROR *error )
 {
     struct channel *channel = (struct channel *)handle;
+    struct custom_channel *custom;
     WS_ASYNC_CONTEXT ctx_local;
     struct async async;
     HRESULT hr;
@@ -1792,6 +1991,9 @@ HRESULT WINAPI WsSendMessage( WS_CHANNEL *handle, WS_MESSAGE *msg, const WS_MESS
     if (error) FIXME( "ignoring error parameter\n" );
 
     if (!channel || !msg || !desc) return E_INVALIDARG;
+
+    if ((custom = channel_get_custom( handle )))
+        return custom_channel_send( custom, msg, desc, option, body, size, NULL, ctx, error );
 
     EnterCriticalSection( &channel->cs );
 
@@ -1829,6 +2031,7 @@ HRESULT WINAPI WsSendReplyMessage( WS_CHANNEL *handle, WS_MESSAGE *msg, const WS
                                    const WS_ASYNC_CONTEXT *ctx, WS_ERROR *error )
 {
     struct channel *channel = (struct channel *)handle;
+    struct custom_channel *custom;
     WS_ASYNC_CONTEXT ctx_local;
     struct async async;
     GUID id;
@@ -1838,6 +2041,9 @@ HRESULT WINAPI WsSendReplyMessage( WS_CHANNEL *handle, WS_MESSAGE *msg, const WS
     if (error) FIXME( "ignoring error parameter\n" );
 
     if (!channel || !msg || !desc || !request) return E_INVALIDARG;
+
+    if ((custom = channel_get_custom( handle )))
+        return custom_channel_send( custom, msg, desc, option, body, size, request, ctx, error );
 
     EnterCriticalSection( &channel->cs );
 
@@ -1925,6 +2131,7 @@ static HRESULT init_reader( struct channel *channel )
         if (channel->binding == WS_UDP_CHANNEL_BINDING ||
             (channel->binding == WS_TCP_CHANNEL_BINDING && !(channel->type & WS_CHANNEL_TYPE_SESSION)))
         {
+            reader_enable_refill( channel->reader );
             stream.readCallback      = read_callback;
             stream.readCallbackState = (channel->binding == WS_UDP_CHANNEL_BINDING) ?
                                         &channel->u.udp.socket : &channel->u.tcp.socket;
@@ -2013,6 +2220,11 @@ static HRESULT receive_message_sized( struct channel *channel, unsigned int size
     if ((hr = resize_read_buffer( channel, size )) != S_OK) return hr;
 
     channel->read_size = 0;
+    if (channel->binding == WS_NAMEDPIPE_CHANNEL_BINDING)
+    {
+        if ((hr = receive_pipe( channel, channel->read_buf, size )) == S_OK) channel->read_size = size;
+        return hr;
+    }
     while (channel->read_size < size)
     {
         if ((bytes_read = recv( channel->u.tcp.socket, channel->read_buf + offset, to_read, 0 )) < 0)
@@ -2139,7 +2351,11 @@ static HRESULT receive_sized_envelope( struct channel *channel )
     HRESULT hr;
 
     if ((hr = receive_bytes( channel, &type, 1 )) != S_OK) return hr;
-    if (type == FRAME_RECORD_TYPE_END) return WS_S_END;
+    if (type == FRAME_RECORD_TYPE_END)
+    {
+        channel->session_ended = TRUE;
+        return WS_S_END;
+    }
     if (type != FRAME_RECORD_TYPE_SIZED_ENVELOPE) return WS_E_INVALID_FORMAT;
     if ((hr = receive_size( channel, &size )) != S_OK) return hr;
     if ((hr = receive_message_sized( channel, size )) != S_OK) return hr;
@@ -2250,8 +2466,12 @@ error:
 
 static HRESULT send_preamble_ack( struct channel *channel )
 {
+    BYTE ack = FRAME_RECORD_TYPE_PREAMBLE_ACK;
     HRESULT hr;
-    if ((hr = send_byte( channel->u.tcp.socket, FRAME_RECORD_TYPE_PREAMBLE_ACK )) != S_OK) return hr;
+
+    if (channel->binding == WS_NAMEDPIPE_CHANNEL_BINDING) hr = send_pipe( channel, &ack, sizeof(ack) );
+    else hr = send_byte( channel->u.tcp.socket, ack );
+    if (hr != S_OK) return hr;
     channel->session_state = SESSION_STATE_SETUP_COMPLETE;
     return S_OK;
 }
@@ -2260,6 +2480,7 @@ static HRESULT receive_message_bytes_session( struct channel *channel )
 {
     HRESULT hr;
 
+    if (channel->session_ended) return WS_S_END;
     if ((hr = receive_sized_envelope( channel )) != S_OK) return hr;
     if (channel->encoding == WS_ENCODING_XML_BINARY_SESSION_1)
     {
@@ -2304,6 +2525,9 @@ static HRESULT receive_message_bytes( struct channel *channel, WS_MESSAGE *msg )
     case WS_UDP_CHANNEL_BINDING:
         return S_OK;
 
+    case WS_NAMEDPIPE_CHANNEL_BINDING:
+        return receive_message_bytes_session( channel );
+
     default:
         ERR( "unhandled binding %u\n", channel->binding );
         return E_NOTIMPL;
@@ -2329,7 +2553,7 @@ HRESULT channel_receive_message( WS_CHANNEL *handle, WS_MESSAGE *msg )
     }
 
     if ((hr = receive_message_bytes( channel, msg )) == S_OK) hr = init_reader( channel );
-    if (hr != S_OK) channel->state = WS_CHANNEL_STATE_FAULTED;
+    if (FAILED(hr)) channel->state = WS_CHANNEL_STATE_FAULTED;
 
     LeaveCriticalSection( &channel->cs );
     return hr;
@@ -2370,7 +2594,9 @@ static HRESULT receive_message( struct channel *channel, WS_MESSAGE *msg, const 
     HRESULT hr;
     ULONG i;
 
-    if ((hr = receive_message_bytes( channel, msg )) != S_OK) goto done;
+    if ((hr = receive_message_bytes( channel, msg )) == WS_S_END)
+        return option == WS_RECEIVE_REQUIRED_MESSAGE ? WS_E_INVALID_FORMAT : WS_S_END;
+    if (hr != S_OK) goto done;
     if ((hr = init_reader( channel )) != S_OK) goto done;
 
     for (i = 0; i < count; i++)
@@ -2453,6 +2679,7 @@ HRESULT WINAPI WsReceiveMessage( WS_CHANNEL *handle, WS_MESSAGE *msg, const WS_M
                                  void *value, ULONG size, ULONG *index, const WS_ASYNC_CONTEXT *ctx, WS_ERROR *error )
 {
     struct channel *channel = (struct channel *)handle;
+    struct custom_channel *custom;
     WS_ASYNC_CONTEXT ctx_local;
     struct async async;
     HRESULT hr;
@@ -2461,6 +2688,10 @@ HRESULT WINAPI WsReceiveMessage( WS_CHANNEL *handle, WS_MESSAGE *msg, const WS_M
            value, size, index, ctx, error );
 
     if (!channel || !msg || !desc || !count) return E_INVALIDARG;
+
+    if ((custom = channel_get_custom( handle )))
+        return custom_channel_receive( custom, msg, desc, count, option, read_option, heap, value, size, index, ctx,
+                                       error );
 
     EnterCriticalSection( &channel->cs );
 
@@ -2573,6 +2804,7 @@ HRESULT WINAPI WsRequestReply( WS_CHANNEL *handle, WS_MESSAGE *request, const WS
                                WS_HEAP *heap, void *value, ULONG size, const WS_ASYNC_CONTEXT *ctx, WS_ERROR *error )
 {
     struct channel *channel = (struct channel *)handle;
+    struct custom_channel *custom;
     WS_ASYNC_CONTEXT ctx_local;
     struct async async;
     HRESULT hr;
@@ -2581,6 +2813,10 @@ HRESULT WINAPI WsRequestReply( WS_CHANNEL *handle, WS_MESSAGE *request, const WS
            request_body, request_size, reply, reply_desc, read_option, heap, value, size, ctx, error );
 
     if (!channel || !request || !reply) return E_INVALIDARG;
+
+    if ((custom = channel_get_custom( handle )))
+        return custom_channel_request( custom, request, request_desc, write_option, request_body, request_size, reply,
+                                       reply_desc, read_option, heap, value, size, ctx, error );
 
     EnterCriticalSection( &channel->cs );
 
@@ -2658,6 +2894,7 @@ static HRESULT queue_read_message_start( struct channel *channel, WS_MESSAGE *ms
 HRESULT WINAPI WsReadMessageStart( WS_CHANNEL *handle, WS_MESSAGE *msg, const WS_ASYNC_CONTEXT *ctx, WS_ERROR *error )
 {
     struct channel *channel = (struct channel *)handle;
+    struct custom_channel *custom;
     WS_ASYNC_CONTEXT ctx_local;
     struct async async;
     HRESULT hr;
@@ -2666,6 +2903,8 @@ HRESULT WINAPI WsReadMessageStart( WS_CHANNEL *handle, WS_MESSAGE *msg, const WS
     if (error) FIXME( "ignoring error parameter\n" );
 
     if (!channel || !msg) return E_INVALIDARG;
+
+    if ((custom = channel_get_custom( handle ))) return custom_channel_read_start( custom, msg, ctx, error );
 
     EnterCriticalSection( &channel->cs );
 
@@ -2738,6 +2977,7 @@ static HRESULT queue_read_message_end( struct channel *channel, WS_MESSAGE *msg,
 HRESULT WINAPI WsReadMessageEnd( WS_CHANNEL *handle, WS_MESSAGE *msg, const WS_ASYNC_CONTEXT *ctx, WS_ERROR *error )
 {
     struct channel *channel = (struct channel *)handle;
+    struct custom_channel *custom;
     WS_ASYNC_CONTEXT ctx_local;
     struct async async;
     HRESULT hr;
@@ -2746,6 +2986,8 @@ HRESULT WINAPI WsReadMessageEnd( WS_CHANNEL *handle, WS_MESSAGE *msg, const WS_A
     if (error) FIXME( "ignoring error parameter\n" );
 
     if (!channel || !msg) return E_INVALIDARG;
+
+    if ((custom = channel_get_custom( handle ))) return custom_channel_read_end( custom, msg, ctx, error );
 
     EnterCriticalSection( &channel->cs );
 
@@ -2818,6 +3060,7 @@ static HRESULT queue_write_message_start( struct channel *channel, WS_MESSAGE *m
 HRESULT WINAPI WsWriteMessageStart( WS_CHANNEL *handle, WS_MESSAGE *msg, const WS_ASYNC_CONTEXT *ctx, WS_ERROR *error )
 {
     struct channel *channel = (struct channel *)handle;
+    struct custom_channel *custom;
     WS_ASYNC_CONTEXT ctx_local;
     struct async async;
     HRESULT hr;
@@ -2826,6 +3069,8 @@ HRESULT WINAPI WsWriteMessageStart( WS_CHANNEL *handle, WS_MESSAGE *msg, const W
     if (error) FIXME( "ignoring error parameter\n" );
 
     if (!channel || !msg) return E_INVALIDARG;
+
+    if ((custom = channel_get_custom( handle ))) return custom_channel_write_start( custom, msg, ctx, error );
 
     EnterCriticalSection( &channel->cs );
 
@@ -2899,6 +3144,7 @@ static HRESULT queue_write_message_end( struct channel *channel, WS_MESSAGE *msg
 HRESULT WINAPI WsWriteMessageEnd( WS_CHANNEL *handle, WS_MESSAGE *msg, const WS_ASYNC_CONTEXT *ctx, WS_ERROR *error )
 {
     struct channel *channel = (struct channel *)handle;
+    struct custom_channel *custom;
     WS_ASYNC_CONTEXT ctx_local;
     struct async async;
     HRESULT hr;
@@ -2907,6 +3153,8 @@ HRESULT WINAPI WsWriteMessageEnd( WS_CHANNEL *handle, WS_MESSAGE *msg, const WS_
     if (error) FIXME( "ignoring error parameter\n" );
 
     if (!channel || !msg) return E_INVALIDARG;
+
+    if ((custom = channel_get_custom( handle ))) return custom_channel_write_end( custom, msg, ctx, error );
 
     EnterCriticalSection( &channel->cs );
 
@@ -3043,6 +3291,85 @@ HRESULT channel_accept_udp( SOCKET socket, HANDLE wait, HANDLE cancel, WS_CHANNE
     }
 
     LeaveCriticalSection( &channel->cs );
+    return hr;
+}
+
+static HRESULT accept_pipe( struct channel *channel, const GUID *id, HANDLE cancel )
+{
+    struct pipe *pipe;
+    HRESULT hr;
+
+    if (channel->state != WS_CHANNEL_STATE_CREATED) return WS_E_INVALID_OPERATION;
+    if ((hr = pipe_create( &pipe )) != S_OK) return hr;
+    set_pipe( channel, pipe_addref( pipe ) );
+
+    channel->accept_cancel = cancel;
+    if ((hr = pipe_accept( pipe, id, cancel )) == S_OK && (hr = receive_preamble( channel )) == S_OK)
+        hr = send_preamble_ack( channel );
+    channel->accept_cancel = NULL;
+
+    if (hr == S_OK) channel->state = WS_CHANNEL_STATE_OPEN;
+    else set_pipe( channel, NULL );
+    pipe_release( pipe );
+    return hr;
+}
+
+struct accept_pipe
+{
+    struct task      task;
+    struct channel  *channel;
+    GUID             id;
+    HANDLE           cancel;
+    WS_ASYNC_CONTEXT ctx;
+};
+
+static void accept_pipe_proc( struct task *task )
+{
+    struct accept_pipe *a = (struct accept_pipe *)task;
+    HRESULT hr;
+
+    hr = accept_pipe( a->channel, &a->id, a->cancel );
+
+    TRACE( "calling %p(%#lx)\n", a->ctx.callback, hr );
+    a->ctx.callback( hr, WS_LONG_CALLBACK, a->ctx.callbackState );
+    TRACE( "%p returned\n", a->ctx.callback );
+}
+
+HRESULT channel_accept_pipe( WS_CHANNEL *handle, const GUID *id, HANDLE cancel, const WS_ASYNC_CONTEXT *ctx )
+{
+    struct channel *channel = (struct channel *)handle;
+    WS_ASYNC_CONTEXT ctx_local;
+    struct accept_pipe *a;
+    struct async async;
+    HRESULT hr;
+
+    EnterCriticalSection( &channel->cs );
+
+    if (channel->magic != CHANNEL_MAGIC || channel->binding != WS_NAMEDPIPE_CHANNEL_BINDING)
+    {
+        LeaveCriticalSection( &channel->cs );
+        return E_INVALIDARG;
+    }
+    if (!(a = malloc( sizeof(*a) )))
+    {
+        LeaveCriticalSection( &channel->cs );
+        return E_OUTOFMEMORY;
+    }
+
+    if (!ctx) async_init( &async, &ctx_local );
+    a->task.proc = accept_pipe_proc;
+    a->channel   = channel;
+    a->id        = *id;
+    a->cancel    = cancel;
+    a->ctx       = ctx ? *ctx : ctx_local;
+    if ((hr = queue_task( &channel->recv_q, &a->task )) != WS_S_ASYNC) free( a );
+
+    LeaveCriticalSection( &channel->cs );
+    if (!ctx)
+    {
+        if (hr == WS_S_ASYNC) hr = async_wait( &async );
+        CloseHandle( async.done );
+    }
     return hr;
 }
 

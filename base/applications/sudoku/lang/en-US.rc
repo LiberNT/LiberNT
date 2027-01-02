@@ -1,0 +1,123 @@
+/*
+ * PROJECT:     LiberNT Sudoku
+ * LICENSE:     GPL-3.0-only (https://spdx.org/licenses/GPL-3.0-only)
+ * PURPOSE:     English resources
+ * COPYRIGHT:   Copyright 2026 LiberNT
+ */
+
+LANGUAGE LANG_ENGLISH, SUBLANG_ENGLISH_US
+
+IDM_MAIN MENU
+BEGIN
+    POPUP "&Game"
+    BEGIN
+        MENUITEM "&New game\tF2", CMD_NEW
+        POPUP "New &level"
+        BEGIN
+            MENUITEM "&Easy", CMD_NEW_FIRST
+            MENUITEM "&Medium", CMD_NEW_FIRST + 1
+            MENUITEM "&Hard", CMD_NEW_FIRST + 2
+            MENUITEM "E&xpert", CMD_NEW_FIRST + 3
+        END
+        MENUITEM "&Daily puzzle\tCtrl+D", CMD_DAILY
+        MENUITEM SEPARATOR
+        MENUITEM "&Restart this puzzle", CMD_RESTART
+        MENUITEM "&Pause\tP", CMD_PAUSE
+        MENUITEM SEPARATOR
+        MENUITEM "E&xit\tAlt+F4", CMD_EXIT
+    END
+    POPUP "&Edit"
+    BEGIN
+        MENUITEM "&Undo\tCtrl+Z", CMD_UNDO
+        MENUITEM "&Redo\tCtrl+Y", CMD_REDO
+        MENUITEM SEPARATOR
+        MENUITEM "&Erase\tDel", CMD_ERASE
+        MENUITEM "&Notes\tN", CMD_NOTES
+        MENUITEM "&Fill in all notes", CMD_FILL_NOTES
+        MENUITEM SEPARATOR
+        MENUITEM "&Hint\tH", CMD_HINT
+    END
+    POPUP "&View"
+    BEGIN
+        MENUITEM "&2D board", CMD_FLAT
+        MENUITEM "&3D board", CMD_SOLID
+        MENUITEM "&Switch 2D and 3D\tV", CMD_SWITCH_VIEW
+        MENUITEM "&Reset 3D view\tHome", CMD_RESET_VIEW
+        MENUITEM SEPARATOR
+        MENUITEM "Highlight row, column and &box", CMD_RELATED
+        MENUITEM "Show &wrong numbers", CMD_MISTAKES
+    END
+    POPUP "&Help"
+    BEGIN
+        MENUITEM "&How to play\tF1", CMD_HOW
+        MENUITEM "&About Sudoku", CMD_ABOUT
+    END
+END
+
+IDM_LEVEL MENU
+BEGIN
+    POPUP ""
+    BEGIN
+        MENUITEM "&Easy", CMD_NEW_FIRST
+        MENUITEM "&Medium", CMD_NEW_FIRST + 1
+        MENUITEM "&Hard", CMD_NEW_FIRST + 2
+        MENUITEM "E&xpert", CMD_NEW_FIRST + 3
+        MENUITEM SEPARATOR
+        MENUITEM "&Daily puzzle", CMD_DAILY
+    END
+END
+
+STRINGTABLE
+BEGIN
+    IDS_TITLE "Sudoku"
+    IDS_LEVEL_FIRST "Easy"
+    IDS_LEVEL_FIRST + 1 "Medium"
+    IDS_LEVEL_FIRST + 2 "Hard"
+    IDS_LEVEL_FIRST + 3 "Expert"
+    IDS_DAILY "Daily, %1"
+    IDS_TOOL_FIRST "Undo"
+    IDS_TOOL_FIRST + 1 "Redo"
+    IDS_TOOL_FIRST + 2 "Erase"
+    IDS_TOOL_FIRST + 3 "Notes"
+    IDS_TOOL_FIRST + 4 "Hint"
+    IDS_KEY_FIRST "Ctrl+Z"
+    IDS_KEY_FIRST + 1 "Ctrl+Y"
+    IDS_KEY_FIRST + 2 "Del"
+    IDS_KEY_FIRST + 3 "N"
+    IDS_KEY_FIRST + 4 "H"
+    IDS_FLAT "2D"
+    IDS_SOLID "3D"
+    IDS_DAILY_TITLE "Daily puzzles"
+    IDS_BEST "Best time"
+    IDS_AVERAGE "Average"
+    IDS_SOLVED "Solved"
+    IDS_FILLED "%1 of 81 filled in"
+    IDS_PAUSED "Paused"
+    IDS_CONTINUE "Click here or press P to go on."
+    IDS_DONE "Solved in %1"
+    IDS_DONE_BEST "Your best %1 time so far."
+    IDS_DONE_HELPED "With hints, so no best time."
+    IDS_DONE_PLAIN "Your best %1 time is %2."
+    IDS_NEW_GAME "New game"
+    IDS_DAY_OPEN "%1: %2 puzzle"
+    IDS_DAY_SOLVED "%1: %2 puzzle, solved"
+    IDS_HINT_WRONG "This number is wrong."
+    IDS_HINT_BLOCK "Only one number of this box can go here. Press H again to fill it in."
+    IDS_HINT_ROW "Only one number of this row can go here. Press H again to fill it in."
+    IDS_HINT_COLUMN "Only one number of this column can go here. Press H again to fill it in."
+    IDS_HINT_CELL "Row, column and box leave one number for this cell. Press H again to fill it in."
+    IDS_HINT_DEDUCED "Rule out pairs and lines around this cell first. Press H again to fill it in."
+    IDS_HINT_NONE "This one takes a longer chain of thought. Press H again to fill it in."
+    IDS_LEAVE "Leave this puzzle?"
+    IDS_LEAVE_TEXT "The numbers that you filled in are lost."
+    IDS_HOW "How to play"
+    IDS_HOW_TEXT "Fill the grid so that each row, each column and each box has the numbers 1 to 9 once.\n\nArrow keys\tmove\n1 to 9\t\tfill in a number\nShift+1 to 9\twrite a note\nDel\t\terase\nN\t\tswitch notes on or off\nH\t\tshow a hint, press again to fill it in\nV\t\tswitch between 2D and 3D\nP\t\tpause\n\nIn 3D, drag the board to turn it and use the wheel to zoom."
+    IDS_ABOUT "A new puzzle whenever you like."
+    IDS_DAY_FIRST "Monday"
+    IDS_DAY_FIRST + 1 "Tuesday"
+    IDS_DAY_FIRST + 2 "Wednesday"
+    IDS_DAY_FIRST + 3 "Thursday"
+    IDS_DAY_FIRST + 4 "Friday"
+    IDS_DAY_FIRST + 5 "Saturday"
+    IDS_DAY_FIRST + 6 "Sunday"
+END

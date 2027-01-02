@@ -141,6 +141,9 @@ struct domdoc
 static HRESULT set_doc_event(domdoc *doc, eventid_t eid, const VARIANT *v)
 {
     IDispatch *disp;
+#ifdef __LIBERNT__
+    IDispatch *previous;
+#endif
 
     switch (V_VT(v))
     {
@@ -158,8 +161,17 @@ static HRESULT set_doc_event(domdoc *doc, eventid_t eid, const VARIANT *v)
         return DISP_E_TYPEMISMATCH;
     }
 
+#ifdef __LIBERNT__
+    previous = doc->events[eid];
+    doc->events[eid] = NULL;
+    if (previous) IDispatch_Release(previous);
+    previous = doc->events[eid];
+    doc->events[eid] = disp;
+    if (previous) IDispatch_Release(previous);
+#else
     if (doc->events[eid]) IDispatch_Release(doc->events[eid]);
     doc->events[eid] = disp;
+#endif
 
     return S_OK;
 }

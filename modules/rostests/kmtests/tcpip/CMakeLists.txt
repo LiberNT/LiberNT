@@ -2,7 +2,7 @@
 set(CMAKE_INCLUDE_CURRENT_DIR OFF)
 include_directories(../include)
 
-set(tcpip_root "${REACTOS_SOURCE_DIR}/drivers/network/tcpip")
+set(tcpip_root "${LIBERNT_SOURCE_DIR}/drivers/network/tcpip")
 add_library(tcpip_route_test OBJECT
     ${tcpip_root}/ip/ipv4/route.c
     ${tcpip_root}/ip/ipv4/selector.c
@@ -48,9 +48,9 @@ target_include_directories(tcpip_packet_test BEFORE PRIVATE
 
 list(APPEND TCPIP_TEST_DRV_SOURCE
     ../kmtest_drv/kmtest_standalone.c
-    ${REACTOS_SOURCE_DIR}/drivers/network/inet/mptcp.c
-    ${REACTOS_SOURCE_DIR}/drivers/network/inet/mptcp_cng.c
-    ${REACTOS_SOURCE_DIR}/drivers/network/inet/mptcp_wire.c
+    ${LIBERNT_SOURCE_DIR}/drivers/network/inet/mptcp.c
+    ${LIBERNT_SOURCE_DIR}/drivers/network/inet/mptcp_cng.c
+    ${LIBERNT_SOURCE_DIR}/drivers/network/inet/mptcp_wire.c
     multipath.c
     cancel.c
     connect.c
@@ -60,7 +60,7 @@ list(APPEND TCPIP_TEST_DRV_SOURCE
 add_library(tcpip_drv MODULE ${TCPIP_TEST_DRV_SOURCE})
 set_module_type(tcpip_drv kernelmodedriver)
 target_link_libraries(tcpip_drv tcpip_route_test tcpip_packet_test kmtest_printf ${PSEH_LIB})
-target_include_directories(tcpip_drv BEFORE PRIVATE "${REACTOS_SOURCE_DIR}/drivers/network/inet")
+target_include_directories(tcpip_drv BEFORE PRIVATE "${LIBERNT_SOURCE_DIR}/drivers/network/inet")
 add_importlibs(tcpip_drv ntoskrnl hal cng)
 target_compile_definitions(tcpip_drv PRIVATE KMT_STANDALONE_DRIVER)
 #add_pch(tcpip_drv ../include/kmt_test.h)

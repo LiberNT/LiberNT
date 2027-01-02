@@ -1,6 +1,6 @@
 
-include_directories(${REACTOS_SOURCE_DIR}/sdk/include/libernt/idl)
-add_rpc_files(server ${REACTOS_SOURCE_DIR}/sdk/include/libernt/idl/wlansvc.idl)
+include_directories(${LIBERNT_SOURCE_DIR}/sdk/include/libernt/idl)
+add_rpc_files(server ${LIBERNT_SOURCE_DIR}/sdk/include/libernt/idl/wlansvc.idl)
 
 list(APPEND SOURCE
     wlansvc.c
@@ -24,4 +24,4 @@ endif()
 set_module_type(wlansvc win32cui UNICODE)
 add_importlibs(wlansvc advapi32 crypt32 rpcrt4 iphlpapi msvcrt kernel32 ntdll)
 add_pch(wlansvc precomp.h SOURCE)
-add_cd_file(TARGET wlansvc DESTINATION reactos/system32 FOR all)
+add_cd_file(TARGET wlansvc DESTINATION libernt/system32 FOR all)

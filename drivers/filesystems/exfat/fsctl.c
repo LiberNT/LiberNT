@@ -302,7 +302,7 @@ ExFatVerifyVolume(
     }
 
     ExFreePoolWithTag(BootSector, TAG_EXFAT_IO);
-    Vcb->StorageDevice->Flags &= ~DO_VERIFY_VOLUME;
+    InterlockedAnd((PLONG)&Vcb->StorageDevice->Flags, ~DO_VERIFY_VOLUME);
     return STATUS_SUCCESS;
 }
 

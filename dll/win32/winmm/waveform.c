@@ -1672,6 +1672,11 @@ static LRESULT WINMM_PrepareHeader(HWAVE hwave, WAVEHDR *header)
         DWORD size;
         MMRESULT mr;
 
+#ifdef __LIBERNT__
+        size = 0;
+        mr = MMSYSERR_NOERROR;
+        if(header->dwBufferLength)
+#endif
         mr = acmStreamSize(device->acm_handle, header->dwBufferLength, &size,
                 ACM_STREAMSIZEF_SOURCE);
         if(mr != MMSYSERR_NOERROR){
