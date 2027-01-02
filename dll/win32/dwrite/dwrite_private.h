@@ -170,6 +170,7 @@ struct dwrite_fontset_entry;
 
 struct fontface_desc
 {
+    IDWriteLocalizedStrings *system_alias;
     IDWriteFactory7 *factory;
     DWRITE_FONT_FACE_TYPE face_type;
     IDWriteFontFile *file;
@@ -204,6 +205,7 @@ struct dwrite_font_instances
 
 struct fontfacecached
 {
+    BOOL system_alias;
     struct list entry;
     IDWriteFontFace7 *fontface;
 };
@@ -400,7 +402,7 @@ extern HRESULT factory_get_cached_fontface(const struct fontface_desc *desc, str
 extern void factory_detach_fontcollection(IDWriteFactory7 *factory, IDWriteFontCollection3 *collection);
 extern void factory_detach_gdiinterop(IDWriteFactory7 *factory, IDWriteGdiInterop1 *interop);
 extern struct fontfacecached *factory_cache_fontface(IDWriteFactory7 *factory, struct list *fontfaces,
-        IDWriteFontFace7 *fontface);
+        IDWriteFontFace7 *fontface, BOOL system_alias);
 extern IDWriteFontFile *get_fontfile_from_font(IDWriteFont *font);
 extern void    get_logfont_from_font(IDWriteFont*,LOGFONTW*);
 extern void    get_logfont_from_fontface(IDWriteFontFace*,LOGFONTW*);
