@@ -7,6 +7,7 @@
 
 #include <apitest.h>
 #include <windows.h>
+#include <dwmapi.h>
 
 typedef HRESULT (WINAPI *PFN_DWM_FLUSH)(VOID);
 typedef HRESULT (WINAPI *PFN_DWM_IS_COMPOSITION_ENABLED)(BOOL *);
@@ -56,6 +57,131 @@ RegionScreenPixel(INT X, INT Y)
 
     ReleaseDC(NULL, Screen);
     return Pixel;
+}
+
+static void
+CheckScreen(PCSTR Name, INT X, INT Y, COLORREF Expected)
+{
+    COLORREF Pixel = RegionScreenPixel(X, Y);
+
+    ok(Pixel == Expected, "%s: the screen shows 0x%06lx at %d,%d instead of 0x%06lx\n", Name, Pixel, X, Y, Expected);
+}
+
+static LRESULT CALLBACK
+RegionClientFrameProc(HWND Window, UINT Message, WPARAM wParam, LPARAM lParam)
+{
+    if (Message == WM_NCCALCSIZE && wParam)
+        return 0;
+    return RegionWndProc(Window, Message, wParam, lParam);
+}
+
+static LRESULT CALLBACK
+RegionClientCaptionProc(HWND Window, UINT Message, WPARAM wParam, LPARAM lParam)
+{
+    if (Message == WM_NCCALCSIZE && wParam)
+    {
+        NCCALCSIZE_PARAMS *Params = (NCCALCSIZE_PARAMS *)lParam;
+        LONG Top = Params->rgrc[0].top;
+        LRESULT Result = DefWindowProcW(Window, Message, wParam, lParam);
+
+        Params->rgrc[0].top = Top;
+        return Result;
+    }
+    return RegionWndProc(Window, Message, wParam, lParam);
+}
+
+static HWND
+RegionCreateFramed(WNDPROC Proc, INT X, INT Y)
+{
+    HRESULT (WINAPI *SetAttribute)(HWND, DWORD, LPCVOID, DWORD) =
+        (void *)GetProcAddress(GetModuleHandleW(L"dwmapi.dll"), "DwmSetWindowAttribute");
+    HWND Window = CreateWindowExW(WS_EX_TOPMOST, L"DwmWindowRegion", L"region", WS_OVERLAPPEDWINDOW, X, Y, 300, 220,
+                                  NULL, NULL, GetModuleHandleW(NULL), NULL);
+    BOOL Disabled = TRUE;
+
+    ok(Window != NULL, "The framed window could not be created: %lu\n", GetLastError());
+    if (Window == NULL)
+        return NULL;
+    SetWindowLongPtrW(Window, GWLP_USERDATA, (LONG_PTR)REGION_FRONT_COLOR);
+    SetWindowLongPtrW(Window, GWLP_WNDPROC, (LONG_PTR)Proc);
+    SetWindowPos(Window, NULL, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
+    if (SetAttribute != NULL)
+        SetAttribute(Window, DWMWA_TRANSITIONS_FORCEDISABLED, &Disabled, sizeof(Disabled));
+    return Window;
+}
+
+static void
+RegionShow(HWND Window, INT Command, PFN_DWM_FLUSH Flush)
+{
+    ShowWindow(Window, Command);
+    InvalidateRect(Window, NULL, FALSE);
+    UpdateWindow(Window);
+    Flush();
+    Flush();
+}
+
+/* The region counts from the corner of the window, also when the frame has an invisible border to resize it */
+static void
+TestFramed(PCSTR Name, WNDPROC Proc, PFN_DWM_FLUSH Flush)
+{
+    HWND Back = RegionCreateWindow(80, 80, 400, REGION_BACK_COLOR);
+    HWND Window = RegionCreateFramed(Proc, 120, 120);
+    POINT Client = { 0, 0 };
+    RECT Place;
+
+    if (Back != NULL && Window != NULL)
+    {
+        ClientToScreen(Window, &Client);
+        GetWindowRect(Window, &Place);
+        OffsetRect(&Place, -Client.x, -Client.y);
+        ok(SetWindowRgn(Window, CreateRectRgn(40 - Place.left, 30 - Place.top, 140 - Place.left, 90 - Place.top), TRUE) != 0,
+           "SetWindowRgn failed\n");
+        RegionShow(Window, SW_SHOWNOACTIVATE, Flush);
+        CheckScreen(Name, Client.x + 40, Client.y + 30, REGION_FRONT_COLOR);
+        CheckScreen(Name, Client.x + 139, Client.y + 89, REGION_FRONT_COLOR);
+        CheckScreen(Name, Client.x + 39, Client.y + 60, REGION_BACK_COLOR);
+        CheckScreen(Name, Client.x + 90, Client.y + 29, REGION_BACK_COLOR);
+        CheckScreen(Name, Client.x + 140, Client.y + 60, REGION_BACK_COLOR);
+        CheckScreen(Name, Client.x + 90, Client.y + 90, REGION_BACK_COLOR);
+    }
+    if (Window != NULL)
+        DestroyWindow(Window);
+    if (Back != NULL)
+        DestroyWindow(Back);
+}
+
+/* With a second monitor a maximized window is cut off at the edge of its own one, and nothing else of it is missing */
+static void
+TestMaximized(PCSTR Name, WNDPROC Proc, PFN_DWM_FLUSH Flush)
+{
+    HWND Back = RegionCreateWindow(0, 0, 100, REGION_BACK_COLOR);
+    HWND Window = RegionCreateFramed(Proc, 120, 120);
+    POINT Client = { 0, 0 };
+    INT Top, Middle;
+    RECT Work;
+
+    if (Back != NULL && Window != NULL && SystemParametersInfoW(SPI_GETWORKAREA, 0, &Work, 0))
+    {
+        SetCursorPos((Work.left + Work.right) / 2, (Work.top + Work.bottom) / 2);
+        SetWindowPos(Back, NULL, Work.left, Work.top, Work.right - Work.left, Work.bottom - Work.top,
+                     SWP_NOZORDER | SWP_NOACTIVATE);
+        UpdateWindow(Back);
+        RegionShow(Window, SW_MAXIMIZE, Flush);
+        ClientToScreen(Window, &Client);
+        Top = max(Client.y, Work.top);
+        Middle = (Work.top + Work.bottom) / 2 + 40;
+        CheckScreen(Name, Work.left, Middle, REGION_FRONT_COLOR);
+        CheckScreen(Name, Work.left + 7, Middle, REGION_FRONT_COLOR);
+        CheckScreen(Name, Work.left + 8, Middle, REGION_FRONT_COLOR);
+        CheckScreen(Name, Work.right - 1, Middle, REGION_FRONT_COLOR);
+        CheckScreen(Name, Work.left + 200, Top, REGION_FRONT_COLOR);
+        CheckScreen(Name, Work.left + 200, Top + 7, REGION_FRONT_COLOR);
+        CheckScreen(Name, Work.left + 200, Work.bottom - 1, REGION_FRONT_COLOR);
+    }
+    if (Window != NULL)
+        DestroyWindow(Window);
+    if (Back != NULL)
+        DestroyWindow(Back);
 }
 
 START_TEST(window_region)
@@ -116,6 +242,14 @@ START_TEST(window_region)
     ok(Hr == S_OK, "DwmFlush returned 0x%08lx\n", Hr);
     ok(RegionScreenPixel(220, 220) == REGION_FRONT_COLOR, "Without a region the window shows 0x%06lx\n",
        RegionScreenPixel(220, 220));
+
+    DestroyWindow(Front);
+    DestroyWindow(Back);
+    Front = Back = NULL;
+    TestFramed("with a caption", RegionWndProc, Flush);
+    TestFramed("with its own caption", RegionClientCaptionProc, Flush);
+    TestMaximized("maximized", RegionWndProc, Flush);
+    TestMaximized("maximized with its own frame", RegionClientFrameProc, Flush);
 
 Cleanup:
     if (Front)

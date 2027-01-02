@@ -28,10 +28,10 @@ DwmWindowRectToScreen(const DWM_WIN *Window, const RECTL *Shape, LONG OriginX, L
 {
     LONGLONG Left, Top, Right, Bottom, X, Y;
 
-    Left = Shape->left;
-    Top = Shape->top;
-    Right = Shape->right;
-    Bottom = Shape->bottom;
+    Left = (LONGLONG)Shape->left - Window->SourceX;
+    Top = (LONGLONG)Shape->top - Window->SourceY;
+    Right = (LONGLONG)Shape->right - Window->SourceX;
+    Bottom = (LONGLONG)Shape->bottom - Window->SourceY;
     if (Window->AnimFlags != 0)
     {
         X = Window->AnimX;
@@ -70,17 +70,10 @@ DwmWindowShapeRect(const DWM_WIN *Window, ULONG Index, LONG OriginX, LONG Origin
 static inline BOOL
 DwmFrameShownRect(const DWM_WIN *Window, ULONG Index, LONG OriginX, LONG OriginY, RECT *Rect)
 {
-    RECTL Shown;
-
     if (Index >= Window->DxShownCount || g_DwmShapeRects == NULL || Window->DxShownBase > g_DwmShapeRectTotal ||
         Window->DxShownCount > g_DwmShapeRectTotal - Window->DxShownBase)
         return FALSE;
-    Shown = g_DwmShapeRects[Window->DxShownBase + Index];
-    Shown.left -= Window->SourceX;
-    Shown.right -= Window->SourceX;
-    Shown.top -= Window->SourceY;
-    Shown.bottom -= Window->SourceY;
-    DwmWindowRectToScreen(Window, &Shown, OriginX, OriginY, Rect);
+    DwmWindowRectToScreen(Window, &g_DwmShapeRects[Window->DxShownBase + Index], OriginX, OriginY, Rect);
     return TRUE;
 }
 
