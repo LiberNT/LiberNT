@@ -26,6 +26,7 @@ extern void func_visual_tree_cross_adapter_warp(void);
 extern void func_visual3_overloads(void);
 extern void func_winrt_composition(void);
 extern void func_winrt_expression(void);
+extern void func_winrt_updates(void);
 
 const struct test winetest_testlist[] =
 {
@@ -54,5 +55,6 @@ const struct test winetest_testlist[] =
     { "visual3_overloads", func_visual3_overloads },
     { "winrt_composition", func_winrt_composition },
     { "winrt_expression", func_winrt_expression },
+    { "winrt_updates", func_winrt_updates },
     { 0, 0 }
 };

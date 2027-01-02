@@ -1,6 +1,6 @@
 /*
  * PROJECT:     LiberNT DirectComposition
- * LICENSE:     GPL-3.0-only (https://spdx.org/licenses/GPL-3.0-only)
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
  * PURPOSE:     Windows.UI.Composition classes on top of DirectComposition
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
@@ -80,6 +80,7 @@ struct class_info
     void (*destroy)(struct object *object);
     BOOL not_closable;
     const struct property *properties;
+    void (*abandon)(struct object *object);
 };
 
 struct object
@@ -298,6 +299,7 @@ struct compositor
     CRITICAL_SECTION cs;
     IDCompositionDesktopDevice *device;
     ID3D11Device *color_device;
+    UINT color_generation;
     struct controller *controller;
     struct list targets;
     struct list runs;
@@ -796,6 +798,7 @@ struct brush
 
     Color color;
     BOOL color_drawn;
+    UINT color_generation;
     IDCompositionSurface *color_surface;
 
     ICompositionSurface *surface;
@@ -1049,6 +1052,15 @@ static void *brush_query(struct object *object, REFIID iid)
     return NULL;
 }
 
+static void brush_abandon(struct object *object)
+{
+    struct brush *brush = (struct brush *)object, *source = brush->source;
+
+    brush->source = NULL;
+    if (source)
+        object_Release(&source->object);
+}
+
 static void brush_destroy(struct object *object)
 {
     struct brush *brush = (struct brush *)object;
@@ -1057,8 +1069,6 @@ static void brush_destroy(struct object *object)
         IUnknown_Release((IUnknown *)brush->color_surface);
     if (brush->surface)
         ICompositionSurface_Release(brush->surface);
-    if (brush->source)
-        object_Release(&brush->source->object);
 }
 
 static const struct property color_brush_properties[] =
@@ -1078,7 +1088,7 @@ static const struct class_info brush_classes[] =
 {
     [BRUSH_COLOR] = { RuntimeClass_Windows_UI_Composition_CompositionColorBrush, brush_query, brush_destroy, FALSE, color_brush_properties },
     [BRUSH_SURFACE] = { RuntimeClass_Windows_UI_Composition_CompositionSurfaceBrush, brush_query, brush_destroy, FALSE, surface_brush_properties },
-    [BRUSH_NINE_GRID] = { RuntimeClass_Windows_UI_Composition_CompositionNineGridBrush, brush_query, brush_destroy },
+    [BRUSH_NINE_GRID] = { RuntimeClass_Windows_UI_Composition_CompositionNineGridBrush, brush_query, brush_destroy, FALSE, NULL, brush_abandon },
 };
 
 static struct brush *brush_create(struct compositor *compositor, enum brush_type type)
@@ -1113,6 +1123,14 @@ static HRESULT brush_draw_color(struct brush *brush)
     POINT offset;
     HRESULT hr;
 
+    if (brush->color_generation != compositor->color_generation)
+    {
+        brush->color_generation = compositor->color_generation;
+        brush->color_drawn = FALSE;
+        if (brush->color_surface)
+            IUnknown_Release((IUnknown *)brush->color_surface);
+        brush->color_surface = NULL;
+    }
     if (brush->color_drawn)
         return S_OK;
     if (!compositor->color_device && FAILED(hr = D3D11CreateDevice(NULL, D3D_DRIVER_TYPE_HARDWARE, NULL,
@@ -2428,6 +2446,13 @@ static void run_release(struct run *run)
     compositor_release(compositor);
 }
 
+/* Called with the compositor locked. Every callback of the timer that is due owns a reference. */
+static void run_arm(struct run *run, FILETIME *due)
+{
+    if (!SetThreadpoolTimerEx(run->timer, due, 0, 0))
+        InterlockedIncrement(&run->ref);
+}
+
 /* Detaches a run from its object with the compositor locked. The timer then does the accounting of its batches. */
 static void run_disconnect(struct run *run)
 {
@@ -2440,7 +2465,7 @@ static void run_disconnect(struct run *run)
     list_remove(&run->drive_entry);
     list_init(&run->drive_entry);
     if (!run->finishing)
-        SetThreadpoolTimer(run->timer, &due, 0, 0);
+        run_arm(run, &due);
 }
 
 /* Detaches a binding from its object with the compositor locked. Its references go away with the lock. */
@@ -2579,7 +2604,7 @@ static void object_disconnect(struct object *object, const void *field, SIZE_T s
         shadow_free(shadow);
 }
 
-/* Ends the animations of an object that the program gave up; the values stay as they are. */
+/* Ends the animations of an object that the program gave up and releases its parts; the values stay as they are. */
 static void object_abandon(struct object *object)
 {
     struct object *const parts[] = { object, object->properties ? &object->properties->object : NULL };
@@ -2588,6 +2613,8 @@ static void object_abandon(struct object *object)
     UINT i;
 
     compositor_lock(object->compositor);
+    if (object->class->abandon)
+        object->class->abandon(object);
     for (i = 0; i < ARRAY_SIZE(parts) && parts[i]; ++i)
     {
         LIST_FOR_EACH_ENTRY_SAFE(run, next, &parts[i]->runs, struct run, entry)
@@ -2642,6 +2669,12 @@ static void CALLBACK run_timer(PTP_CALLBACK_INSTANCE instance, void *context, PT
     UINT i;
 
     compositor_lock(run->compositor);
+    if (run->finishing)
+    {
+        compositor_unlock(run->compositor);
+        run_release(run);
+        return;
+    }
     disconnected = !run->object;
     run->finishing = TRUE;
     compositor_unlock(run->compositor);
@@ -2691,7 +2724,10 @@ static void CALLBACK run_timer(PTP_CALLBACK_INSTANCE instance, void *context, PT
         batch_raise(run->batches[i]);
         object_Release(&run->batches[i]->object);
     }
+    if (SetThreadpoolTimerEx(timer, NULL, 0, 0))
+        run_release(run);
     CloseThreadpoolTimer(timer);
+    run_release(run);
     run_release(run);
 }
 
@@ -3395,7 +3431,7 @@ static void CALLBACK settlement_finish(PTP_CALLBACK_INSTANCE instance, void *con
         due.QuadPart = (ULONGLONG)-(run->delay + run_length(run));
         time.dwLowDateTime = due.LowPart;
         time.dwHighDateTime = due.HighPart;
-        SetThreadpoolTimer(run->timer, &time, 0, 0);
+        run_arm(run, &time);
     }
     for (i = 0; i < settlement->batch_count; ++i)
         settlement->batches[i]->settled = TRUE;
@@ -3802,6 +3838,7 @@ struct visual
     IDCompositionEffectGroup *effect;
     IDCompositionMatrixTransform3D *effect_matrix;
     UINT64 bound[CHANNEL_COUNT];
+    FLOAT placed[CHANNEL_COUNT];
     struct piece pieces[9];
 };
 
@@ -4069,18 +4106,30 @@ static void visual_detach(struct visual *child)
     child->parent = NULL;
 }
 
-static void visual_destroy(struct object *object)
+static void visual_abandon(struct object *object)
 {
     struct visual *visual = (struct visual *)object, *child, *next;
-    UINT i;
+    struct brush *brush = visual->brush;
+    struct clip *clip = visual->clip;
 
-    compositor_lock(object->compositor);
     LIST_FOR_EACH_ENTRY_SAFE(child, next, &visual->children, struct visual, entry)
     {
         visual_detach(child);
         object_Release(&child->object);
     }
-    compositor_unlock(object->compositor);
+    visual->brush = NULL;
+    visual->clip = NULL;
+    if (brush)
+        object_Release(&brush->object);
+    if (clip)
+        object_Release(&clip->object);
+}
+
+static void visual_destroy(struct object *object)
+{
+    struct visual *visual = (struct visual *)object;
+    UINT i;
+
     for (i = 0; i < ARRAY_SIZE(visual->pieces); ++i)
     {
         if (visual->pieces[i].inner)
@@ -4098,10 +4147,6 @@ static void visual_destroy(struct object *object)
         IUnknown_Release((IUnknown *)visual->effect);
     if (visual->effect_matrix)
         IUnknown_Release((IUnknown *)visual->effect_matrix);
-    if (visual->clip)
-        object_Release(&visual->clip->object);
-    if (visual->brush)
-        object_Release(&visual->brush->object);
 }
 
 static const FLOAT no_rotation[] = { 0.0f, 0.0f, 0.0f, 0.0f, 1.0f };
@@ -4127,11 +4172,11 @@ static const struct property visual_properties[] =
 
 static const struct class_info sprite_class =
 {
-    RuntimeClass_Windows_UI_Composition_SpriteVisual, visual_query, visual_destroy, FALSE, visual_properties
+    RuntimeClass_Windows_UI_Composition_SpriteVisual, visual_query, visual_destroy, FALSE, visual_properties, visual_abandon
 };
 static const struct class_info container_class =
 {
-    RuntimeClass_Windows_UI_Composition_ContainerVisual, visual_query, visual_destroy, FALSE, visual_properties
+    RuntimeClass_Windows_UI_Composition_ContainerVisual, visual_query, visual_destroy, FALSE, visual_properties, visual_abandon
 };
 
 static inline struct visual *impl_from_IVisualCollection(IVisualCollection *iface)
@@ -4521,15 +4566,31 @@ static HRESULT visual_paint(struct visual *visual, const FLOAT size[2])
     return visual_hide_pieces(visual, used);
 }
 
-/* Gives the run behind a field, and its description the first time that this channel meets it. */
+/* Takes an animation back from DirectComposition, whose description is fixed, to write its value in every frame. */
+static void run_drive(struct run *run)
+{
+    struct compositor *compositor = run->compositor;
+
+    run->driven = TRUE;
+    list_add_tail(&compositor->driven, &run->drive_entry);
+    run_update(run);
+}
+
+/* Gives the run behind a field, and its description the first time that this channel meets it. The description holds for one place. */
 static HRESULT visual_bind(struct visual *visual, enum channel channel, struct object *object, const FLOAT *field, FLOAT scale, FLOAT bias,
-        BOOL *running, IDCompositionAnimation **animation)
+        FLOAT place, BOOL *running, IDCompositionAnimation **animation)
 {
     struct run *run;
     UINT component;
 
     *animation = NULL;
     run = run_find(object, field, &component);
+    if (run && visual->bound[channel] == run->serial && visual->placed[channel] != place)
+    {
+        run_drive(run);
+        run = NULL;
+    }
+    visual->placed[channel] = place;
     if (!(*running = run != NULL))
     {
         visual->bound[channel] = 0;
@@ -4550,7 +4611,7 @@ static HRESULT visual_move(struct visual *visual, UINT axis, FLOAT rest)
     BOOL running;
     HRESULT hr;
 
-    if (FAILED(hr = visual_bind(visual, CHANNEL_OFFSET_X + axis, &visual->object, field, 1.0f, rest, &running, &animation)))
+    if (FAILED(hr = visual_bind(visual, CHANNEL_OFFSET_X + axis, &visual->object, field, 1.0f, rest, rest, &running, &animation)))
         return hr;
     if (!running || animation)
         hr = axis ? node->lpVtbl->SetOffsetY(node, *field + rest) : node->lpVtbl->SetOffsetX(node, *field + rest);
@@ -4569,10 +4630,10 @@ static HRESULT visual_fade(struct visual *visual)
     BOOL running;
     HRESULT hr;
 
-    if (FAILED(hr = visual_bind(visual, CHANNEL_OPACITY, &visual->object, &visual->opacity, 1.0f, 0.0f, &running, &animation)))
+    if (FAILED(hr = visual_bind(visual, CHANNEL_OPACITY, &visual->object, &visual->opacity, 1.0f, 0.0f, 0.0f, &running, &animation)))
         return hr;
     if (!running || animation)
-        hr = node->lpVtbl->SetOpacity(node, visual->opacity);
+        hr = node->lpVtbl->SetOpacity(node, visual->opacity > 0.0f ? min(visual->opacity, 1.0f) : 0.0f);
     if (!animation)
         return hr;
     if (SUCCEEDED(hr))
@@ -4608,7 +4669,7 @@ static HRESULT visual_apply_effect(struct visual *visual, BOOL *shown)
     BOOL running;
     HRESULT hr;
 
-    if (FAILED(hr = visual_bind(visual, CHANNEL_VISIBILITY, &visual->object, &visual->visibility, 1.0f, 0.0f, &running, &animation)))
+    if (FAILED(hr = visual_bind(visual, CHANNEL_VISIBILITY, &visual->object, &visual->visibility, 1.0f, 0.0f, 0.0f, &running, &animation)))
         return hr;
     *shown = running || visual->visibility != 0.0f;
     if (visual->effect && !running && !placed)
@@ -4648,7 +4709,7 @@ static HRESULT visual_scale_axis(struct visual *visual, UINT axis)
     BOOL running;
     HRESULT hr;
 
-    if (FAILED(hr = visual_bind(visual, CHANNEL_SCALE_X + axis, &visual->object, field, 1.0f, 0.0f, &running, &animation)))
+    if (FAILED(hr = visual_bind(visual, CHANNEL_SCALE_X + axis, &visual->object, field, 1.0f, 0.0f, center, &running, &animation)))
         return hr;
     if (!running || animation)
     {
@@ -4760,10 +4821,10 @@ static HRESULT visual_clip(struct visual *visual, const FLOAT size[2])
         };
 
         if (FAILED(hr = visual_bind(visual, CHANNEL_CLIP_LEFT + i, &visual->clip->object, fields[i], i < 2 ? 1.0f : -1.0f,
-                i < 2 ? 0.0f : size[i - 2], &running, &animation)))
+                i < 2 ? 0.0f : size[i - 2], i < 2 ? 0.0f : size[i - 2], &running, &animation)))
             return hr;
         if (!running || animation)
-            hr = set[i](clip, edges[i]);
+            hr = set[i](clip, i < 2 ? *fields[i] : size[i - 2] - *fields[i]);
         if (animation)
         {
             if (SUCCEEDED(hr))
@@ -4780,29 +4841,30 @@ static HRESULT visual_arrange(struct visual *visual, const FLOAT parent[2], Comp
 {
     const FLOAT size[2] = { visual->size.X + visual->relative_size.X * parent[0], visual->size.Y + visual->relative_size.Y * parent[1] };
     struct visual *child;
-    BOOL shown;
-    HRESULT hr;
+    BOOL shown = TRUE;
+    HRESULT hr, status;
 
     TRACE("visual %p, parent %p, offset {%.8e, %.8e}, size {%.8e, %.8e}, scale {%.8e, %.8e}, opacity %.8e, visibility %.8e, mode %d, "
             "clip %p, brush %p, children %d.\n", visual, visual->parent, visual->offset.X + visual->relative_offset.X * parent[0],
             visual->offset.Y + visual->relative_offset.Y * parent[1], size[0], size[1], visual->scale.X, visual->scale.Y, visual->opacity,
             visual->visibility, visual->composite_mode, visual->clip, visual->brush, visual->child_count);
 
-    if (FAILED(hr = visual_apply_effect(visual, &shown)) || !shown)
+    hr = visual_apply_effect(visual, &shown);
+    if (!shown)
         return hr;
 
     if (visual->composite_mode != CompositionCompositeMode_Inherit)
         mode = visual->composite_mode;
     visual->drawn_mode = mode;
-    if (FAILED(hr = visual_move(visual, 0, visual->relative_offset.X * parent[0] - visual->anchor.X * size[0])) ||
+    if (SUCCEEDED(hr) && (FAILED(hr = visual_move(visual, 0, visual->relative_offset.X * parent[0] - visual->anchor.X * size[0])) ||
             FAILED(hr = visual_move(visual, 1, visual->relative_offset.Y * parent[1] - visual->anchor.Y * size[1])) ||
             FAILED(hr = visual_zoom(visual)) || FAILED(hr = visual_fade(visual)) || FAILED(hr = visual_clip(visual, size)) ||
-            FAILED(hr = visual_paint(visual, size)))
-        return hr;
+            FAILED(hr = visual_paint(visual, size))))
+        WARN("visual %p is incomplete, hr %#lx.\n", visual, hr);
     LIST_FOR_EACH_ENTRY(child, &visual->children, struct visual, entry)
-        if (FAILED(hr = visual_arrange(child, size, mode)))
-            return hr;
-    return S_OK;
+        if (FAILED(status = visual_arrange(child, size, mode)) && SUCCEEDED(hr))
+            hr = status;
+    return hr;
 }
 
 /* ==================== Window targets ==================== */
@@ -4815,9 +4877,15 @@ struct target
     IDCompositionTarget *target;
     struct visual *root;
     struct list entry;
+    struct list window_entry;
+    HWINEVENTHOOK hook;
     HWND window;
+    SIZE size;
     boolean topmost;
 };
+
+static SRWLOCK windows_lock = SRWLOCK_INIT;
+static struct list windows = LIST_INIT(windows);
 
 DEFINE_IINSPECTABLE(target, ICompositionTarget, struct target)
 
@@ -4910,6 +4978,11 @@ static void target_destroy(struct object *object)
     compositor_lock(object->compositor);
     list_remove(&target->entry);
     compositor_unlock(object->compositor);
+    AcquireSRWLockExclusive(&windows_lock);
+    list_remove(&target->window_entry);
+    ReleaseSRWLockExclusive(&windows_lock);
+    if (target->hook)
+        UnhookWinEvent(target->hook);
     if (target->target)
         IUnknown_Release((IUnknown *)target->target);
 }
@@ -4997,9 +5070,32 @@ static HRESULT compositor_commit(struct compositor *compositor)
         return status;
     }
     compositor->pending = FALSE;
+    if (compositor->color_device && FAILED(ID3D11Device_GetDeviceRemovedReason(compositor->color_device)))
+    {
+        ID3D11Device_Release(compositor->color_device);
+        compositor->color_device = NULL;
+        ++compositor->color_generation;
+    }
     if (settlement)
         settlement_take(settlement);
     compositor_update_bindings(compositor);
+    LIST_FOR_EACH_ENTRY(target, &compositor->targets, struct target, entry)
+    {
+        if (!target->root)
+            continue;
+        SetRectEmpty(&rect);
+        GetClientRect(target->window, &rect);
+        target->size.cx = rect.right;
+        target->size.cy = rect.bottom;
+        size[0] = rect.right;
+        size[1] = rect.bottom;
+        TRACE("target %p, window %p, size {%.8e, %.8e}.\n", target, target->window, size[0], size[1]);
+        if (FAILED(status = visual_arrange(target->root, size, CompositionCompositeMode_SourceOver)))
+        {
+            ERR("the tree of window %p failed, hr %#lx.\n", target->window, status);
+            hr = status;
+        }
+    }
     if (compositor->animated && !compositor->ticking)
     {
         ICompositor_AddRef(&compositor->ICompositor_iface);
@@ -5009,21 +5105,6 @@ static HRESULT compositor_commit(struct compositor *compositor)
             WARN("no thread drives the expressions, error %lu.\n", GetLastError());
             compositor->ticking = FALSE;
             compositor_release(compositor);
-        }
-    }
-    LIST_FOR_EACH_ENTRY(target, &compositor->targets, struct target, entry)
-    {
-        if (!target->root)
-            continue;
-        SetRectEmpty(&rect);
-        GetClientRect(target->window, &rect);
-        size[0] = rect.right;
-        size[1] = rect.bottom;
-        TRACE("target %p, window %p, size {%.8e, %.8e}.\n", target, target->window, size[0], size[1]);
-        if (FAILED(status = visual_arrange(target->root, size, CompositionCompositeMode_SourceOver)))
-        {
-            ERR("the tree of window %p failed, hr %#lx.\n", target->window, status);
-            hr = status;
         }
     }
     status = compositor->device->lpVtbl->Commit(compositor->device);
@@ -5038,6 +5119,40 @@ static HRESULT compositor_commit(struct compositor *compositor)
         }
     }
     return FAILED(status) ? status : hr;
+}
+
+/* The trees of a window follow its size without the program. */
+static void CALLBACK window_moved(HWINEVENTHOOK hook, DWORD event, HWND window, LONG id, LONG child, DWORD thread, DWORD time)
+{
+    struct compositor *compositor = NULL;
+    struct target *target;
+    BOOL resized = FALSE;
+    RECT rect;
+
+    if (id != OBJID_WINDOW)
+        return;
+    AcquireSRWLockShared(&windows_lock);
+    LIST_FOR_EACH_ENTRY(target, &windows, struct target, window_entry)
+    {
+        if (target->hook != hook || target->window != window)
+            continue;
+        compositor = target->object.compositor;
+        ICompositor_AddRef(&compositor->ICompositor_iface);
+        break;
+    }
+    ReleaseSRWLockShared(&windows_lock);
+    if (!compositor)
+        return;
+
+    compositor_lock(compositor);
+    if (GetClientRect(window, &rect))
+        LIST_FOR_EACH_ENTRY(target, &compositor->targets, struct target, entry)
+            resized |= target->window == window && target->root && (target->size.cx != rect.right || target->size.cy != rect.bottom);
+    /* FIXME: the size waits for the changes that the program has yet to commit */
+    if (resized && !compositor->pending)
+        compositor_commit(compositor);
+    compositor_unlock(compositor);
+    compositor_release(compositor);
 }
 
 /* Follows the animated operands of expressions frame by frame. What the application has not committed yet stays its own. */
@@ -5583,6 +5698,7 @@ static HRESULT WINAPI desktop_CreateDesktopWindowTarget(ICompositorDesktopIntero
 {
     struct compositor *compositor = impl_from_ICompositorDesktopInterop(iface);
     struct target *target;
+    DWORD thread, process;
     HRESULT hr;
 
     TRACE("iface %p, window %p, topmost %d, result %p.\n", iface, window, topmost, result);
@@ -5598,6 +5714,7 @@ static HRESULT WINAPI desktop_CreateDesktopWindowTarget(ICompositorDesktopIntero
     target->window = window;
     target->topmost = !!topmost;
     list_init(&target->entry);
+    list_init(&target->window_entry);
     compositor_lock(compositor);
     if (SUCCEEDED(hr = compositor->device->lpVtbl->CreateTargetForHwnd(compositor->device, window, topmost, &target->target)))
         list_add_tail(&compositor->targets, &target->entry);
@@ -5607,6 +5724,14 @@ static HRESULT WINAPI desktop_CreateDesktopWindowTarget(ICompositorDesktopIntero
         object_Release(&target->object);
         return hr;
     }
+    AcquireSRWLockExclusive(&windows_lock);
+    list_add_tail(&windows, &target->window_entry);
+    thread = GetWindowThreadProcessId(window, &process);
+    target->hook = SetWinEventHook(EVENT_OBJECT_LOCATIONCHANGE, EVENT_OBJECT_LOCATIONCHANGE, NULL, window_moved, process, thread,
+            WINEVENT_OUTOFCONTEXT);
+    ReleaseSRWLockExclusive(&windows_lock);
+    if (!target->hook)
+        WARN("the tree will not follow the size of window %p, error %lu.\n", window, GetLastError());
     *result = &target->IDesktopWindowTarget_iface;
     return S_OK;
 }

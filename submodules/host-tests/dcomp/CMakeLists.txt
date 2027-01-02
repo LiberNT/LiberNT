@@ -1,5 +1,5 @@
 # PROJECT:     LiberNT host-native tests
-# LICENSE:     GPL-3.0-only (https://spdx.org/licenses/GPL-3.0-only)
+# LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
 # PURPOSE:     DirectComposition host tests
 # COPYRIGHT:   Copyright 2026 LiberNT
 
@@ -9,3 +9,7 @@ target_compile_options(dcomp_expression PRIVATE -std=gnu11 -g -O1 -fshort-wchar 
 target_link_libraries(dcomp_expression PRIVATE m)
 add_test(NAME dcomp.expression COMMAND dcomp_expression)
 set_tests_properties(dcomp.expression PROPERTIES TIMEOUT 60)
+
+host_c_test(NAME dcomp.composition SOURCE t_composition.c COMPONENT dcomp
+            SOURCES ${LIBERNT_HOST_SOURCE_ROOT}/dll/directx/wine/dcomp/expression.c
+            INCLUDES ${LIBERNT_HOST_SOURCE_ROOT}/sdk/include/winrt DEFINES _WINSOCKAPI_ _WINSOCK2API_ __WINE_D3DUKMDT_H LIBS m)
