@@ -18,6 +18,7 @@ list(APPEND SOURCE
     src/async.c
     src/bhook.c
     src/connect.c
+    src/connectby.c
     src/dcatalog.c
     src/dcatitem.c
     src/dllmain.c

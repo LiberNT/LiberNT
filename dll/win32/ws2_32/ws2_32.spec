@@ -52,10 +52,10 @@
 500 stdcall WEP()
 
 @ stdcall WSApSetPostRoutine(ptr)
-@ stdcall -stub -version=0x600+ FreeAddrInfoEx(ptr)
+@ stdcall -version=0x600+ FreeAddrInfoEx(ptr) FreeAddrInfoExW
 @ stdcall -version=0x600+ FreeAddrInfoExW(ptr)
 @ stdcall FreeAddrInfoW(ptr) freeaddrinfo
-@ stdcall -stub -version=0x600+ GetAddrInfoExA(str str long ptr ptr ptr ptr ptr ptr ptr)
+@ stdcall -version=0x600+ GetAddrInfoExA(str str long ptr ptr ptr ptr ptr ptr ptr)
 @ stdcall -version=0x602+ GetAddrInfoExCancel(ptr)
 @ stdcall -version=0x602+ GetAddrInfoExOverlappedResult(ptr)
 @ stdcall -version=0x600+ GetAddrInfoExW(wstr wstr long ptr ptr ptr ptr ptr ptr ptr)
@@ -73,9 +73,9 @@
 @ stdcall -stub -version=0x600+ WSAAdvertiseProvider(ptr ptr)
 @ stdcall WSACloseEvent(long)
 @ stdcall WSAConnect(long ptr long ptr ptr ptr ptr)
-@ stdcall -stub -version=0x600+ WSAConnectByList(long ptr ptr ptr ptr ptr ptr ptr)
-@ stdcall -stub -version=0x600+ WSAConnectByNameA(long str str ptr ptr ptr ptr ptr ptr)
-@ stdcall -stub -version=0x600+ WSAConnectByNameW(long str str ptr ptr ptr ptr ptr ptr)
+@ stdcall -version=0x600+ WSAConnectByList(long ptr ptr ptr ptr ptr ptr ptr)
+@ stdcall -version=0x600+ WSAConnectByNameA(long str str ptr ptr ptr ptr ptr ptr)
+@ stdcall -version=0x600+ WSAConnectByNameW(long wstr wstr ptr ptr ptr ptr ptr ptr)
 @ stdcall WSACreateEvent()
 @ stdcall WSADuplicateSocketA(long long ptr)
 @ stdcall WSADuplicateSocketW(long long ptr)
