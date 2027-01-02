@@ -1,4 +1,9 @@
 #!/usr/bin/env python3
+# PROJECT:     LiberNT verification kit
+# LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+# PURPOSE:     Extract the full Windows/system32 tree from a LiberNT CI image in userland
+# COPYRIGHT:   Copyright 2026 xor2003 <1642627+xor2003@users.noreply.github.com>
+
 """Extract full Windows/system32 tree from a LiberNT CI image, userland-only."""
 import subprocess, time, os, signal, sys
 from pathlib import Path

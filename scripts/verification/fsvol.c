@@ -1,3 +1,10 @@
+/*
+ * PROJECT:     LiberNT verification kit
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     Report the API filesystem type of every mounted volume for the fs lane
+ * COPYRIGHT:   Copyright 2026 xor2003 <1642627+xor2003@users.noreply.github.com>
+ */
+
 /* fsvol — report the filesystem type of each fixed/removable drive letter.
  *
  * The fs lane runs FileSystemTest once per mounted filesystem and needs an
