@@ -755,7 +755,7 @@ DwmComposeWindowShadow(LONG scrW, LONG scrH, const DWM_WIN *w)
     LONG x0, y0, x1, y1;
     ULONG windowAlpha = 255;
     const DWM_SHADOW_STYLE *Style;
-    RECT Bounds;
+    RECT Bounds, Extent;
 
     if (w->AnimFlags != 0)
     {
@@ -831,7 +831,9 @@ DwmComposeWindowShadow(LONG scrW, LONG scrH, const DWM_WIN *w)
         windowAlpha = w->Alpha;
 
     SetRect(&Bounds, x0, y0, x1, y1);
-    return DwmGpuComposeShadow(&Bounds, ownerX, ownerY, w->cx, w->cy,
+    SetRect(&Extent, -g_shadowMarginLeft, -g_shadowMarginTop, w->cx + g_shadowMarginRight,
+            w->cy + g_shadowMarginBottom);
+    return DwmGpuComposeShadow(&Bounds, &Extent, ownerX, ownerY, w->cx, w->cy,
                                (FLOAT)Style[0].Sigma, (FLOAT)Style[1].Sigma, Style[0].Offset, Style[1].Offset,
                                (LONG)min(w->CornerRadius, (ULONG)min(w->cx / 2, w->cy / 2)),
                                Style[0].Opacity, Style[1].Opacity, windowAlpha);
@@ -1455,6 +1457,7 @@ DwmComposeLoop(HANDLE hStopEvent)
         if (DwmGpuComposeIsActive())
         {
             gpuStart.Failures = 0;
+            DwmGpuComposeFinishPipelines();
         }
         else if (DwmGpuComposePreparing())
         {

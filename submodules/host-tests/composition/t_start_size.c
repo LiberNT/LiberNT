@@ -115,6 +115,8 @@ DWM_GPU_INITIALIZE_RESULT DwmGpuComposeInitialize(LONG W, LONG H)
 
 BOOL DwmGpuComposeIsActive(void) { return Active; }
 
+void DwmGpuComposeFinishPipelines(void) { }
+
 void DwmGpuComposeShutdown(void) { Active = FALSE; }
 
 /* The loop waits here only when it has nothing to draw */

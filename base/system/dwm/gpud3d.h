@@ -21,6 +21,7 @@ BOOL DwmD3dPreparing(void);
 BOOL DwmD3dWaitPrepared(HANDLE Stop);
 DWM_GPU_INITIALIZE_RESULT DwmD3dInitialize(LONG Width, LONG Height);
 BOOL DwmD3dIsActive(void);
+void DwmD3dFinishPipelines(void);
 const char *DwmD3dRendererName(void);
 void DwmD3dShutdown(void);
 BOOL DwmD3dResize(LONG Width, LONG Height);
@@ -44,7 +45,7 @@ BOOL DwmD3dBlurWindow(const DWM_WIN *Window, const RECTL *Rectangles,
                       LONG OriginX, LONG OriginY, ULONG Radius);
 BOOL DwmD3dWindowExtendedButtons(const DWM_WIN *Window, LONG OriginX, LONG OriginY);
 BOOL DwmD3dWindowChrome(const DWM_WIN *Window, LONG OriginX, LONG OriginY);
-BOOL DwmD3dShadow(const RECT *Bounds, LONGLONG X, LONGLONG Y, LONG Width,
+BOOL DwmD3dShadow(const RECT *Bounds, const RECT *Extent, LONGLONG X, LONGLONG Y, LONG Width,
                   LONG Height, FLOAT WideSigma, FLOAT TightSigma, LONG WideOffset, LONG TightOffset,
                   LONG Radius, ULONG WideOpacity, ULONG TightOpacity, ULONG WindowAlpha);
 BOOL DwmD3dOutline(const DWM_WIN *Window, LONG OriginX, LONG OriginY, ULONG Rgb);

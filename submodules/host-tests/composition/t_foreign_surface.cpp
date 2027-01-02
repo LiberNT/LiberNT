@@ -6,6 +6,7 @@
  */
 
 #include <math.h>
+#include <pthread.h>
 #include <ntstatus.h>
 #define WIN32_NO_STATUS
 #include <windows.h>
@@ -36,6 +37,7 @@ struct FakeObject
     UINT Width, Height;
     const PICTURE *Shared;
     FakeObject *Shown;
+    int Draws;
     PICTURE Pixels;
 };
 
@@ -194,18 +196,44 @@ static void DrawQuad(FakeObject *Context, UINT Vertices, UINT Start)
             BoundTarget->Pixels[y][x] = BoundSource != NULL && BoundSource->Width == Size ? BoundSource->Pixels[y][x] : 0;
 }
 
-enum { PipelineCount = ARRAYSIZE(FramePipelines) };
-static ULONG PipelineOrder[2 * PipelineCount], PipelineOrderCount, PipelineDraws, Processors, Helpers, OpenHelpers;
+/* A handle of this test. Threads of the code under test run one at a time and change places only when one waits. A new
+ * thread runs first, up to its first wait. */
+struct FakeHandle
+{
+    BOOL Signaled, Waits;
+    DWORD Exit;
+    LPTHREAD_START_ROUTINE Start;
+    void *Parameter;
+};
+static pthread_mutex_t Turn = PTHREAD_MUTEX_INITIALIZER;
+static pthread_cond_t Changed = PTHREAD_COND_INITIALIZER;
+static __thread FakeHandle *Current;
+static ULONG Processors, Helpers, OpenHandles, Posted;
 static BOOL HelperThreadsFail, HelperDevicesFail;
+static FakeObject *BoundShader;
+static int Built[PipelineCount], Drawn[PipelineCount];
+static LONG NextOwn;
+
+static HRESULT CreateShader(FakeObject *Device, const void *Code, SIZE_T Bytes, void *Linkage, FakeObject **Shader)
+{
+    *Shader = NewObject(0, 0, NULL);
+    return S_OK;
+}
+
+static void BindShader(FakeObject *Context, FakeObject *Shader, void *const *Instances, UINT Count) { BoundShader = Shader; }
 
 static void CheckPipeline(FakeObject *Context, UINT Vertices, UINT Start)
 {
-    if (PipelineDraws >= PipelineOrderCount)
+    const BOOL Own = BoundShader == (FakeObject *)State.PixelShaders[FramePipelines[NextOwn % PipelineCount].Program];
+    const LONG Index = Own ? NextOwn++ : Build.NextFirst <= FirstPipelineCount ? Build.NextFirst - 1 : Build.NextOther - 1;
+    if (Index < 0 || Index >= PipelineCount)
     {
-        HOST_CHECK(FALSE);
+        HOST_CHECK_MSG(FALSE, "pipeline %d does not exist", (int)Index);
         return;
     }
-    const auto &Pipeline = FramePipelines[PipelineOrder[PipelineDraws++]];
+    ++(Own ? Drawn : Built)[Index];
+    HOST_CHECK_MSG(BoundShader != NULL && (Own || BoundShader->Draws++ == 0), "pipeline %d is built with a used shader", (int)Index);
+    const auto &Pipeline = FramePipelines[Index];
     const Constants &Data = Uploaded;
     const FLOAT W = Data.TargetSize[0], H = Data.TargetSize[1];
     HOST_CHECK(Vertices == 4 && Start == 0 && Scissor.left == 0 && Scissor.top == 0 &&
@@ -272,6 +300,7 @@ static void CheckPipeline(FakeObject *Context, UINT Vertices, UINT Start)
             break;
         case DwmShaderShadow:
             HOST_CHECK(BoundSource && BoundSource->Height == 2 && BoundSource->Width >= max(W, H));
+            HOST_CHECK((BoundSource->Width & (BoundSource->Width - 1)) != 0);
             break;
         case DwmShaderPointerSprite:
             break;
@@ -291,54 +320,106 @@ static HRESULT CompleteQuery(FakeObject *Context, void *Query, void *Data, UINT 
     return S_OK;
 }
 
-static void ExpectShare(ULONG Share, ULONG ShareCount)
+static void CheckCounts(const char *Case, const char *When, const int *Counts, int First, int Others)
 {
-    for (ULONG Index = Share; Index < PipelineCount; Index += ShareCount)
-        PipelineOrder[PipelineOrderCount++] = Index;
+    for (LONG Index = 0; Index < PipelineCount; Index++)
+        HOST_CHECK_MSG(Counts[Index] == (Index < FirstPipelineCount ? First : Others), "%s, %s: pipeline %d: %d times", Case, When,
+                       (int)Index, Counts[Index]);
 }
 
-/* The helpers of this test run inside CreateThread, so their draws come before those of the compositor's own device */
-static void TestPipelineStart(const char *Case, ULONG ExpectedHelpers, BOOL HelpersDraw)
+/* What PrepareDevice does for the pipelines; the code is compiled at once */
+static void StartPipelines(const char *Case, ULONG ExpectedHelpers, BOOL HelpersBuild)
+{
+    FakeHandle *Compile = (FakeHandle *)calloc(1, sizeof(*Compile));
+
+    Compile->Signaled = Compile->Exit = TRUE;
+    OpenHandles++;
+    Build.Compile = Compile;
+    for (ID3DBlob *&Entry : Build.Code.Entries)
+        Entry = (ID3DBlob *)NewObject(0, 0, NULL);
+    for (ID3D11PixelShader *&Shader : State.PixelShaders)
+        Shader = (ID3D11PixelShader *)NewObject(0, 0, NULL);
+    ZeroMemory(State.Drawn, sizeof(State.Drawn));
+    ZeroMemory(Built, sizeof(Built));
+    ZeroMemory(Drawn, sizeof(Drawn));
+    NextOwn = Helpers = Posted = 0;
+    if (State.Software)
+        StartPipelineHelpers((IDXGIAdapter *)&TheDevice);
+    HOST_CHECK_MSG(DrawFramePipelines() && !State.WorkPending, "%s: the start failed", Case);
+    HOST_CHECK_MSG(Helpers == ExpectedHelpers, "%s: %u helpers", Case, Helpers);
+    CheckCounts(Case, "built at the start", Built, Build.ThreadCount != 0, 0);
+    CheckCounts(Case, "drawn at the start", Drawn, 1, Build.ThreadCount == 0);
+    HOST_CHECK(State.PipelinesDrawn == (Build.ThreadCount != 0 ? FirstPipelineCount : PipelineCount));
+}
+
+static void EndPipelines(const char *Case, int TexturesBefore)
+{
+    EndPipelineBuild();
+    for (ID3D11PixelShader *&Shader : State.PixelShaders)
+        Release(Shader);
+    State.Active = FALSE;
+    HOST_CHECK_MSG(OpenHandles == 0 && Build.Users == 0 && Build.Adapter == NULL && Build.Code.Entries[0] == NULL,
+                   "%s: %u handles, %d users left", Case, OpenHandles, (int)Build.Users);
+    HOST_CHECK_MSG(Textures == TexturesBefore, "%s: %d textures left", Case, Textures - TexturesBefore);
+}
+
+static void TestPipelineStart(const char *Case, ULONG ExpectedHelpers, BOOL HelpersBuild)
 {
     const int TexturesBefore = Textures;
-    ShaderCode Code = {};
-    BOOL Seen[PipelineCount] = {};
 
-    for (ID3DBlob *&Entry : Code.Entries)
-        Entry = (ID3DBlob *)NewObject(0, 0, NULL);
-    PipelineOrderCount = PipelineDraws = Helpers = 0;
-    for (ULONG Share = 1; HelpersDraw && Share <= ExpectedHelpers; Share++)
-        ExpectShare(Share, ExpectedHelpers + 1);
-    ExpectShare(0, ExpectedHelpers + 1);
-    if (HelpersDraw)
+    StartPipelines(Case, ExpectedHelpers, HelpersBuild);
+    State.Active = TRUE;
+    State.LatePipelines = 0;
+    if (Build.ThreadCount != 0)
     {
-        HOST_CHECK_MSG(PipelineOrderCount == PipelineCount, "%s: %u pipelines before the first repeated one", Case, PipelineOrderCount);
-        for (ULONG Index = 0; Index < PipelineCount; Index++)
+        if (HelpersBuild)
         {
-            HOST_CHECK_MSG(!Seen[PipelineOrder[Index]], "%s: pipeline %u is built twice", Case, PipelineOrder[Index]);
-            Seen[PipelineOrder[Index]] = TRUE;
+            DwmD3dFinishPipelines();
+            HOST_CHECK_MSG(NextOwn == FirstPipelineCount, "%s: a frame waits for the helpers", Case);
+        }
+        SetEvent(Build.Started);
+        for (ULONG Index = 0; Index < Build.ThreadCount; Index++)
+            WaitForSingleObject(Build.Threads[Index], INFINITE);
+        CheckCounts(Case, "built", Built, 1, HelpersBuild);
+        HOST_CHECK_MSG(Posted == ExpectedHelpers, "%s: %u helpers woke the compositor", Case, Posted);
+        for (LONG Index = FirstPipelineCount; Index < PipelineCount; Index++)
+        {
+            Posted = 0;
+            DwmD3dFinishPipelines();
+            HOST_CHECK_MSG(NextOwn == Index + 1, "%s: %d pipelines drawn after pass %d", Case, (int)NextOwn, (int)Index);
+            HOST_CHECK_MSG(Posted == (Index + 1 < PipelineCount), "%s: pass %d asks for %u more", Case, (int)Index, Posted);
         }
     }
-    for (ULONG Share = 1; Share <= ExpectedHelpers; Share++)
-        ExpectShare(Share, ExpectedHelpers + 1);
-    ZeroMemory(State.Drawn, sizeof(State.Drawn));
-    HOST_CHECK_MSG(DrawFramePipelines(NULL, Code) && !State.WorkPending, "%s: the start failed", Case);
-    HOST_CHECK_MSG(PipelineDraws == PipelineOrderCount, "%s: %u of %u draws", Case, PipelineDraws, PipelineOrderCount);
-    HOST_CHECK_MSG(Helpers == ExpectedHelpers && OpenHelpers == 0, "%s: %u helpers, %u left", Case, Helpers, OpenHelpers);
+    DwmD3dFinishPipelines();
+    CheckCounts(Case, "drawn", Drawn, 1, 1);
+    HOST_CHECK_MSG(State.LatePipelines == 0 && PipelinesBuilt, "%s: %u late pipelines", Case, State.LatePipelines);
     for (const auto &Pipeline : FramePipelines)
         HOST_CHECK_MSG(State.Drawn[Pipeline.Program][Pipeline.Blend][Pipeline.Exact],
                        "%s: missed shader %u blend %u exact %d", Case, Pipeline.Program, Pipeline.Blend, Pipeline.Exact);
-    Code.Reset();
-    HOST_CHECK_MSG(Textures == TexturesBefore, "%s: %d textures left", Case, Textures - TexturesBefore);
+    EndPipelines(Case, TexturesBefore);
+}
+
+static void TestPipelineStop(void)
+{
+    const int TexturesBefore = Textures;
+
+    StartPipelines("stop", 3, TRUE);
+    EndPipelineBuild();
+    CheckCounts("stop", "built", Built, 1, 0);
+    EndPipelines("stop", TexturesBefore);
 }
 
 static void TestFramePipelines(void)
 {
+    pthread_mutex_lock(&Turn);
     SetMethod(ContextMethods, &ID3D11DeviceContext::Draw, (void *)CheckPipeline);
     SetMethod(ContextMethods, &ID3D11DeviceContext::GetData, (void *)CompleteQuery);
+    SetMethod(ContextMethods, &ID3D11DeviceContext::PSSetShader, (void *)BindShader);
+    SetMethod(DeviceMethods, &ID3D11Device::CreatePixelShader, (void *)CreateShader);
     State.InvertBlend = (ID3D11BlendState *)&TheDevice;
     State.Software = TRUE;
     Processors = 8;
+    TestPipelineStop();
     TestPipelineStart("software renderer", 3, TRUE);
     TestPipelineStart("second device", 0, TRUE);
     for (Processors = 1; Processors <= 3; Processors++)
@@ -360,6 +441,9 @@ static void TestFramePipelines(void)
     State.InvertBlend = NULL;
     SetMethod(ContextMethods, &ID3D11DeviceContext::Draw, (void *)DrawQuad);
     SetMethod(ContextMethods, &ID3D11DeviceContext::GetData, (void *)Nothing);
+    SetMethod(ContextMethods, &ID3D11DeviceContext::PSSetShader, (void *)Nothing);
+    SetMethod(DeviceMethods, &ID3D11Device::CreatePixelShader, (void *)Nothing);
+    pthread_mutex_unlock(&Turn);
 }
 
 static void SetMethods(void)
@@ -437,27 +521,96 @@ VOID WINAPI GetSystemInfo(LPSYSTEM_INFO System)
     System->dwNumberOfProcessors = Processors;
 }
 
+static void Signal(FakeHandle *Handle)
+{
+    Handle->Signaled = TRUE;
+    pthread_cond_broadcast(&Changed);
+}
+
+static void *RunThread(void *Parameter)
+{
+    FakeHandle *Thread = (FakeHandle *)Parameter;
+
+    pthread_mutex_lock(&Turn);
+    Current = Thread;
+    Thread->Exit = Thread->Start(Thread->Parameter);
+    Signal(Thread);
+    pthread_mutex_unlock(&Turn);
+    return NULL;
+}
+
 HANDLE WINAPI CreateThread(LPSECURITY_ATTRIBUTES Security, SIZE_T Stack, LPTHREAD_START_ROUTINE Start, LPVOID Parameter, DWORD Flags,
                            LPDWORD Id)
 {
+    pthread_t Native;
+
     Helpers++;
     if (HelperThreadsFail)
         return NULL;
-    OpenHelpers++;
-    HOST_CHECK(Start(Parameter) == !HelperDevicesFail);
-    return &TheDevice;
+    FakeHandle *Thread = (FakeHandle *)calloc(1, sizeof(*Thread));
+    Thread->Start = Start;
+    Thread->Parameter = Parameter;
+    HOST_CHECK(pthread_create(&Native, NULL, RunThread, Thread) == 0);
+    pthread_detach(Native);
+    OpenHandles++;
+    while (!Thread->Waits && !Thread->Signaled)
+        pthread_cond_wait(&Changed, &Turn);
+    return Thread;
+}
+
+HANDLE WINAPI CreateEventW(LPSECURITY_ATTRIBUTES Security, BOOL Manual, BOOL Initial, LPCWSTR Name)
+{
+    FakeHandle *Event = (FakeHandle *)calloc(1, sizeof(*Event));
+
+    HOST_CHECK(Manual);
+    Event->Signaled = Initial;
+    OpenHandles++;
+    return Event;
+}
+
+BOOL WINAPI SetEvent(HANDLE Event)
+{
+    Signal((FakeHandle *)Event);
+    return TRUE;
+}
+
+BOOL WINAPI GetExitCodeThread(HANDLE Thread, LPDWORD Code)
+{
+    HOST_CHECK(((FakeHandle *)Thread)->Signaled);
+    *Code = ((FakeHandle *)Thread)->Exit;
+    return TRUE;
+}
+
+HANDLE WINAPI GetCurrentThread(void) { return NULL; }
+DWORD WINAPI GetCurrentThreadId(void) { return 1; }
+BOOL WINAPI SetThreadPriority(HANDLE Thread, int Priority) { return TRUE; }
+
+BOOL WINAPI PostThreadMessageW(DWORD Thread, UINT Message, WPARAM wParam, LPARAM lParam)
+{
+    Posted++;
+    return TRUE;
 }
 
 DWORD WINAPI WaitForSingleObject(HANDLE Object, DWORD Timeout)
 {
-    HOST_CHECK(Object == &TheDevice && Timeout == INFINITE);
+    HOST_CHECK(Timeout == INFINITE);
+    while (!((FakeHandle *)Object)->Signaled)
+    {
+        if (Current != NULL)
+        {
+            Current->Waits = TRUE;
+            pthread_cond_broadcast(&Changed);
+        }
+        pthread_cond_wait(&Changed, &Turn);
+    }
     return WAIT_OBJECT_0;
 }
 
 BOOL WINAPI CloseHandle(HANDLE Object)
 {
-    HOST_CHECK(Object == &TheDevice && OpenHelpers > 0);
-    OpenHelpers--;
+    HOST_CHECK(OpenHandles > 0);
+    OpenHandles--;
+    free(Object);
     return TRUE;
 }
 
