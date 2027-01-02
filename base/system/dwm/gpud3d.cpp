@@ -50,6 +50,7 @@ extern "C" {
 #include "presenttrace.h"
 #include "dxsurface.h"
 #include "framebuttons.h"
+#include "shadowtables.h"
 #include "windowthread.h"
 }
 #include <dwmoverlay.h>
@@ -58,6 +59,9 @@ extern "C" {
 /* Shared surfaces stay on the adapter that owns the output. GDI sections
  * supply newly painted pixels when the driver has no shareable GDI surface;
  * all composition, filtering and presentation still execute on that adapter. */
+static void StartPipelineHelpers(IDXGIAdapter *Adapter);
+static void StopPipelineHelpers(void);
+
 namespace
 {
 template<class T> void Release(T *&Object)
@@ -260,6 +264,8 @@ struct PipelineObjects
     ID3D11RasterizerState *Rasterizer;
 };
 
+const LONG PipelineCount = 38;
+
 struct Compositor : PipelineObjects
 {
     HMODULE Runtime, Dxgi, Compiler, TraceProvider;
@@ -304,6 +310,7 @@ struct Compositor : PipelineObjects
     ConstantBuffer *ConstantsHead, *ConstantsTail, *NextConstants;
     BYTE Drawn[ShaderCount][BlendModeCount][2]; /* pipelines that drew on this device */
     ULONG LatePipelines;
+    LONG PipelinesDrawn;
     ID3D11Query *Completion, *ClientCopies;
     ID3D11Fence *CompletionFence;
     ID3D11DeviceContext4 *FenceContext;
@@ -314,7 +321,8 @@ struct Compositor : PipelineObjects
     BOOL CopyingClients, ClientCopiesFenced, ClientCopiesUnfenced;
     BOOL PixelsPending;
     MissedPublication Missed[DWM_MAX_SURFACES][2];
-    Texture Canvas, Backdrop, PointerImage, PointerInvert, EmptyTexture, ShadowTable;
+    Texture Canvas, Backdrop, PointerImage, PointerInvert, EmptyTexture, ShadowImages[DWM_SHADOW_TABLES];
+    DWM_SHADOW_USE ShadowUses[DWM_SHADOW_TABLES];
     ID3D11Texture2D *BackBuffer, *Mirror;
     Surface Surfaces[DWM_MAX_WINDOWS * 2];
     ClientSource ClientSources[DWM_MAX_WINDOWS * 2];
@@ -652,7 +660,7 @@ BOOL Draw(Texture &Target,
     if (!State.Drawn[Program][Mode][Exact != FALSE])
     {
         State.Drawn[Program][Mode][Exact != FALSE] = TRUE;
-        if (State.Active)
+        if (State.Active && State.PipelinesDrawn == PipelineCount)
             DwmPublishLatePipelines(HKEY_CURRENT_USER, ++State.LatePipelines);
     }
     State.WorkPending = TRUE;
@@ -961,18 +969,25 @@ void ReleasePipelineObjects(PipelineObjects &Objects)
     Release(Objects.VertexShader);
 }
 
-BOOL CreatePipelineObjects(ID3D11Device *Device, const ShaderCode &Code, PipelineObjects &Objects)
+BOOL CreatePipelineShader(ID3D11Device *Device, const ShaderCode &Code, ULONG Index, PipelineObjects &Objects)
 {
     ID3D11VertexShader **Vertex[VertexEntryCount] = {&Objects.VertexShader, &Objects.VisualVertexShader,
                                                      &Objects.LayerVertexShader};
-    for (ULONG Index = 0; Index < ARRAYSIZE(ShaderEntries); ++Index)
+    ID3DBlob *Bytecode = Code.Entries[Index];
+    HRESULT Status = Index < VertexEntryCount ?
+        Device->CreateVertexShader(Bytecode->GetBufferPointer(), Bytecode->GetBufferSize(), NULL, Vertex[Index]) :
+        Device->CreatePixelShader(Bytecode->GetBufferPointer(), Bytecode->GetBufferSize(), NULL,
+                                  &Objects.PixelShaders[Index - VertexEntryCount]);
+
+    return Result(Status, ShaderEntries[Index]);
+}
+
+/* The states and the vertex shaders, and the pixel shaders when asked for */
+BOOL CreatePipelineObjects(ID3D11Device *Device, const ShaderCode &Code, BOOL PixelShaders, PipelineObjects &Objects)
+{
+    for (ULONG Index = 0; Index < (PixelShaders ? ARRAYSIZE(ShaderEntries) : VertexEntryCount); ++Index)
     {
-        ID3DBlob *Bytecode = Code.Entries[Index];
-        HRESULT Status = Index < VertexEntryCount ?
-            Device->CreateVertexShader(Bytecode->GetBufferPointer(), Bytecode->GetBufferSize(), NULL, Vertex[Index]) :
-            Device->CreatePixelShader(Bytecode->GetBufferPointer(), Bytecode->GetBufferSize(), NULL,
-                                      &Objects.PixelShaders[Index - VertexEntryCount]);
-        if (!Result(Status, ShaderEntries[Index]))
+        if (!CreatePipelineShader(Device, Code, Index, Objects))
             return FALSE;
     }
     D3D11_SAMPLER_DESC Sampler = {};
@@ -1017,7 +1032,7 @@ BOOL CreatePipelineObjects(ID3D11Device *Device, const ShaderCode &Code, Pipelin
 
 BOOL CreateShaders(const ShaderCode &Code)
 {
-    if (!CreatePipelineObjects(State.Device, Code, State))
+    if (!CreatePipelineObjects(State.Device, Code, TRUE, State))
         return FALSE;
     D3D11_QUERY_DESC Query = {D3D11_QUERY_EVENT, 0};
     if (!Result(State.Device->CreateQuery(&Query, &State.Completion), "CreateQuery") ||
@@ -1245,6 +1260,9 @@ static void LimitQueuedFrames(ID3D11Device *Device)
     Release(DxgiDevice);
 }
 
+
+const D3D_FEATURE_LEVEL DeviceLevels[] = {D3D_FEATURE_LEVEL_11_0, D3D_FEATURE_LEVEL_10_1, D3D_FEATURE_LEVEL_10_0};
+
 BOOL CreateDevice(IDXGIAdapter1 **Selected)
 {
     typedef HRESULT (WINAPI *CreateFactoryProc)(REFIID, void **);
@@ -1307,10 +1325,11 @@ BOOL CreateDevice(IDXGIAdapter1 **Selected)
             BOOL ScanoutCopy = OwnsOutput && DwmGpuComposesForScanoutDevice(ScansOut, Desc.DedicatedVideoMemory);
             if (OwnsOutput)
             {
-                const D3D_FEATURE_LEVEL Levels[] = {D3D_FEATURE_LEVEL_11_0, D3D_FEATURE_LEVEL_10_1, D3D_FEATURE_LEVEL_10_0};
                 D3D_FEATURE_LEVEL Obtained;
+                if (IsSoftware)
+                    StartPipelineHelpers(Adapter);
                 Status = Create(Adapter, D3D_DRIVER_TYPE_UNKNOWN, NULL, D3D11_CREATE_DEVICE_BGRA_SUPPORT,
-                    Levels, ARRAYSIZE(Levels), D3D11_SDK_VERSION, &State.Device, &Obtained, &State.Context);
+                    DeviceLevels, ARRAYSIZE(DeviceLevels), D3D11_SDK_VERSION, &State.Device, &Obtained, &State.Context);
                 Success = Result(Status, "D3D11CreateDevice");
                 if (Success)
                 {
@@ -1363,7 +1382,10 @@ BOOL CreateDevice(IDXGIAdapter1 **Selected)
             if (ScanoutCopy && !Success)
                 SkippedOwner = TRUE;
             if (!Success)
+            {
+                StopPipelineHelpers();
                 Release(Adapter);
+            }
         }
     }
     Release(Factory);
@@ -3166,15 +3188,22 @@ FinishPrepare(void)
     return FALSE;
 }
 
-/* The pipelines a frame can draw with */
+/* The pipelines a frame can draw with. The first ones draw a desktop with its taskbar, windows and pointer. */
 static const struct FramePipeline
 {
     Shader Program;
     BlendMode Blend;
     BOOL Exact;
     BOOL Source, Backdrop;
-} FramePipelines[] =
+} FramePipelines[PipelineCount] =
 {
+    {DwmShaderFilterInner, BlendNone, FALSE, TRUE, FALSE},
+    {DwmShaderShadow, BlendAlpha, FALSE, TRUE, FALSE},
+    {DwmShaderBackdrop, BlendPremultiplied, FALSE, TRUE, TRUE},
+    {DwmShaderChrome, BlendPremultiplied, FALSE, TRUE, FALSE},
+    {DwmShaderBorder, BlendPremultiplied, FALSE, FALSE, FALSE},
+    {DwmShaderWindow, BlendPremultiplied, FALSE, TRUE, FALSE},
+    {DwmShaderPointerSprite, BlendPremultiplied, FALSE, TRUE, FALSE},
     {DwmShaderSolid, BlendNone, FALSE, FALSE, FALSE},
     {DwmShaderSolid, BlendAlpha, FALSE, FALSE, FALSE},
     {DwmShaderCopy, BlendNone, FALSE, TRUE, FALSE},
@@ -3185,7 +3214,6 @@ static const struct FramePipeline
     {DwmShaderWindow, BlendNone, TRUE, TRUE, FALSE},
     {DwmShaderWindow, BlendAlpha, FALSE, TRUE, FALSE},
     {DwmShaderWindow, BlendAlpha, TRUE, TRUE, FALSE},
-    {DwmShaderWindow, BlendPremultiplied, FALSE, TRUE, FALSE},
     {DwmShaderWindow, BlendPremultiplied, TRUE, TRUE, FALSE},
     {DwmShaderWindowPlain, BlendNone, FALSE, TRUE, FALSE},
     {DwmShaderWindowPlain, BlendNone, TRUE, TRUE, FALSE},
@@ -3196,23 +3224,17 @@ static const struct FramePipeline
     {DwmShaderWindowOpaque, BlendNone, FALSE, TRUE, FALSE},
     {DwmShaderWindowOpaque, BlendNone, TRUE, TRUE, FALSE},
     {DwmShaderFilter, BlendNone, FALSE, TRUE, FALSE},
-    {DwmShaderFilterInner, BlendNone, FALSE, TRUE, FALSE},
     {DwmShaderKawase, BlendNone, FALSE, TRUE, FALSE},
     {DwmShaderProgressive, BlendPremultiplied, FALSE, TRUE, FALSE},
-    {DwmShaderShadow, BlendAlpha, FALSE, TRUE, FALSE},
     {DwmShaderBlurCopy, BlendNone, FALSE, TRUE, FALSE},
-    {DwmShaderPointerSprite, BlendPremultiplied, FALSE, TRUE, FALSE},
     {DwmShaderPointerSprite, BlendInvert, FALSE, TRUE, FALSE},
     {DwmShaderVisual, BlendPremultiplied, FALSE, TRUE, FALSE},
     {DwmShaderVisual, BlendPremultiplied, FALSE, FALSE, FALSE},
     {DwmShaderVisual, BlendPremultiplied, FALSE, FALSE, TRUE},
-    {DwmShaderBackdrop, BlendPremultiplied, FALSE, TRUE, TRUE},
     {DwmShaderBackdrop, BlendPremultiplied, FALSE, FALSE, FALSE},
     {DwmShaderBackdropPlain, BlendPremultiplied, FALSE, TRUE, TRUE},
     {DwmShaderPictureLayer, BlendPremultiplied, FALSE, TRUE, FALSE},
     {DwmShaderPictureLayer, BlendPremultiplied, TRUE, TRUE, FALSE},
-    {DwmShaderBorder, BlendPremultiplied, FALSE, FALSE, FALSE},
-    {DwmShaderChrome, BlendPremultiplied, FALSE, TRUE, FALSE},
 };
 
 static void SetFramePipelineConstants(Constants &Data, const FramePipeline &Pipeline, const Texture &Image)
@@ -3296,146 +3318,314 @@ static void SetFramePipelineConstants(Constants &Data, const FramePipeline &Pipe
     }
 }
 
-const LONG PipelineImageSize = 96;
+const LONG FirstPipelineCount = 7;
+const LONG ShadowTablePadding = 8;
+/* A software renderer builds other code for a width or a height that is a power of two. No shadow table has such a
+ * width, and the images of the pipelines have the shape of the blurred part below the taskbar. */
+const LONG PipelineImageWidth = 96, PipelineImageHeight = 64;
 const BYTE EmptyPixel[4] = {};
 
 /* A software renderer builds the code of a pipeline when the pipeline first draws and keeps it for every device of the
- * computer, so helper devices on the other processors build most of it. */
-struct PipelineHelper
+ * computer, so helper devices on the other processors build most of it. The start waits for the first pipelines of the
+ * list, and the helpers build the others while the compositor draws. */
+struct PipelineBuild
 {
     IDXGIAdapter *Adapter;
-    const ShaderCode *Code;
-    ULONG Share, ShareCount;
-    HANDLE Thread;
+    ShaderCode Code;
+    DWORD Owner;
+    HANDLE Compile, Threads[3];
+    ULONG ThreadCount;
+    HANDLE Ready, Started;
+    ULONG Renewed; /* a bit for each pixel shader of the compositor made again after the start */
+    volatile LONG Users, NextFirst, NextOther, FirstLeft, Stop;
 };
+static PipelineBuild Build;
+static BOOL PipelinesBuilt;
 
-static BOOL BuildPipelineShare(const PipelineHelper &Helper, ID3D11Device *Device, ID3D11DeviceContext *Context,
-                               PipelineObjects &Objects, Texture *Images, ID3D11Buffer **Values, ID3D11Query **Done)
+static LONG TakePipeline(volatile LONG *Next, LONG End)
+{
+    LONG Index = InterlockedIncrement(Next) - 1;
+
+    return Index < End && !ReadAcquire(&Build.Stop) ? Index : -1;
+}
+
+static void FirstPipelineBuilt(void)
+{
+    LONG Left = InterlockedDecrement(&Build.FirstLeft);
+
+    assert(Left >= 0);
+    if (Left == 0)
+        SetEvent(Build.Ready);
+}
+
+static BOOL BuildPipelineList(ID3D11Device *Device, ID3D11DeviceContext *Context, BOOL FirstOnly, PipelineObjects &Objects,
+                              Texture *Images, ID3D11Buffer **Values, ID3D11Query **Done)
 {
     enum { Target, Image, Table, Empty };
-    const LONG Size = PipelineImageSize;
+    const LONG Width = PipelineImageWidth, Height = PipelineImageHeight;
     D3D11_BUFFER_DESC Desc = {};
     Desc.ByteWidth = sizeof(Constants);
     Desc.Usage = D3D11_USAGE_DEFAULT;
     Desc.BindFlags = D3D11_BIND_CONSTANT_BUFFER;
     D3D11_QUERY_DESC Query = {D3D11_QUERY_EVENT, 0};
-    if (!CreatePipelineObjects(Device, *Helper.Code, Objects) ||
-        !CreateDeviceTexture(Device, Images[Target], Size, Size, TRUE, NULL, 0, DXGI_FORMAT_B8G8R8A8_UNORM) ||
-        !CreateDeviceTexture(Device, Images[Image], Size, Size, TRUE, NULL, 0, DXGI_FORMAT_B8G8R8A8_UNORM) ||
-        !CreateDeviceTexture(Device, Images[Table], 256, 2, FALSE, NULL, 0, DXGI_FORMAT_R32G32_FLOAT) ||
+    if (!CreatePipelineObjects(Device, Build.Code, FALSE, Objects) ||
+        !CreateDeviceTexture(Device, Images[Target], Width, Height, TRUE, NULL, 0, DXGI_FORMAT_B8G8R8A8_UNORM) ||
+        !CreateDeviceTexture(Device, Images[Image], Width, Height, TRUE, NULL, 0, DXGI_FORMAT_B8G8R8A8_UNORM) ||
+        !CreateDeviceTexture(Device, Images[Table], 256 + ShadowTablePadding, 2, FALSE, NULL, 0, DXGI_FORMAT_R32G32_FLOAT) ||
         !CreateDeviceTexture(Device, Images[Empty], 1, 1, FALSE, EmptyPixel, sizeof(EmptyPixel), DXGI_FORMAT_B8G8R8A8_UNORM) ||
         !Result(Device->CreateBuffer(&Desc, NULL, Values), "CreateBuffer(pipelines)") ||
         !Result(Device->CreateQuery(&Query, Done), "CreateQuery(pipelines)"))
     {
         return FALSE;
     }
-    for (ULONG Index = Helper.Share; Index < ARRAYSIZE(FramePipelines); Index += Helper.ShareCount)
+    for (;;)
     {
+        LONG Index = TakePipeline(&Build.NextFirst, FirstPipelineCount);
+        const BOOL First = Index != -1;
+        if (!First)
+        {
+            if (FirstOnly)
+                return TRUE;
+            WaitForSingleObject(Build.Started, INFINITE);
+            SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
+            Index = TakePipeline(&Build.NextOther, PipelineCount);
+            if (Index == -1)
+                return TRUE;
+        }
         const FramePipeline &Pipeline = FramePipelines[Index];
         const D3D11_RECT Scissor = {0, 0, 1, 1};
         Constants Data = {};
         SetFramePipelineConstants(Data, Pipeline, Images[Image]);
-        Data.TargetSize[0] = Data.TargetSize[1] = (FLOAT)Size;
+        Data.TargetSize[0] = (FLOAT)Width;
+        Data.TargetSize[1] = (FLOAT)Height;
         ID3D11ShaderResourceView *Views[3] = {
             !Pipeline.Source ? Images[Empty].View : Pipeline.Program == DwmShaderShadow ? Images[Table].View : Images[Image].View,
             Pipeline.Backdrop ? Images[Image].View : Images[Empty].View,
             Images[Empty].View,
         };
+        /* A renderer may change its copy of a shader with the first code it builds, and then another device finds no
+         * code for its own copy, so each pipeline gets a new shader. */
+        const Shader Program = PlainVariant(Pipeline.Program, Data);
+        const BOOL Created = CreatePipelineShader(Device, Build.Code, VertexEntryCount + Program, Objects);
         Context->UpdateSubresource(*Values, 0, NULL, &Data, 0, 0);
-        BindPipeline(Context, Objects, Pipeline.Program, PlainVariant(Pipeline.Program, Data), Pipeline.Blend,
-                     Pipeline.Exact, Images[Target].Target, Size, Size, *Values, Views);
+        BindPipeline(Context, Objects, Pipeline.Program, Program, Pipeline.Blend,
+                     Pipeline.Exact, Images[Target].Target, Width, Height, *Values, Views);
         Context->RSSetScissorRects(1, &Scissor);
         Context->Draw(4, 0);
+        Context->End(*Done);
+        Context->Flush();
+        HRESULT Status;
+        while ((Status = Context->GetData(*Done, NULL, 0, 0)) == S_FALSE)
+            SwitchToThread();
+        if (First)
+            FirstPipelineBuilt();
+        Context->PSSetShader(NULL, NULL, 0);
+        Release(Objects.PixelShaders[Program]);
+        if (!Created)
+            return FALSE;
+        if (!Result(Status, "GetData(pipelines)"))
+            return FALSE;
     }
-    Context->End(*Done);
-    Context->Flush();
-    HRESULT Status;
-    while ((Status = Context->GetData(*Done, NULL, 0, 0)) == S_FALSE)
-        SwitchToThread();
-    return Result(Status, "GetData(pipelines)");
+}
+
+static BOOL BuildPipelines(ID3D11Device *Device, ID3D11DeviceContext *Context, BOOL FirstOnly)
+{
+    PipelineObjects Objects = {};
+    Texture Images[4] = {};
+    ID3D11Buffer *Values = NULL;
+    ID3D11Query *Done = NULL;
+    BOOL Success = BuildPipelineList(Device, Context, FirstOnly, Objects, Images, &Values, &Done);
+
+    Context->ClearState();
+    Release(Done);
+    Release(Values);
+    for (ULONG Index = 0; Index < ARRAYSIZE(Images); ++Index)
+        Images[Index].Reset();
+    ReleasePipelineObjects(Objects);
+    return Success;
+}
+
+static BOOL ShadersCompiled(void)
+{
+    DWORD Compiled = FALSE;
+
+    return WaitForSingleObject(Build.Compile, INFINITE) == WAIT_OBJECT_0 && GetExitCodeThread(Build.Compile, &Compiled) &&
+           Compiled;
 }
 
 static DWORD WINAPI PipelineHelperThread(LPVOID Parameter)
 {
     typedef HRESULT (WINAPI *CreateDeviceProc)(IDXGIAdapter *, D3D_DRIVER_TYPE, HMODULE, UINT,
         const D3D_FEATURE_LEVEL *, UINT, UINT, ID3D11Device **, D3D_FEATURE_LEVEL *, ID3D11DeviceContext **);
-    const PipelineHelper &Helper = *(const PipelineHelper *)Parameter;
+    UNREFERENCED_PARAMETER(Parameter);
     CreateDeviceProc Create = (CreateDeviceProc)GetProcAddress(State.Runtime, "D3D11CreateDevice");
-    const D3D_FEATURE_LEVEL Level = State.Device->GetFeatureLevel();
     ID3D11Device *Device = NULL;
     ID3D11DeviceContext *Context = NULL;
-    PipelineObjects Objects = {};
-    Texture Images[4] = {};
-    ID3D11Buffer *Values = NULL;
-    ID3D11Query *Done = NULL;
-    BOOL Success = Result(Create(Helper.Adapter, D3D_DRIVER_TYPE_UNKNOWN, NULL, D3D11_CREATE_DEVICE_BGRA_SUPPORT, &Level, 1,
-                                 D3D11_SDK_VERSION, &Device, NULL, &Context), "D3D11CreateDevice(pipelines)") &&
-                   BuildPipelineShare(Helper, Device, Context, Objects, Images, &Values, &Done);
-    if (Context != NULL)
-        Context->ClearState();
-    Release(Done);
-    Release(Values);
-    for (ULONG Index = 0; Index < ARRAYSIZE(Images); ++Index)
-        Images[Index].Reset();
-    ReleasePipelineObjects(Objects);
+    BOOL Success = Result(Create(Build.Adapter, D3D_DRIVER_TYPE_UNKNOWN, NULL, D3D11_CREATE_DEVICE_BGRA_SUPPORT, DeviceLevels,
+                                 ARRAYSIZE(DeviceLevels), D3D11_SDK_VERSION, &Device, NULL, &Context), "D3D11CreateDevice(pipelines)") &&
+                   ShadersCompiled() && BuildPipelines(Device, Context, FALSE);
     Release(Context);
     Release(Device);
+    InterlockedDecrement(&Build.Users);
+    PostThreadMessageW(Build.Owner, WM_NULL, 0, 0);
     return Success;
 }
 
-static BOOL DrawFramePipelineShare(Texture &Target, Texture &Image, Texture &Table, ULONG Share, ULONG ShareCount)
+static BOOL DrawFramePipeline(Texture *Images, LONG Index)
 {
-    for (ULONG Index = Share; Index < ARRAYSIZE(FramePipelines); Index += ShareCount)
-    {
-        Constants Data = {};
-        const RECT Clip = {0, 0, 1, 1};
-        ID3D11ShaderResourceView *Source = FramePipelines[Index].Program == DwmShaderShadow ? Table.View : Image.View;
+    const FramePipeline &Pipeline = FramePipelines[Index];
+    const Texture &Image = Images[1], &Table = Images[2];
+    const RECT Clip = {0, 0, 1, 1};
+    Constants Data = {};
+    ID3D11ShaderResourceView *Source = Pipeline.Program == DwmShaderShadow ? Table.View : Image.View;
 
-        SetFramePipelineConstants(Data, FramePipelines[Index], Image);
-        if (!Draw(Target, FramePipelines[Index].Program, Clip, Data, FramePipelines[Index].Source ? Source : NULL,
-                  FramePipelines[Index].Backdrop ? Image.View : NULL, FramePipelines[Index].Blend == BlendAlpha,
-                  FramePipelines[Index].Blend == BlendPremultiplied, NULL,
-                  FramePipelines[Index].Blend == BlendInvert ? State.InvertBlend : NULL, FramePipelines[Index].Exact))
-            return FALSE;
+    SetFramePipelineConstants(Data, Pipeline, Image);
+    return Draw(Images[0], Pipeline.Program, Clip, Data, Pipeline.Source ? Source : NULL,
+                Pipeline.Backdrop ? Image.View : NULL, Pipeline.Blend == BlendAlpha, Pipeline.Blend == BlendPremultiplied,
+                NULL, Pipeline.Blend == BlendInvert ? State.InvertBlend : NULL, Pipeline.Exact);
+}
+
+static void StopPipelineHelpers(void)
+{
+    WriteRelease(&Build.Stop, TRUE);
+    if (Build.Started != NULL)
+        SetEvent(Build.Started);
+    for (ULONG Index = 0; Index < Build.ThreadCount; ++Index)
+    {
+        WaitForSingleObject(Build.Threads[Index], INFINITE);
+        CloseHandle(Build.Threads[Index]);
     }
+    Build.ThreadCount = 0;
+    if (Build.Ready != NULL)
+        CloseHandle(Build.Ready);
+    if (Build.Started != NULL)
+        CloseHandle(Build.Started);
+    Build.Ready = Build.Started = NULL;
+    Release(Build.Adapter);
+}
+
+/* The helpers create their devices while the compositor creates its own */
+static void StartPipelineHelpers(IDXGIAdapter *Adapter)
+{
+    SYSTEM_INFO System;
+
+    assert(Build.ThreadCount == 0 && Build.Adapter == NULL && Build.Ready == NULL && Build.Started == NULL);
+    if (PipelinesBuilt)
+        return;
+    Build.Ready = CreateEventW(NULL, TRUE, FALSE, NULL);
+    Build.Started = CreateEventW(NULL, TRUE, FALSE, NULL);
+    if (Build.Ready == NULL || Build.Started == NULL)
+        return;
+    Build.Adapter = Adapter;
+    Adapter->AddRef();
+    Build.Owner = State.Prepare.Owner;
+    Build.Renewed = 0;
+    Build.NextFirst = 0;
+    Build.NextOther = FirstPipelineCount;
+    Build.FirstLeft = FirstPipelineCount;
+    Build.Stop = FALSE;
+    GetSystemInfo(&System);
+    for (ULONG Index = 0; Index < min(System.dwNumberOfProcessors - 1, (DWORD)ARRAYSIZE(Build.Threads)); ++Index)
+    {
+        InterlockedIncrement(&Build.Users);
+        Build.Threads[Build.ThreadCount] = CreateThread(NULL, 0, PipelineHelperThread, NULL, 0, NULL);
+        if (Build.Threads[Build.ThreadCount] == NULL)
+            InterlockedDecrement(&Build.Users);
+        else
+            ++Build.ThreadCount;
+    }
+}
+
+static BOOL CreatePipelineImages(Texture *Images)
+{
+    return CreateTexture(Images[0], PipelineImageWidth, PipelineImageHeight, TRUE) &&
+           CreateTexture(Images[1], PipelineImageWidth, PipelineImageHeight, TRUE) &&
+           CreateTexture(Images[2], 256 + ShadowTablePadding, 2, FALSE, NULL, 0, DXGI_FORMAT_R32G32_FLOAT);
+}
+
+/* Without helpers the compositor builds every pipeline itself before it starts */
+static BOOL DrawFramePipelines(void)
+{
+    Texture Images[3] = {};
+    const LONG Count = Build.ThreadCount != 0 ? FirstPipelineCount : PipelineCount;
+    BOOL Success = CreatePipelineImages(Images);
+    LONG Index;
+
+    if (Success && Build.ThreadCount != 0)
+    {
+        /* After a success every first pipeline is built or taken by a helper, which always reports it */
+        Success = BuildPipelines(State.Device, State.Context, TRUE) &&
+                  WaitForSingleObject(Build.Ready, INFINITE) == WAIT_OBJECT_0;
+    }
+    for (Index = 0; Success && Index < Count; ++Index)
+    {
+        Success = DrawFramePipeline(Images, Index);
+    }
+    Success = Success && FinishGpuReads();
+    State.PipelinesDrawn = Success ? Count : 0;
+    PipelinesBuilt = PipelinesBuilt || (Success && Count == PipelineCount);
+    for (Texture &Image : Images)
+        Image.Reset();
+    return Success;
+}
+
+static DWORD WINAPI CompileThread(LPVOID Parameter)
+{
+    UNREFERENCED_PARAMETER(Parameter);
+    return CompileShaders(Build.Code);
+}
+
+static void EndPipelineBuild(void)
+{
+    StopPipelineHelpers();
+    if (Build.Compile != NULL)
+    {
+        WaitForSingleObject(Build.Compile, INFINITE);
+        CloseHandle(Build.Compile);
+        Build.Compile = NULL;
+    }
+    Build.Code.Reset();
+}
+
+/* A frame may have changed the renderer's copy of this shader, see BuildPipelineList */
+static BOOL RenewPixelShader(Shader Program)
+{
+    static_assert(ShaderCount <= 32, "one bit per shader");
+    ID3D11PixelShader *Old = State.PixelShaders[Program];
+
+    if (Build.Renewed & (1u << Program))
+        return TRUE;
+    State.PixelShaders[Program] = NULL;
+    if (!CreatePipelineShader(State.Device, Build.Code, VertexEntryCount + Program, State))
+    {
+        State.PixelShaders[Program] = Old;
+        return FALSE;
+    }
+    Release(Old);
+    Build.Renewed |= 1u << Program;
     return TRUE;
 }
 
-static BOOL PipelinesBuilt;
-
-static BOOL DrawFramePipelines(IDXGIAdapter *Adapter, const ShaderCode &Code)
+/* The compositor's own device draws with the pipelines its helpers built after the start */
+void
+DwmD3dFinishPipelines(void)
 {
-    PipelineHelper Helpers[3] = {};
-    Texture Target = {}, Image = {}, Table = {};
-    const LONG Size = PipelineImageSize;
-    SYSTEM_INFO System;
-    GetSystemInfo(&System);
-    const ULONG HelperCount = State.Software && !PipelinesBuilt ?
-                              min(System.dwNumberOfProcessors - 1, (DWORD)ARRAYSIZE(Helpers)) : 0;
-    BOOL Success = CreateTexture(Target, Size, Size, TRUE) && CreateTexture(Image, Size, Size, TRUE) &&
-                   CreateTexture(Table, 256, 2, FALSE, NULL, 0, DXGI_FORMAT_R32G32_FLOAT);
+    Texture Images[3] = {};
+    BOOL Success;
 
-    for (ULONG Index = 0; Success && Index < HelperCount; ++Index)
-    {
-        Helpers[Index] = {Adapter, &Code, Index + 1, HelperCount + 1, NULL};
-        Helpers[Index].Thread = CreateThread(NULL, 0, PipelineHelperThread, &Helpers[Index], 0, NULL);
-    }
-    Success = Success && DrawFramePipelineShare(Target, Image, Table, 0, HelperCount + 1) && FinishGpuReads();
-    for (ULONG Index = 0; Index < HelperCount; ++Index)
-    {
-        if (Helpers[Index].Thread == NULL)
-            continue;
-        WaitForSingleObject(Helpers[Index].Thread, INFINITE);
-        CloseHandle(Helpers[Index].Thread);
-    }
-    for (ULONG Share = 1; Success && Share <= HelperCount; ++Share)
-        Success = DrawFramePipelineShare(Target, Image, Table, Share, HelperCount + 1);
-    Success = Success && FinishGpuReads();
-    PipelinesBuilt = PipelinesBuilt || Success;
-    Target.Reset();
-    Image.Reset();
-    Table.Reset();
-    return Success;
+    if (!State.Active || State.PipelinesDrawn >= PipelineCount || ReadAcquire(&Build.Users) != 0)
+        return;
+    StopPipelineHelpers();
+    Success = RenewPixelShader(FramePipelines[State.PipelinesDrawn].Program) && CreatePipelineImages(Images) &&
+              DrawFramePipeline(Images, State.PipelinesDrawn) && FinishGpuReads();
+    State.PipelinesDrawn = Success ? State.PipelinesDrawn + 1 : PipelineCount;
+    PipelinesBuilt = PipelinesBuilt || (Success && State.PipelinesDrawn == PipelineCount);
+    if (State.PipelinesDrawn == PipelineCount)
+        EndPipelineBuild();
+    else
+        PostThreadMessageW(GetCurrentThreadId(), WM_NULL, 0, 0);
+    for (Texture &Image : Images)
+        Image.Reset();
 }
 
 static BOOL
@@ -3447,12 +3637,18 @@ PrepareDevice(void *Context)
     if (!State.Dxgi) State.Dxgi = LoadLibraryW(L"dxgi.dll");
     if (!State.Compiler) State.Compiler = LoadLibraryW(L"d3dcompiler_47.dll");
     IDXGIAdapter1 *Adapter = NULL;
-    ShaderCode Code = {};
-    BOOL Success = State.Runtime && State.Dxgi && State.Compiler && CreateDevice(&Adapter) && CompileShaders(Code) &&
-                   CreateShaders(Code) &&
-                   CreateTexture(State.EmptyTexture, 1, 1, FALSE, EmptyPixel, sizeof(EmptyPixel)) &&
-                   DrawFramePipelines(Adapter, Code);
-    Code.Reset();
+    EndPipelineBuild();
+    BOOL Success = State.Runtime && State.Dxgi && State.Compiler;
+    if (Success)
+        Build.Compile = CreateThread(NULL, 0, CompileThread, NULL, 0, NULL);
+    Success = Build.Compile != NULL && CreateDevice(&Adapter) && ShadersCompiled() &&
+              CreateShaders(Build.Code) &&
+              CreateTexture(State.EmptyTexture, 1, 1, FALSE, EmptyPixel, sizeof(EmptyPixel)) &&
+              DrawFramePipelines();
+    if (!Success || Build.ThreadCount == 0)
+        EndPipelineBuild();
+    else
+        SetEvent(Build.Started);
     if (Success)
     {
         State.PreparedAdapter = Adapter;
@@ -3578,7 +3774,9 @@ static void ReleaseSessionResources(void)
     DwmBackdropResetResources();
     DwmChromeResetResources();
     State.Backdrop.Reset();
-    State.ShadowTable.Reset();
+    for (ULONG Index = 0; Index < ARRAYSIZE(State.ShadowImages); ++Index)
+        State.ShadowImages[Index].Reset();
+    ZeroMemory(State.ShadowUses, sizeof(State.ShadowUses));
     State.Canvas.Reset();
     State.OutputPart.Reset();
     State.OutputTurned.Reset();
@@ -3606,6 +3804,7 @@ struct PersistentDeviceState
     ConstantBuffer *ConstantsHead, *ConstantsTail;
     BYTE Drawn[ShaderCount][BlendModeCount][2];
     ULONG LatePipelines;
+    LONG PipelinesDrawn;
     ID3D11Query *Completion, *ClientCopies;
     ID3D11Fence *CompletionFence;
     ID3D11DeviceContext4 *FenceContext;
@@ -3634,6 +3833,7 @@ static void SavePersistentDevice(PersistentDeviceState &Out)
     Out.Objects = State;
     CopyMemory(Out.Drawn, State.Drawn, sizeof(Out.Drawn));
     Out.LatePipelines = State.LatePipelines;
+    Out.PipelinesDrawn = State.PipelinesDrawn;
     Out.ConstantsHead = State.ConstantsHead;
     Out.ConstantsTail = State.ConstantsTail;
     Out.Completion = State.Completion;
@@ -3665,6 +3865,7 @@ static void RestorePersistentDevice(const PersistentDeviceState &In)
     static_cast<PipelineObjects &>(State) = In.Objects;
     CopyMemory(State.Drawn, In.Drawn, sizeof(State.Drawn));
     State.LatePipelines = In.LatePipelines;
+    State.PipelinesDrawn = In.PipelinesDrawn;
     State.ConstantsHead = In.ConstantsHead;
     State.ConstantsTail = In.ConstantsTail;
     State.NextConstants = In.ConstantsHead;
@@ -3682,6 +3883,7 @@ void
 DwmD3dShutdown(void)
 {
     (void)DwmGpuPrepareFinish(&State.Prepare);
+    EndPipelineBuild();
     if (State.Active)
         DwmRemoveCompositionInfo(HKEY_CURRENT_USER);
     if (State.TraceProvider)
@@ -5756,43 +5958,57 @@ ShadowCoverage(FLOAT Position, FLOAT Extent, FLOAT Sigma)
 
 /* A shadow is the product of a profile across and one down: the first row holds both layers' columns, the second
  * their rows. */
-static BOOL
-BuildShadowTable(const RECT *Bounds, LONGLONG X, LONGLONG Y, LONG Width, LONG Height, const FLOAT Sigma[2],
-                 const LONG Offset[2], const ULONG Opacity[2], ULONG WindowAlpha)
+static ID3D11ShaderResourceView *
+ShadowTable(const RECT *Range, LONG Width, LONG Height, const FLOAT Sigma[2], const LONG Offset[2],
+            const ULONG Opacity[2], ULONG WindowAlpha)
 {
-    LONG Columns = Bounds->right - Bounds->left, Rows = Bounds->bottom - Bounds->top, Length = max(Columns, Rows);
-    Texture &Table = State.ShadowTable;
+    LONG Columns = Range->right - Range->left, Rows = Range->bottom - Range->top, Length = max(Columns, Rows);
+    DWM_SHADOW_KEY Key = {Range->left, Range->top, Columns, Rows, Width, Height, {Sigma[0], Sigma[1]},
+                          {Offset[0], Offset[1]}, {Opacity[0], Opacity[1]}, WindowAlpha, 0};
+    BOOL Current;
+    const ULONG Slot = DwmChooseShadowTable(State.ShadowUses, ARRAYSIZE(State.ShadowUses), &Key, State.Frame, &Current);
+    DWM_SHADOW_USE &Use = State.ShadowUses[Slot];
+    Texture &Table = State.ShadowImages[Slot];
     FLOAT(*Data)[2];
 
+    Use.LastFrame = State.Frame;
+    if (Current)
+    {
+        assert(Table.View != NULL && Table.Width >= Length);
+        return Table.View;
+    }
+    Use.Valid = FALSE;
     if ((Table.Resource == NULL || Table.Width < Length) &&
-        !CreateTexture(Table, (Length + 255) & ~255, 2, FALSE, NULL, 0, DXGI_FORMAT_R32G32_FLOAT))
-        return FALSE;
+        !CreateTexture(Table, ((Length + 255) & ~255) + ShadowTablePadding, 2, FALSE, NULL, 0, DXGI_FORMAT_R32G32_FLOAT))
+        return NULL;
     Data = (FLOAT(*)[2])HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, (SIZE_T)Table.Width * 2 * sizeof(*Data));
     if (Data == NULL)
-        return FALSE;
+        return NULL;
     for (ULONG Layer = 0; Layer < 2; ++Layer)
     {
         for (LONG Index = 0; Index < Columns; ++Index)
-            Data[Index][Layer] = floorf(ShadowCoverage((FLOAT)(Bounds->left + Index - X), (FLOAT)Width, Sigma[Layer]) *
+            Data[Index][Layer] = floorf(ShadowCoverage((FLOAT)(Range->left + Index), (FLOAT)Width, Sigma[Layer]) *
                                         256 + 0.5f);
         for (LONG Index = 0; Index < Rows; ++Index)
             Data[Table.Width + Index][Layer] =
-                floorf(ShadowCoverage((FLOAT)(Bounds->top + Index - Y - Offset[Layer]), (FLOAT)Height, Sigma[Layer]) *
+                floorf(ShadowCoverage((FLOAT)(Range->top + Index - Offset[Layer]), (FLOAT)Height, Sigma[Layer]) *
                        (FLOAT)Opacity[Layer] * (FLOAT)WindowAlpha / 1000);
     }
     DPT_SCOPE Trace = DptBegin(&g_DwmPresentTrace, DPT_CPU_UPLOAD);
     State.Context->UpdateSubresource(Table.Resource, 0, NULL, Data, (UINT)(Table.Width * sizeof(*Data)), 0);
     DptEnd(&g_DwmPresentTrace, Trace, TRUE, (ULONGLONG)Table.Width * 2 * sizeof(*Data));
     HeapFree(GetProcessHeap(), 0, Data);
-    return TRUE;
+    Use.Key = Key;
+    Use.Valid = TRUE;
+    return Table.View;
 }
 
 BOOL
-DwmD3dShadow(const RECT *Bounds, LONGLONG X, LONGLONG Y, LONG Width, LONG Height,
+DwmD3dShadow(const RECT *Bounds, const RECT *Extent, LONGLONG X, LONGLONG Y, LONG Width, LONG Height,
               FLOAT WideSigma, FLOAT TightSigma, LONG WideOffset, LONG TightOffset, LONG Radius, ULONG WideOpacity,
               ULONG TightOpacity, ULONG WindowAlpha)
 {
-    if (!State.Active || Bounds == NULL || Width <= 0 || Height <= 0 || WideSigma <= 0.0f || TightSigma <= 0.0f)
+    if (!State.Active || Bounds == NULL || Extent == NULL || Width <= 0 || Height <= 0 || WideSigma <= 0.0f || TightSigma <= 0.0f)
         return FALSE;
     if (WindowAlpha == 0 || !DrawIntersects(*Bounds))
         return TRUE;
@@ -5802,8 +6018,12 @@ DwmD3dShadow(const RECT *Bounds, LONGLONG X, LONGLONG Y, LONG Width, LONG Height
     Data.SourceSize[1] = (FLOAT)Height;
     Data.CaptureRect[0] = (FLOAT)X;
     Data.CaptureRect[1] = (FLOAT)Y;
-    Data.ClientRect[0] = (FLOAT)Bounds->left;
-    Data.ClientRect[1] = (FLOAT)Bounds->top;
+    RECT Range;
+    DwmShadowTableRange(Bounds, Extent, X, Y, &Range);
+    assert(X + Range.left <= Bounds->left && Y + Range.top <= Bounds->top);
+    assert(X + Range.right >= Bounds->right && Y + Range.bottom >= Bounds->bottom);
+    Data.ClientRect[0] = (FLOAT)(X + Range.left);
+    Data.ClientRect[1] = (FLOAT)(Y + Range.top);
     LONG L = (LONG)max(Bounds->left, min(Bounds->right, X));
     LONG T = (LONG)max(Bounds->top, min(Bounds->bottom, Y));
     LONG R = (LONG)max(Bounds->left, min(Bounds->right, X + Width));
@@ -5832,14 +6052,15 @@ DwmD3dShadow(const RECT *Bounds, LONGLONG X, LONGLONG Y, LONG Width, LONG Height
     const FLOAT Sigma[2] = {WideSigma, TightSigma};
     const LONG Offset[2] = {WideOffset, TightOffset};
     const ULONG Opacity[2] = {WideOpacity, TightOpacity};
-    if (!BuildShadowTable(Bounds, X, Y, Width, Height, Sigma, Offset, Opacity, WindowAlpha))
+    ID3D11ShaderResourceView *Table = ShadowTable(&Range, Width, Height, Sigma, Offset, Opacity, WindowAlpha);
+    if (Table == NULL)
         return FALSE;
     for (ULONG Index = 0; Index < ARRAYSIZE(Parts); ++Index)
-        if (!Draw(State.Canvas, Shadow, ClipDraw(Parts[Index]), Data, State.ShadowTable.View, NULL, TRUE))
+        if (!Draw(State.Canvas, Shadow, ClipDraw(Parts[Index]), Data, Table, NULL, TRUE))
             return FALSE;
     Data.Extra[0] = (FLOAT)Radius;
     for (ULONG Index = 0; Index < CornerCount; ++Index)
-        if (!Draw(State.Canvas, Shadow, ClipDraw(Corners[Index]), Data, State.ShadowTable.View, NULL, TRUE))
+        if (!Draw(State.Canvas, Shadow, ClipDraw(Corners[Index]), Data, Table, NULL, TRUE))
             return FALSE;
     return TRUE;
 }

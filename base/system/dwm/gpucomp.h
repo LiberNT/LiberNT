@@ -35,6 +35,7 @@ DWM_GPU_INITIALIZE_RESULT DwmGpuComposeInitialize(LONG Width, LONG Height);
 BOOL DwmGpuComposeResize(LONG Width, LONG Height);
 BOOL DwmGpuComposeOutputMoved(void);
 BOOL DwmGpuComposeIsActive(void);
+void DwmGpuComposeFinishPipelines(void);
 
 /* Starts with cached wallpaper. NULL damage requests a full redraw; several
  * rectangles may be repaired separately. Buffer preservation follows the
@@ -82,7 +83,8 @@ BOOL DwmGpuComposeWindowExtendedButtons(const struct _DWM_WIN *Window,
 BOOL DwmGpuComposeWindowChrome(const struct _DWM_WIN *Window,
                                LONG OriginX, LONG OriginY);
 
-BOOL DwmGpuComposeShadow(const RECT *Bounds, LONGLONG X, LONGLONG Y,
+/* Extent: the whole shadow relative to its window, whatever part of it is on the screen */
+BOOL DwmGpuComposeShadow(const RECT *Bounds, const RECT *Extent, LONGLONG X, LONGLONG Y,
                           LONG Width, LONG Height, FLOAT WideSigma, FLOAT TightSigma,
                           LONG WideOffset, LONG TightOffset, LONG Radius, ULONG WideOpacity,
                           ULONG TightOpacity, ULONG WindowAlpha);

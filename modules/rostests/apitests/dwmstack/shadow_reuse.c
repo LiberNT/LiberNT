@@ -1,7 +1,7 @@
 /*
  * PROJECT:     LiberNT API tests
  * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
- * PURPOSE:     Test that a repaint inside a window builds no shadow again, its own or that of a window it covers
+ * PURPOSE:     Test that neither a repaint inside a window nor moving a window builds a shadow again
  * COPYRIGHT:   Copyright 2026 Eitan Hadar <eitanhadar4@gmail.com>
  */
 
@@ -18,9 +18,9 @@
 #define TABLE_BYTES (WIDTH * 2 * 2 * sizeof(FLOAT))
 
 static VOID
-PaintSquare(HWND Window, ULONG Step)
+PaintSquare(HWND Window, LONG X, LONG Y, ULONG Step)
 {
-    RECT Square = {WIDTH / 2, HEIGHT / 2, WIDTH / 2 + 4, HEIGHT / 2 + 16};
+    RECT Square = {X, Y, X + 4, Y + 16};
     HDC Dc = GetDC(Window);
     HBRUSH Brush = CreateSolidBrush((Step & 1) ? RGB(250, 250, 250) : RGB(10, 10, 10));
 
@@ -40,7 +40,7 @@ CheckRepaints(PROFILE_START Start, PROFILE_STOP Stop, HWND Window, const char *W
 
     for (Step = 0; Step < 4; ++Step)
     {
-        PaintSquare(Window, Step);
+        PaintSquare(Window, WIDTH / 2, HEIGHT / 2, Step);
         DwmFlush();
     }
 
@@ -49,7 +49,7 @@ CheckRepaints(PROFILE_START Start, PROFILE_STOP Stop, HWND Window, const char *W
         ULONGLONG Bytes;
 
         ok_hr(Start(&Session), S_OK);
-        PaintSquare(Window, Step);
+        PaintSquare(Window, WIDTH / 2, HEIGHT / 2, Step);
         ok_hr(DwmFlush(), S_OK);
         ok_hr(Stop(Session, &Snapshot, sizeof(Snapshot)), S_OK);
         ok(Snapshot.Available & 1, "The compositor returned no counters\n");
@@ -61,6 +61,57 @@ CheckRepaints(PROFILE_START Start, PROFILE_STOP Stop, HWND Window, const char *W
     }
     /* Other windows can only add to a repaint, so the least of them is the repaint alone. */
     ok(Uploaded < TABLE_BYTES, "%s: every repaint of a 4x16 square uploaded at least %I64u bytes\n", What, Uploaded);
+}
+
+/* The left edge of the screen cuts the window and its shadow off at another column in every step */
+static ULONGLONG
+UploadedByMove(PROFILE_START Start, PROFILE_STOP Stop, DWORD Style)
+{
+    static DPT_SNAPSHOT Snapshot;
+    const DPT_DOMAIN *Dwm = &Snapshot.Domain[0];
+    ULONGLONG Uploaded = MAXULONGLONG;
+    ULONG Session = 0, Step;
+    HWND Window;
+
+    Window = CreateWindowExW(WS_EX_TOPMOST | WS_EX_NOACTIVATE, L"STATIC", L"moving", Style, -203, 200,
+                             WIDTH, 200, NULL, NULL, GetModuleHandleW(NULL), NULL);
+    ok(Window != NULL, "CreateWindowExW failed, error %lu\n", GetLastError());
+    if (!Window)
+        return 0;
+    ShowWindow(Window, SW_SHOWNOACTIVATE);
+    for (Step = 0; Step < 4 + REPAINTS; ++Step)
+    {
+        if (Step >= 4)
+            ok_hr(Start(&Session), S_OK);
+        ok(SetWindowPos(Window, NULL, Step * 3 - 200, 200, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE),
+           "SetWindowPos failed, error %lu\n", GetLastError());
+        /* DwmFlush waits for a paint, and the frame that shows it shows the move as well */
+        PaintSquare(Window, WIDTH / 2, 20, Step);
+        ok_hr(DwmFlush(), S_OK);
+        if (Step < 4)
+            continue;
+        ok_hr(Stop(Session, &Snapshot, sizeof(Snapshot)), S_OK);
+        ok(Snapshot.Available & 1, "The compositor returned no counters\n");
+        ok(Dwm->Counter[DPT_BEGIN].Bytes != 0, "The compositor drew nothing for step %lu\n", Step);
+        trace("%I64u bytes in %I64u uploads and %I64u frames for step %lu\n", Dwm->Counter[DPT_CPU_UPLOAD].Bytes,
+              Dwm->Counter[DPT_CPU_UPLOAD].Entered, Dwm->Counter[DPT_BEGIN].Entered, Step);
+        Uploaded = min(Uploaded, Dwm->Counter[DPT_CPU_UPLOAD].Bytes);
+    }
+    DestroyWindow(Window);
+    DwmFlush();
+    return Uploaded;
+}
+
+static VOID
+CheckMoves(PROFILE_START Start, PROFILE_STOP Stop)
+{
+    const ULONGLONG Plain = UploadedByMove(Start, Stop, WS_POPUP);
+    const ULONGLONG Shadowed = UploadedByMove(Start, Stop, WS_POPUP | WS_CAPTION);
+    const ULONG Columns = min(WIDTH - 200, GetSystemMetrics(SM_CXSCREEN));
+
+    /* The constants of the frame's and the shadow's own draws take less than a table, a new table comes on top of them */
+    ok(Shadowed < Plain + Columns * 2 * 2 * sizeof(FLOAT) * 3 / 2,
+       "A step of a moving window uploaded %I64u bytes, and %I64u without a shadow\n", Shadowed, Plain);
 }
 
 START_TEST(shadow_reuse)
@@ -98,5 +149,6 @@ START_TEST(shadow_reuse)
         DestroyWindow(Covered);
     }
     DestroyWindow(Window);
+    CheckMoves(Start, Stop);
     SetCursorPos(Pointer.x, Pointer.y);
 }

@@ -18,3 +18,4 @@ host_c_test(NAME composition.turned_output SOURCE t_turned_output.cpp COMPONENT 
 host_c_test(NAME composition.scanout_frames SOURCE t_scanout_frames.c COMPONENT dwmcore DEFINES _WINSOCKAPI_ _WINSOCK2API_)
 host_c_test(NAME composition.view_prune SOURCE t_view_prune.c COMPONENT dwmcore DEFINES _WINSOCKAPI_ _WINSOCK2API_ LIBS m)
 host_c_test(NAME composition.moved_area SOURCE t_moved_area.c COMPONENT dwmcore)
+host_c_test(NAME composition.shadow_tables SOURCE t_shadow_tables.c COMPONENT dwmcore)

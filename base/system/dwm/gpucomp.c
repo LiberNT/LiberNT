@@ -48,6 +48,12 @@ DwmGpuComposeOutputMoved(void)
     return DwmD3dIsActive() && DwmD3dOutputMoved();
 }
 
+void
+DwmGpuComposeFinishPipelines(void)
+{
+    DwmD3dFinishPipelines();
+}
+
 BOOL
 DwmGpuComposeIsActive(void)
 {
@@ -240,7 +246,7 @@ DwmGpuComposeWindowChrome(const DWM_WIN *Window, LONG OriginX, LONG OriginY)
 }
 
 BOOL
-DwmGpuComposeShadow(const RECT *Bounds, LONGLONG X, LONGLONG Y,
+DwmGpuComposeShadow(const RECT *Bounds, const RECT *Extent, LONGLONG X, LONGLONG Y,
                     LONG Width, LONG Height, FLOAT WideSigma, FLOAT TightSigma,
                     LONG WideOffset, LONG TightOffset, LONG Radius, ULONG WideOpacity,
                     ULONG TightOpacity, ULONG WindowAlpha)
@@ -251,7 +257,7 @@ DwmGpuComposeShadow(const RECT *Bounds, LONGLONG X, LONGLONG Y,
     if (!DwmD3dIsActive())
         return FALSE;
     Trace = DptBegin(&g_DwmPresentTrace, DPT_SHADOW);
-    Result = DwmD3dShadow(Bounds, X, Y, Width, Height, WideSigma, TightSigma, WideOffset, TightOffset,
+    Result = DwmD3dShadow(Bounds, Extent, X, Y, Width, Height, WideSigma, TightSigma, WideOffset, TightOffset,
                           Radius, WideOpacity, TightOpacity, WindowAlpha);
     DptEnd(&g_DwmPresentTrace, Trace, Result, 0);
     return Result;
