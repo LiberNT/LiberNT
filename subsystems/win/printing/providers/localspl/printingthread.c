@@ -6,6 +6,7 @@
  */
 
 #include "precomp.h"
+#include "jobstate.h"
 
 DWORD WINAPI
 PrintingThreadProc(PLOCAL_JOB pJob)
@@ -18,6 +19,7 @@ PrintingThreadProc(PLOCAL_JOB pJob)
     DWORD cchPortName;
     DWORD cchPrinterName;
     DWORD dwErrorCode;
+    DWORD dwJobState;
     HANDLE hPrintProcessor = NULL;
     PLOCAL_PRINT_PROCESSOR pPrintProcessor = pJob->pPrintProcessor;
     PRINTPROCESSOROPENDATA OpenData;
@@ -27,9 +29,9 @@ PrintingThreadProc(PLOCAL_JOB pJob)
 
     TRACE("PrintingThreadProc(%p)\n", pJob);
 
-    if (pJob->dwStatus & JOB_STATUS_DELETING)
+    if (LntJobIsDeleting(pJob))
     {
-        DeleteSpooledJob(pJob);
+        LntDeleteSpooledJob(pJob);
         return ERROR_SUCCESS;
     }
 
@@ -71,7 +73,24 @@ PrintingThreadProc(PLOCAL_JOB pJob)
     }
 
     // Let other functions use the Print Processor as well while it's opened.
-    pJob->hPrintProcessor = hPrintProcessor;
+    LntPublishJobPrintProcessor(pJob, hPrintProcessor);
+
+    if (LntWaitWhileJobPaused(pJob))
+        return LntCancelJobBeforePrinting(pJob, hPrintProcessor, pwszPrinterPort, OpenData.JobId);
+
+    // Printing starts here.
+    for (;;)
+    {
+        dwJobState = LntMarkJobPrinting(pJob);
+        if (!dwJobState)
+            break;
+
+        if (dwJobState == JOB_STATUS_DELETING)
+            return LntCancelJobBeforePrinting(pJob, hPrintProcessor, pwszPrinterPort, OpenData.JobId);
+
+        if (LntWaitWhileJobPaused(pJob))
+            return LntCancelJobBeforePrinting(pJob, hPrintProcessor, pwszPrinterPort, OpenData.JobId);
+    }
 
     // Prepare the pDocumentName parameter.
     cchPrinterName = wcslen(OpenData.pPrinterName);
@@ -87,21 +106,23 @@ PrintingThreadProc(PLOCAL_JOB pJob)
     CopyMemory(&pwszPrinterAndJob[cchPrinterName], wszJobAppendix, cchJobAppendix * sizeof(WCHAR));
     _ultow(OpenData.JobId, &pwszPrinterAndJob[cchPrinterName + cchJobAppendix], 10);
 
-    // Printing starts here.
-    pJob->dwStatus |= JOB_STATUS_PRINTING;
-    NotifyChange(PRINTER_CHANGE_SET_JOB, pJob->pPrinter, 0, pJob, NOTIFY_JOB_STATUS);
-
     // Print the document.
     // Note that pJob is freed after this function, so we may not access it anymore.
     if (!pPrintProcessor->pfnPrintDocumentOnPrintProcessor(hPrintProcessor, pwszPrinterAndJob))
     {
         dwErrorCode = GetLastError();
         ERR("PrintDocumentOnPrintProcessor failed with error %lu!\n", dwErrorCode);
+
+        LntMarkJobPrintError(pJob, OpenData.JobId);
+
         goto Cleanup;
     }
 
     // Close the Print Processor.
+    LntEnterJobStateLock();
+    LntWithdrawJobPrintProcessor(pJob, OpenData.JobId);
     pPrintProcessor->pfnClosePrintProcessor(hPrintProcessor);
+    LntLeaveJobStateLock();
     hPrintProcessor = NULL;
 
     // Delete the spool file.
@@ -121,7 +142,12 @@ PrintingThreadProc(PLOCAL_JOB pJob)
 
 Cleanup:
     if (hPrintProcessor)
+    {
+        LntEnterJobStateLock();
+        LntWithdrawJobPrintProcessor(pJob, OpenData.JobId);
         pPrintProcessor->pfnClosePrintProcessor(hPrintProcessor);
+        LntLeaveJobStateLock();
+    }
 
     if (pwszPrinterPort)
         DllFreeSplMem(pwszPrinterPort);

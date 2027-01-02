@@ -6,6 +6,8 @@
  */
 
 #include "precomp.h"
+#include "jobstate.h"
+#include "outputpath.h"
 
 // Global Variables
 SKIPLIST PrinterList;
@@ -1878,7 +1880,7 @@ _LocalDiscardStartedDoc(PLOCAL_PRINTER_HANDLE pPrinterHandle)
         pPrinterHandle->hSPLFile = INVALID_HANDLE_VALUE;
     }
 
-    DeleteSpooledJob(pPrinterHandle->pJob);
+    LntDeleteSpooledJob(pPrinterHandle->pJob);
     pPrinterHandle->pJob = NULL;
     pPrinterHandle->bStartedDoc = FALSE;
 }
@@ -1970,6 +1972,12 @@ LocalStartDocPrinter(HANDLE hPrinter, DWORD Level, PBYTE pDocInfo)
     {
         dwErrorCode = ERROR_INVALID_LEVEL;
         goto Cleanup;
+    }
+
+    if (!LntIsOutputPathValid(pDocInfo1->pOutputFile))
+    {
+        SetLastError(ERROR_PATH_NOT_FOUND);
+        return 0;
     }
 
     // All requirements are met - create a new job.
