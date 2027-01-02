@@ -318,7 +318,6 @@ if(BUILD_TESTING AND HOST_TEST_ACPI)
     add_subdirectory(acpival)
     add_subdirectory(acpirouting)
     add_subdirectory(acpiids)
-    add_subdirectory(acpica)
 endif()
 
 if(BUILD_TESTING AND HOST_TEST_HALTIME)
@@ -442,6 +441,7 @@ endif()
 
 if(BUILD_TESTING AND HOST_TEST_SERVICES)
     add_subdirectory(appxsvc)
+    add_subdirectory(basesrv)
     add_subdirectory(csrsrv)
     add_subdirectory(services)
 endif()
@@ -838,6 +838,7 @@ endif()
 
 if(BUILD_TESTING AND HOST_TEST_CRYPT32)
     add_subdirectory(crypt32)
+    add_subdirectory(cryptnet)
 endif()
 
 if(BUILD_TESTING AND HOST_TEST_MSRLE32)

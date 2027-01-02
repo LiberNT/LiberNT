@@ -39,6 +39,14 @@ extern void func_stdio_lock_file(void);
 extern void func_stdio_open_close(void);
 extern void func_stdio_file_management(void);
 extern void func_lowio_create(void);
+extern void func_lowio_read(void);
+extern void func_lowio_write(void);
+extern void func_lowio_pipe_create(void);
+extern void func_lowio_pipe_binary(void);
+extern void func_lowio_pipe_text(void);
+extern void func_lowio_dup(void);
+extern void func_lowio_dup2(void);
+extern void func_lowio_close(void);
 extern void func_locking_modes(void);
 extern void func_locking_regions(void);
 extern void func_locking_validation(void);
@@ -337,9 +345,14 @@ extern void func_ldexp(void);
 extern void func__wcsnicoll_l(void);
 extern void func_gmtime32(void);
 extern void func_heap_alloc(void);
+extern void func_heap_base(void);
+extern void func_heap_handle_check(void);
+extern void func_heap_minimize(void);
+extern void func_heap_walk(void);
 extern void func_heap_resize(void);
 extern void func_heap_aligned_alloc(void);
 extern void func_heap_aligned_realloc(void);
+extern void func_heap_aligned_offset_realloc(void);
 extern void func_ldexp_status(void);
 extern void func_bsearch(void);
 extern void func_wcsnset_s(void);
@@ -623,6 +636,14 @@ const struct test winetest_testlist[] =
     { "lowio_locking", func_lowio_locking },
     { "lowio_state", func_lowio_state },
 { "lowio_create", func_lowio_create },
+    { "lowio_read", func_lowio_read },
+    { "lowio_write", func_lowio_write },
+    { "lowio_pipe_create", func_lowio_pipe_create },
+    { "lowio_pipe_binary", func_lowio_pipe_binary },
+    { "lowio_pipe_text", func_lowio_pipe_text },
+    { "lowio_dup", func_lowio_dup },
+    { "lowio_dup2", func_lowio_dup2 },
+    { "lowio_close", func_lowio_close },
     { "locking_modes", func_locking_modes },
     { "locking_regions", func_locking_regions },
     { "locking_validation", func_locking_validation },
@@ -843,9 +864,14 @@ const struct test winetest_testlist[] =
     { "_wcsnicoll_l", func__wcsnicoll_l },
     { "gmtime32", func_gmtime32 },
     { "heap_alloc", func_heap_alloc },
+    { "heap_base", func_heap_base },
+    { "heap_handle_check", func_heap_handle_check },
+    { "heap_minimize", func_heap_minimize },
+    { "heap_walk", func_heap_walk },
     { "heap_resize", func_heap_resize },
     { "heap_aligned_alloc", func_heap_aligned_alloc },
     { "heap_aligned_realloc", func_heap_aligned_realloc },
+    { "heap_aligned_offset_realloc", func_heap_aligned_offset_realloc },
     { "ldexp_status", func_ldexp_status },
     { "bsearch", func_bsearch },
     { "wcsnset_s", func_wcsnset_s },

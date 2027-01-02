@@ -165,6 +165,84 @@ CheckMonitorDevice(const DISPLAYCONFIG_PATH_INFO *Path, const DISPLAYCONFIG_MODE
 }
 
 static void
+CheckTargetCapabilities(const DISPLAYCONFIG_PATH_INFO *Path)
+{
+    DISPLAYCONFIG_SUPPORT_VIRTUAL_RESOLUTION Virtual;
+    DISPLAYCONFIG_GET_ADVANCED_COLOR_INFO_2 Color;
+    DISPLAYCONFIG_GET_ADVANCED_COLOR_INFO Legacy;
+    DISPLAYCONFIG_DEVICE_INFO_HEADER *Headers[] = {&Virtual.header, &Color.header};
+    UINT32 Index;
+    LONG Status;
+
+    C_ASSERT(sizeof(Virtual) == 24);
+    C_ASSERT(sizeof(Color) == 36);
+    memset(&Virtual, 0xcc, sizeof(Virtual));
+    Virtual.header.type = DISPLAYCONFIG_DEVICE_INFO_GET_SUPPORT_VIRTUAL_RESOLUTION;
+    Virtual.header.size = sizeof(Virtual);
+    memset(&Color, 0xcc, sizeof(Color));
+    Color.header.type = DISPLAYCONFIG_DEVICE_INFO_GET_ADVANCED_COLOR_INFO_2;
+    Color.header.size = sizeof(Color);
+
+    for (Index = 0; Index < ARRAYSIZE(Headers); Index++)
+    {
+        DISPLAYCONFIG_DEVICE_INFO_HEADER *Header = Headers[Index];
+        UINT32 Size = Header->size;
+
+        Header->adapterId = Path->targetInfo.adapterId;
+        Header->id = Path->targetInfo.id;
+        Header->size = Size - 1;
+        Status = pDisplayConfigGetDeviceInfo(Header);
+        ok(Status == ERROR_INVALID_PARAMETER, "short query %d returned %ld\n", Header->type, Status);
+        Header->size = Size + 1;
+        Status = pDisplayConfigGetDeviceInfo(Header);
+        ok(Status == ERROR_INVALID_PARAMETER, "oversized query %d returned %ld\n", Header->type, Status);
+        Header->size = Size;
+        Header->adapterId.HighPart ^= 0x40000000;
+        Status = pDisplayConfigGetDeviceInfo(Header);
+        ok(Status == ERROR_INVALID_PARAMETER, "unknown adapter for query %d returned %ld\n", Header->type, Status);
+        Header->adapterId = Path->targetInfo.adapterId;
+        Status = pDisplayConfigGetDeviceInfo(Header);
+        ok(Status == ERROR_SUCCESS, "target %u query %d returned %ld\n", Header->id, Header->type, Status);
+    }
+    ok(!(Virtual.value & ~1u), "virtual resolution flags %#x\n", Virtual.value);
+    ok(!(Color.value & ~0xfbU), "advanced color flags %#x\n", Color.value);
+    ok(Color.advancedColorSupported || !(Color.advancedColorActive || Color.highDynamicRangeSupported ||
+                                         Color.wideColorSupported), "unsupported color flags %#x\n", Color.value);
+    ok(Color.activeColorMode <= DISPLAYCONFIG_ADVANCED_COLOR_MODE_HDR, "color mode %d\n", Color.activeColorMode);
+    ok(Color.advancedColorActive == (Color.activeColorMode != DISPLAYCONFIG_ADVANCED_COLOR_MODE_SDR),
+       "mode %d, flags %#x\n", Color.activeColorMode, Color.value);
+    ok(Color.activeColorMode != DISPLAYCONFIG_ADVANCED_COLOR_MODE_HDR || Color.highDynamicRangeSupported,
+       "HDR active without HDR support, flags %#x\n", Color.value);
+
+    memset(&Legacy, 0, sizeof(Legacy));
+    Legacy.header = Color.header;
+    Legacy.header.type = DISPLAYCONFIG_DEVICE_INFO_GET_ADVANCED_COLOR_INFO;
+    Legacy.header.size = sizeof(Legacy);
+    Status = pDisplayConfigGetDeviceInfo(&Legacy.header);
+    ok(Status == ERROR_SUCCESS, "advanced color query returned %ld\n", Status);
+    ok(Color.advancedColorSupported == Legacy.advancedColorSupported, "support flags %#x, legacy %#x\n",
+       Color.value, Legacy.value);
+    ok(Color.colorEncoding == Legacy.colorEncoding && Color.bitsPerColorChannel == Legacy.bitsPerColorChannel,
+       "color encoding %d depth %u, legacy %d depth %u\n", Color.colorEncoding, Color.bitsPerColorChannel,
+       Legacy.colorEncoding, Legacy.bitsPerColorChannel);
+
+    Virtual.header.id += 1000;
+    Virtual.value = ~0u;
+    Status = pDisplayConfigGetDeviceInfo(&Virtual.header);
+    ok(Status == ERROR_DEV_NOT_EXIST && !Virtual.value, "unknown virtual target returned %ld, flags %#x\n",
+       Status, Virtual.value);
+    Color.header.id += 1000;
+    Color.value = ~0u;
+    Status = pDisplayConfigGetDeviceInfo(&Color.header);
+    ok(Status == ERROR_GEN_FAILURE && Color.value == ~0u, "unknown color target returned %ld, flags %#x\n",
+       Status, Color.value);
+    Color.header.id = Path->targetInfo.id;
+    Color.header.type = (DISPLAYCONFIG_DEVICE_INFO_TYPE)0x4000;
+    Status = pDisplayConfigGetDeviceInfo(&Color.header);
+    ok(Status == ERROR_INVALID_PARAMETER, "unknown request returned %ld\n", Status);
+}
+
+static void
 CheckPath(const DISPLAYCONFIG_PATH_INFO *Path, const DISPLAYCONFIG_MODE_INFO *Modes, UINT32 ModeCount)
 {
     DISPLAYCONFIG_SOURCE_DEVICE_NAME Source;
@@ -174,6 +252,7 @@ CheckPath(const DISPLAYCONFIG_PATH_INFO *Path, const DISPLAYCONFIG_MODE_INFO *Mo
     DISPLAY_DEVICEW Monitor;
     LONG Status;
 
+    CheckTargetCapabilities(Path);
     ok(Path->targetInfo.modeInfoIdx < ModeCount, "target mode index %u of %u\n", Path->targetInfo.modeInfoIdx, ModeCount);
     if (Path->targetInfo.modeInfoIdx < ModeCount)
         ok(Modes[Path->targetInfo.modeInfoIdx].id == Path->targetInfo.id, "target mode id %u, path target %u\n",

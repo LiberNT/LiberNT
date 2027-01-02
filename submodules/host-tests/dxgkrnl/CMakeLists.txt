@@ -156,6 +156,11 @@ host_c_test(NAME dxgkrnl.hung_device_work SOURCE t_hung_device_work.c COMPONENT 
 host_c_test(NAME dxgkrnl.closed_device_reset SOURCE t_closed_device_reset.c COMPONENT dxgkrnl)
 host_c_test(NAME dxgkrnl.cancel_device_packets SOURCE t_cancel_device_packets.c COMPONENT dxgkrnl)
 host_c_test(NAME dxgkrnl.failed_aperture_map SOURCE t_failed_aperture_map.c COMPONENT dxgkrnl)
+host_c_test(NAME dxgkrnl.paging_buffer_full SOURCE t_paging_buffer_full.c COMPONENT dxgkrnl
+            INCLUDES ${LIBERNT_HOST_SOURCE_ROOT}/sdk/lib/rtl
+            SOURCES rtl_tree.c
+                    ${LIBERNT_HOST_SOURCE_ROOT}/drivers/directx/dxgkrnl/gpuva_core.c
+                    ${LIBERNT_HOST_SOURCE_ROOT}/drivers/directx/dxgkrnl/object_core.c)
 host_c_test(NAME dxgkrnl.failed_device_paging SOURCE t_failed_device_paging.c COMPONENT dxgkrnl)
 host_c_test(NAME dxgkrnl.exiting_process_gate SOURCE t_exiting_process_gate.c COMPONENT dxgkrnl)
 host_c_test(NAME dxgkrnl.gpuva_update_queue SOURCE t_gpuva_update_queue.c COMPONENT dxgkrnl)

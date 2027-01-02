@@ -2300,6 +2300,7 @@ typedef struct _DXGKRNL_GPUVA_PAGE_TABLE
     DXGK_PTE                    *Entries64KB;
 
     D3DGPU_VIRTUAL_ADDRESS      PagingVa;
+    BOOLEAN                     FromPool;
 
     /* Child table pointers (non-leaf only, EntryCount entries), else NULL. */
     struct _DXGKRNL_GPUVA_PAGE_TABLE **Children;

@@ -342,6 +342,7 @@
 @ stdcall InbvGetGopFrameBufferInfo(ptr)
 @ stdcall InbvGetGopFrameBufferTransform(ptr)
 @ stdcall InbvGetGopPciLocation(ptr ptr ptr)
+@ stdcall InbvGiveUpScreenMemory(int64 int64)
 @ stdcall InbvHasValidGopFrameBuffer()
 @ stdcall InbvInstallDisplayStringFilter(ptr)
 @ stdcall InbvIsBootDriverInstalled()
@@ -3700,3 +3701,8 @@
 @ stdcall -arch=arm,arm64 HalWheaHandleSei(ptr)
 @ stdcall -arch=arm,arm64 HalWheaUpdateCmciPolicy(ptr)
 @ stdcall LntReadFileAt(ptr ptr ptr ptr long ptr)
+
+@ stdcall LntAcpiDriverEntry(ptr ptr)
+@ stdcall LntPciDriverEntry(ptr ptr)
+@ cdecl LntAcpiDeRegisterOpRegionHandler(ptr ptr)
+@ cdecl LntAcpiRegisterOpRegionHandler(ptr long long ptr ptr long ptr)
