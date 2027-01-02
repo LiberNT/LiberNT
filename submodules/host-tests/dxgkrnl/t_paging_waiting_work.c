@@ -43,6 +43,10 @@ static PWORK_QUEUE_ITEM Work[16];
 static ULONG WorkCount;
 static BOOLEAN KickInPatch, AbortInPatch, FlushFails;
 static NTSTATUS PatchStatus;
+static ULONG CompleteInWait, RunInWait, EndInWait, Timeouts, AdapterKicks;
+static BOOLEAN LateInWait;
+
+VOID DxgkContextOrderKickAdapter(PDXGKRNL_ADAPTER Target) { AdapterKicks++; }
 
 static PPAGING_JOB JobOf(CONST VOID *Address)
 {
@@ -254,7 +258,8 @@ static VOID Start(VOID)
     RtlZeroMemory(Clients, sizeof(Clients));
     RtlZeroMemory(ClientFence, sizeof(ClientFence));
     RtlZeroMemory(Jobs, sizeof(Jobs));
-    LastFence = Submitted = WorkCount = 0;
+    LastFence = Submitted = WorkCount = CompleteInWait = Timeouts = 0;
+    RunInWait = CLIENTS;
     KickInPatch = AbortInPatch = FlushFails = FALSE;
     PatchStatus = STATUS_SUCCESS;
     Provider.Signature = DXGMMS2_ADAPTER_SIGNATURE;
@@ -566,6 +571,197 @@ static VOID TestRenderReplay(BOOLEAN Fail)
     CheckIdle();
 }
 
+/* The card finishes a job, or a context gets its signal, only while the scheduler waits for it */
+NTSTATUS NTAPI
+KeWaitForSingleObject(PVOID Object, KWAIT_REASON Reason, KPROCESSOR_MODE Mode, BOOLEAN Alertable, PLARGE_INTEGER Timeout)
+{
+    PDISPATCHER_HEADER Header = Object;
+
+    if (Object == &Engine.CompletionEvent && Header->SignalState == 0)
+    {
+        ULONG Id = RunInWait, Fence = CompleteInWait;
+
+        RunInWait = CLIENTS;
+        CompleteInWait = 0;
+        if (EndInWait)
+        {
+            Id = EndInWait - 1;
+            EndInWait = 0;
+            VidSchCancelContextPackets(&Adapter, &Contexts[Id], STATUS_CANCELLED);
+            if (Header->SignalState != 0)
+            {
+                Header->SignalState = 0;
+                return STATUS_SUCCESS;
+            }
+            Id = CLIENTS;
+        }
+        if (Id < CLIENTS)
+        {
+            Run(Id);
+            CompleteInWait = ClientFence[Id];
+        }
+        if (Fence)
+            Complete(Fence);
+        if (LateInWait || (Id == CLIENTS && !Fence))
+        {
+            LateInWait = FALSE;
+            ++Timeouts;
+            HostSetInterruptTime(KeQueryInterruptTime() + 600ULL * 10000000);
+            return STATUS_TIMEOUT;
+        }
+        return STATUS_SUCCESS;
+    }
+    HOST_CHECK(Header->SignalState > 0);
+    if (Header->Type != NotificationEvent)
+        --Header->SignalState;
+    return STATUS_SUCCESS;
+}
+
+typedef enum _SIGNAL { SignalInSleep, SignalAfterwards, SignalWhileStopping } SIGNAL;
+
+/* A job that waits for a signal sleeps with the card and runs once, after the card is back */
+static VOID TestSleep(ULONG Waiting, BOOLEAN Running, SIGNAL Signal)
+{
+    ULONG Index, Before;
+
+    Start();
+    if (Running)
+    {
+        Queue(CLIENTS - 1);
+        Run(CLIENTS - 1);
+        CompleteInWait = ClientFence[CLIENTS - 1];
+    }
+    for (Index = 0; Index < Waiting; ++Index)
+        Queue(Index);
+    if (Signal == SignalWhileStopping)
+        RunInWait = 0;
+    HOST_CHECK_MSG(VidSchSuspendScheduler(&Adapter) == STATUS_SUCCESS, "%u waiting jobs keep the scheduler from stopping", (unsigned)Waiting);
+    HOST_CHECK_MSG(Timeouts == 0, "the scheduler waited %u times until the time was over", (unsigned)Timeouts);
+    HOST_CHECK(CompleteInWait == 0 && RunInWait == CLIENTS);
+    HOST_CHECK(Scheduler.LifecycleState == VidSchSchedulerSuspended);
+    HOST_CHECK(Provider.SchedulerCore.Engines[0].State == Dxgmms2EngineSuspended);
+    if (Running)
+        HOST_CHECK_MSG(Clients[CLIENTS - 1].ActiveEngineEntry.Flink == &Clients[CLIENTS - 1].ActiveEngineEntry, "the job on the card was not waited for");
+    Before = Submitted;
+    if (Signal == SignalInSleep)
+        for (Index = 0; Index < Waiting; ++Index)
+            HOST_CHECK_MSG(!VidSchIsContextOrderPacketDispatchable(&Clients[Index]), "job %u could go to a sleeping card", (unsigned)Index);
+    (VOID)VidSchpKickEngine(&Engine, NULL);
+    HOST_CHECK(Submitted == Before);
+    HOST_CHECK(VidSchResumeScheduler(&Adapter) == STATUS_SUCCESS);
+    HOST_CHECK(Scheduler.LifecycleState == VidSchSchedulerRunning && Submitted == Before);
+    for (Index = Signal == SignalWhileStopping ? 1 : 0; Index < Waiting; ++Index)
+    {
+        HOST_CHECK(ClientFence[Index] == 0);
+        Run(Index);
+        Complete(ClientFence[Index]);
+    }
+    HOST_CHECK_MSG(Submitted == Waiting + (Running ? 1 : 0), "%u jobs ran", (unsigned)Submitted);
+    CheckIdle();
+    HOST_CHECK(Page(0) == STATUS_SUCCESS);
+    CheckJob(0);
+    Complete(Jobs[0].RunFence);
+    CheckIdle();
+}
+
+/* While rendering is held only paging work and what was ready before reach the card */
+static VOID TestHold(BOOLEAN Running, BOOLEAN Sleep)
+{
+    ULONG Before;
+
+    Start();
+    if (Running)
+    {
+        Queue(0);
+        Run(0);
+        CompleteInWait = ClientFence[0];
+    }
+    Queue(1);
+    HOST_CHECK(VidSchHoldRendering(&Adapter, 5000) == STATUS_SUCCESS && Timeouts == 0 && CompleteInWait == 0);
+    Before = Submitted;
+    HOST_CHECK_MSG(!VidSchIsContextOrderPacketDispatchable(&Clients[1]), "a job whose signal came writes memory that was copied");
+    HOST_CHECK(Submitted == Before);
+    HOST_CHECK(Page(0) == STATUS_SUCCESS);
+    CheckJob(0);
+    Complete(Jobs[0].RunFence);
+    if (Sleep)
+    {
+        HOST_CHECK(VidSchSuspendScheduler(&Adapter) == STATUS_SUCCESS);
+        HOST_CHECK(VidSchResumeScheduler(&Adapter) == STATUS_SUCCESS);
+        HOST_CHECK_MSG(!VidSchIsContextOrderPacketDispatchable(&Clients[1]), "a job runs before its memory is back");
+        HOST_CHECK(Page(1) == STATUS_SUCCESS);
+        CheckJob(1);
+        Complete(Jobs[1].RunFence);
+    }
+    AdapterKicks = 0;
+    VidSchReleaseRendering(&Adapter);
+    HOST_CHECK_MSG(AdapterKicks == 1, "nothing starts the held jobs again");
+    VidSchReleaseRendering(&Adapter);
+    HOST_CHECK(AdapterKicks == 1);
+    Run(1);
+    Complete(ClientFence[1]);
+    CheckIdle();
+}
+
+/* A job that was ready before still runs, and the copies wait for it */
+static VOID TestHoldReady(VOID)
+{
+    Start();
+    Queue(0);
+    HOST_CHECK(VidSchIsContextOrderPacketDispatchable(&Clients[0]));
+    RunInWait = 0;
+    HOST_CHECK(VidSchHoldRendering(&Adapter, 5000) == STATUS_SUCCESS);
+    HOST_CHECK(Timeouts == 0 && RunInWait == CLIENTS && CompleteInWait == 0 && ClientFence[0] != 0);
+    VidSchReleaseRendering(&Adapter);
+    CheckIdle();
+}
+
+/* The program of the last ready job ends: nothing is left to wait for */
+static VOID TestHoldEnded(VOID)
+{
+    Start();
+    Queue(0);
+    HOST_CHECK(VidSchIsContextOrderPacketDispatchable(&Clients[0]));
+    EndInWait = 1;
+    HOST_CHECK(VidSchHoldRendering(&Adapter, 5000) == STATUS_SUCCESS);
+    HOST_CHECK(EndInWait == 0 && Submitted == 0);
+    HOST_CHECK_MSG(Timeouts == 0, "the scheduler waits to the end for a job that is gone");
+    VidSchReleaseRendering(&Adapter);
+    CheckIdle();
+}
+
+/* The card finishes just after the time is over: the engine is quiet all the same */
+static VOID TestQuietAtTimeout(BOOLEAN Sleep)
+{
+    Start();
+    Queue(0);
+    Run(0);
+    CompleteInWait = ClientFence[0];
+    LateInWait = TRUE;
+    HOST_CHECK_MSG((Sleep ? VidSchSuspendScheduler(&Adapter) : VidSchHoldRendering(&Adapter, 5000)) == STATUS_SUCCESS, "a quiet engine counts as busy");
+    HOST_CHECK(Timeouts == 1 && !LateInWait && CompleteInWait == 0);
+    if (Sleep)
+        HOST_CHECK(VidSchResumeScheduler(&Adapter) == STATUS_SUCCESS);
+    else
+        VidSchReleaseRendering(&Adapter);
+    CheckIdle();
+}
+
+/* The card never finishes: stopping fails after its time and the scheduler goes on */
+static VOID TestSleepTimeout(VOID)
+{
+    Start();
+    Queue(0);
+    Run(0);
+    Queue(1);
+    HOST_CHECK(VidSchSuspendScheduler(&Adapter) == STATUS_IO_TIMEOUT && Timeouts == 1);
+    HOST_CHECK(Scheduler.LifecycleState == VidSchSchedulerRunning);
+    Complete(ClientFence[0]);
+    Run(1);
+    Complete(ClientFence[1]);
+    CheckIdle();
+}
+
 int main(void)
 {
     ULONG Waiting, Paging;
@@ -577,6 +773,24 @@ int main(void)
     TestKickWhilePatching();
     TestAbortWhilePatching();
     TestRefusals();
+    for (Waiting = 0; Waiting < CLIENTS; ++Waiting)
+    {
+        TestSleep(Waiting, FALSE, SignalInSleep);
+        TestSleep(Waiting, FALSE, SignalAfterwards);
+        TestSleep(Waiting, TRUE, SignalInSleep);
+        TestSleep(Waiting, TRUE, SignalAfterwards);
+        if (Waiting)
+            TestSleep(Waiting, TRUE, SignalWhileStopping);
+    }
+    TestSleepTimeout();
+    TestHold(FALSE, FALSE);
+    TestHold(FALSE, TRUE);
+    TestHold(TRUE, FALSE);
+    TestHold(TRUE, TRUE);
+    TestHoldReady();
+    TestHoldEnded();
+    TestQuietAtTimeout(FALSE);
+    TestQuietAtTimeout(TRUE);
     TestRenderReplay(FALSE);
     TestRenderReplay(TRUE);
     return HOST_CHECK_DONE();

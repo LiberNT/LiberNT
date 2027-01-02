@@ -1581,6 +1581,7 @@ SoftGpuStartDevice(
     Device->VsyncTimerRunning = FALSE;
     Device->VsyncPhaseOrigin = 0;
     Device->DisplayPowerOff = FALSE;
+    Device->AdapterPowerOff = FALSE;
     InterlockedExchange(&Device->VsyncPhaseEnabled, 0);
     InterlockedExchange(&Device->VsyncEnabled, 0);
     KeAcquireSpinLock(&Device->FenceLock, &OldIrql);
@@ -3599,11 +3600,18 @@ SoftGpuDdiSetPowerState(
     if (DevicePowerState < PowerDeviceD0 || DevicePowerState > PowerDeviceD3)
         return STATUS_INVALID_PARAMETER;
 
+    ASSERT(Device != NULL && Device->Magic == SOFTGPU_DEVICE_MAGIC);
+    Off = DevicePowerState != PowerDeviceD0;
+    if (DeviceUid == DISPLAY_ADAPTER_HW_ID)
+    {
+        if (Device->AdapterPowerOff && !Off)
+            SoftGpuRestoreDisplayMode(Device);
+        Device->AdapterPowerOff = Off;
+        return STATUS_SUCCESS;
+    }
     if (DeviceUid != SOFTGPU_CHILD_UID)
         return STATUS_SUCCESS;
 
-    ASSERT(Device != NULL && Device->Magic == SOFTGPU_DEVICE_MAGIC);
-    Off = DevicePowerState != PowerDeviceD0;
     if (Off == Device->DisplayPowerOff)
         return STATUS_SUCCESS;
     Status = SoftGpuPlatformSetDisplayPower(Device, !Off);

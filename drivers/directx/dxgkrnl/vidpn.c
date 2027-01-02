@@ -10232,6 +10232,20 @@ DxgkpKeepPinnedTimings(
     }
 }
 
+static NTSTATUS
+DxgkpCommitCurrentModeLocked(
+    _In_ PDXGKRNL_ADAPTER Adapter,
+    _Out_ PBOOLEAN Repaint)
+{
+    NTSTATUS Status;
+
+    PAGED_CODE();
+    *Repaint = Adapter->DisplayCommitFailed;
+    Status = DxgkpDisplayCommitVidPnWhileSharedPrimaryLocked(Adapter);
+    ASSERT(!NT_SUCCESS(Status) || !Adapter->DisplayCommitFailed);
+    return Status;
+}
+
 NTSTATUS
 DxgkVidPnSetVideoMode(
     _In_ PDXGKRNL_ADAPTER Adapter,
@@ -10250,7 +10264,7 @@ DxgkVidPnSetVideoMode(
     ULONG Index, TargetIndex, OldWidth, OldHeight, NewWidth, NewHeight, SourceWidth, SourceHeight;
     SIZE_T PathIndex;
     BOOLEAN Transaction = FALSE, Mutation = FALSE, RecoveryRequired = FALSE;
-    BOOLEAN DesktopSource, SwitchPrimary = FALSE, RotationOnly = FALSE;
+    BOOLEAN DesktopSource, SwitchPrimary = FALSE, RotationOnly = FALSE, Repaint = FALSE;
     DXGKP_SHARED_PRIMARY_SLOT ParkedPrimary;
     KIRQL OldIrql;
     NTSTATUS Status, RollbackStatus;
@@ -10263,8 +10277,10 @@ DxgkVidPnSetVideoMode(
     (VOID)KeWaitForSingleObject(&Adapter->SharedPrimaryMutex, Executive, KernelMode, FALSE, NULL);
     if (ModeIndex == 0)
     {
-        Status = (Adapter->VidPnCommitted || Adapter->HeadlessDesktop) ?
-                     STATUS_SUCCESS : DxgkpDisplayCommitVidPnWhileSharedPrimaryLocked(Adapter);
+        if (Adapter->DisplayCommitFailed || (!Adapter->VidPnCommitted && !Adapter->HeadlessDesktop))
+            Status = DxgkpCommitCurrentModeLocked(Adapter, &Repaint);
+        else
+            Status = STATUS_SUCCESS;
         goto Cleanup;
     }
     Status = DxgkpEnsureDisplayModeCacheLocked(Adapter, VidPnSourceId, FALSE, &Cache);
@@ -10282,7 +10298,11 @@ DxgkVidPnSetVideoMode(
     CurrentMode.VidPnSourceId = Cache->SourceId;
     Status = DxgkVidPnQueryCurrentDisplayMode(Adapter, &CurrentMode);
     if (NT_SUCCESS(Status) && DxgkpDisplayModesEqual(&CurrentMode.DisplayMode, &Entry->Mode))
+    {
+        if (Adapter->DisplayCommitFailed)
+            Status = DxgkpCommitCurrentModeLocked(Adapter, &Repaint);
         goto Cleanup;
+    }
     if (NT_SUCCESS(Status))
     {
         D3DKMT_DISPLAYMODE Rotated = CurrentMode.DisplayMode;
@@ -10513,6 +10533,8 @@ Cleanup:
         DxgkVidPnDestroy((D3DKMDT_HVIDPN)Candidate);
     if (Rollback != NULL)
         DxgkVidPnDestroy((D3DKMDT_HVIDPN)Rollback);
+    if (Repaint && NT_SUCCESS(Status))
+        DxgkRepaintLostDisplay(Adapter);
     return Status;
 }
 

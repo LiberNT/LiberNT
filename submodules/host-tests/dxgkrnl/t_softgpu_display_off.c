@@ -18,6 +18,9 @@ static SOFTGPU_DEVICE Device;
 static NTSTATUS PlatformStatus;
 static PVOID Unmapped;
 static ULONG Written;
+static const SOFTGPU_DISPLAY_MODE *ModeSet;
+static ULONG ModeSets;
+static NTSTATUS ModeStatus;
 
 NTSTATUS
 SoftGpuPlatformSetDisplayPower(PSOFTGPU_DEVICE Display, BOOLEAN On)
@@ -166,6 +169,60 @@ TestStop(VOID)
     HOST_CHECK_MSG(Power(PowerDeviceD0) == STATUS_DELETE_PENDING, "a stopped driver refuses the request");
 }
 
+static NTSTATUS
+SetMode(PSOFTGPU_DEVICE Display, const SOFTGPU_DISPLAY_MODE *Mode)
+{
+    HOST_CHECK(Display == &Device && KeReadStateMutex(&Device.ScanoutMutex) != 1);
+    ModeSet = Mode;
+    ModeSets++;
+    return ModeStatus;
+}
+
+static VOID
+StartModes(VOID)
+{
+    Start();
+    Device.ModeCount = 2;
+    Device.CurrentMode = 1;
+    Device.PlatformSetMode = SetMode;
+    ModeSet = NULL;
+    ModeSets = 0;
+    ModeStatus = STATUS_SUCCESS;
+}
+
+static NTSTATUS
+AdapterPower(DEVICE_POWER_STATE State)
+{
+    NTSTATUS Status = SoftGpuDdiSetPowerState(&Device, DISPLAY_ADAPTER_HW_ID, State, PowerActionSleep);
+
+    HOST_CHECK(KeReadStateMutex(&Device.ScanoutMutex) == 1 && HostIrql == PASSIVE_LEVEL);
+    return Status;
+}
+
+static VOID
+TestSleep(VOID)
+{
+    StartModes();
+    HOST_CHECK_MSG(AdapterPower(PowerDeviceD0) == STATUS_SUCCESS && ModeSets == 0, "an adapter that never slept keeps its mode");
+    HOST_CHECK_MSG(AdapterPower(PowerDeviceD3) == STATUS_SUCCESS && ModeSets == 0, "going to sleep sets no mode");
+    HOST_CHECK_MSG(AdapterPower(PowerDeviceD0) == STATUS_SUCCESS && ModeSets == 1, "waking sets the mode again");
+    HOST_CHECK_MSG(ModeSet == &Device.Modes[1] && Device.CurrentMode == 1, "the mode after waking is the one from before");
+    HOST_CHECK_MSG(AdapterPower(PowerDeviceD0) == STATUS_SUCCESS && ModeSets == 1, "the mode is set once for each time asleep");
+    HOST_CHECK_MSG(AdapterPower(PowerDeviceD3) == STATUS_SUCCESS && AdapterPower(PowerDeviceD0) == STATUS_SUCCESS && ModeSets == 2, "waking again sets the mode again");
+
+    StartModes();
+    ModeStatus = STATUS_UNSUCCESSFUL;
+    HOST_CHECK_MSG(AdapterPower(PowerDeviceD3) == STATUS_SUCCESS && AdapterPower(PowerDeviceD0) == STATUS_SUCCESS, "a refused mode does not fail the power request");
+    HOST_CHECK_MSG(ModeSets == 1, "a refused mode was tried");
+
+    StartModes();
+    Device.ScanoutGivenUp = TRUE;
+    HOST_CHECK_MSG(AdapterPower(PowerDeviceD3) == STATUS_SUCCESS && AdapterPower(PowerDeviceD0) == STATUS_SUCCESS && ModeSets == 0, "a screen given to another driver is left alone");
+
+    Start();
+    HOST_CHECK_MSG(AdapterPower(PowerDeviceD3) == STATUS_SUCCESS && AdapterPower(PowerDeviceD0) == STATUS_SUCCESS, "an adapter without modes wakes");
+}
+
 int
 main(void)
 {
@@ -174,5 +231,6 @@ main(void)
     TestOtherPlatforms();
     TestBugcheck();
     TestStop();
+    TestSleep();
     return HOST_CHECK_DONE();
 }

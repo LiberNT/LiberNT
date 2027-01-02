@@ -228,6 +228,14 @@ int main(void)
     CheckFailed("DxgkDdiSetPowerState fails", SetPower(PowerDeviceD3));
 
     StartWithDma(FALSE, TRUE);
+    KmdStatus = STATUS_NOT_SUPPORTED;
+    ExpectedLowerCalls = 0;
+    HOST_CHECK(SetPower(PowerDeviceD3) == STATUS_NOT_SUPPORTED && KmdCalls == 1);
+    ExpectedLowerCalls = 1;
+    HOST_CHECK_MSG(Open() && !PnpFailed() && !Invalidations && !Resets && Adapter->DevicePowerState == PowerDeviceD0,
+                   "a driver without power states loses its adapter");
+
+    StartWithDma(FALSE, TRUE);
     Adapter->RundownStarted = 1;
     CheckFailed("the miniport is going away", SetPower(PowerDeviceD3));
 

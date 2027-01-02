@@ -11737,6 +11737,7 @@ DxgkpVidMmEndSegmentPlacement(
         Allocation->SegmentId > Adapter->SegmentCount)
     {
         Allocation->Resident = FALSE;
+        Allocation->SavedInPlace = FALSE;
         Allocation->SegmentId = 0;
         Allocation->SegmentOffset = 0;
         Allocation->PhysicalAddress.QuadPart = 0;
@@ -11759,6 +11760,7 @@ DxgkpVidMmEndSegmentPlacement(
     ExReleaseFastMutex(&Segment->Lock);
 
     Allocation->Resident = FALSE;
+    Allocation->SavedInPlace = FALSE;
     Allocation->SegmentId = 0;
     Allocation->SegmentOffset = 0;
     Allocation->PhysicalAddress.QuadPart = 0;
@@ -11919,13 +11921,15 @@ DxgkpVidMmFollowPlacement(
     ASSERT(Allocation != NULL);
     ASSERT(Allocation->Adapter != NULL);
 
-    /* FIXME: inside a miniport transaction the rewritten PTEs wait for the next flush of each process */
-    Flush = Allocation->Adapter->KmdTransactionOwnerThread != PsGetCurrentThread();
+    /* The exclusive owner admits no paging work; the rewritten PTEs are flushed once it has reopened admission.
+     * FIXME: inside a miniport transaction the rewritten PTEs wait for the next flush of each process */
+    Flush = Allocation->Adapter->KmdTransactionOwnerThread != PsGetCurrentThread() &&
+            Allocation->Adapter->KmdExclusiveOwnerThread != PsGetCurrentThread();
     return DxgkRefreshAllocationMappings(Allocation->Adapter, Allocation, Flush);
 }
 
 static NTSTATUS
-DxgkpVidMmEvictOwned(
+DxgkpVidMmEvictIdleOwned(
     _In_ PDXGKVMM_ALLOCATION Allocation)
 {
     DXGKRNL_PAGING_OP Op;
@@ -11933,23 +11937,6 @@ DxgkpVidMmEvictOwned(
     BOOLEAN ApertureUnmapRequired;
     BOOLEAN Queued = FALSE;
     NTSTATUS Status;
-
-    /*
-     * Eviction releases the allocation's placement (and its aperture mapping)
-     * while the GPU virtual address stays mapped from the client's point of
-     * view. Commands queued in the owning process before the eviction was
-     * requested may still touch the allocation: D3DKMTEvict only forbids new
-     * accesses, and a make-room victim was never told at all.  Same rule as
-     * destruction (AssumeNotInUse == FALSE): let the work already accepted
-     * in that GPU address space finish first.
-    */
-    if (Allocation->Device != NULL)
-    {
-        Status = DxgkpVidMmWaitForQueuedWorkBeforeDestroy(Allocation->Device,
-                                                          "DxgkVidMmEvict");
-        if (!NT_SUCCESS(Status) && Status != STATUS_DEVICE_REMOVED)
-            return Status;
-    }
 
     Status = DxgkpVidMmPrepareEvictionOwned(
                  Allocation,
@@ -11990,6 +11977,31 @@ DxgkpVidMmEvictOwned(
     if (ApertureUnmapRequired && Queued)
         DxgkPagingBeginPlacement(Allocation, 0, 0, PagingFenceId);
     return Status;
+}
+
+static NTSTATUS
+DxgkpVidMmEvictOwned(
+    _In_ PDXGKVMM_ALLOCATION Allocation)
+{
+    NTSTATUS Status;
+
+    /*
+     * Eviction releases the allocation's placement (and its aperture mapping)
+     * while the GPU virtual address stays mapped from the client's point of
+     * view. Commands queued in the owning process before the eviction was
+     * requested may still touch the allocation: D3DKMTEvict only forbids new
+     * accesses, and a make-room victim was never told at all.  Same rule as
+     * destruction (AssumeNotInUse == FALSE): let the work already accepted
+     * in that GPU address space finish first.
+    */
+    if (Allocation->Device != NULL)
+    {
+        Status = DxgkpVidMmWaitForQueuedWorkBeforeDestroy(Allocation->Device,
+                                                          "DxgkVidMmEvict");
+        if (!NT_SUCCESS(Status) && Status != STATUS_DEVICE_REMOVED)
+            return Status;
+    }
+    return DxgkpVidMmEvictIdleOwned(Allocation);
 }
 
 /*
@@ -15963,12 +15975,29 @@ DxgkpVidMmFillAperturePagingOperation(
 }
 
 static NTSTATUS
+DxgkpVidMmMapApertureOwned(
+    _In_ PDXGKVMM_ALLOCATION Allocation)
+{
+    DXGKRNL_PAGING_OP Op;
+    NTSTATUS Status;
+
+    Status = DxgkpVidMmPrepareAllocationApertureMappingOwned(Allocation);
+    if (!NT_SUCCESS(Status) || !Allocation->Resident || Allocation->ApertureMapped || Allocation->ApertureMdl == NULL)
+        return Status;
+    Status = DxgkpVidMmFillAperturePagingOperation(Allocation, TRUE, &Op);
+    if (NT_SUCCESS(Status))
+        Status = DxgkPagingExecuteSynchronous(Allocation->Adapter, Allocation->Device, &Op);
+    if (NT_SUCCESS(Status))
+        Allocation->ApertureMapped = TRUE;
+    return Status;
+}
+
+static NTSTATUS
 DxgkpVidMmEnsureAllocationApertureMapped(
     _In_ PDXGKVMM_ALLOCATION Allocation,
     _In_ BOOLEAN ReferencedBacking)
 {
     ULONG OwnerToken;
-    DXGKRNL_PAGING_OP Op;
     NTSTATUS Status;
 
     if (Allocation == NULL)
@@ -15979,20 +16008,7 @@ DxgkpVidMmEnsureAllocationApertureMapped(
     if (!NT_SUCCESS(Status))
         return Status;
 
-    Status = DxgkpVidMmPrepareAllocationApertureMappingOwned(Allocation);
-    if (NT_SUCCESS(Status) &&
-        Allocation->Resident &&
-        !Allocation->ApertureMapped &&
-        Allocation->ApertureMdl != NULL)
-    {
-        Status = DxgkpVidMmFillAperturePagingOperation(Allocation, TRUE, &Op);
-        if (NT_SUCCESS(Status))
-            Status = DxgkPagingExecuteSynchronous(Allocation->Adapter,
-                                                  Allocation->Device,
-                                                  &Op);
-        if (NT_SUCCESS(Status))
-            Allocation->ApertureMapped = TRUE;
-    }
+    Status = DxgkpVidMmMapApertureOwned(Allocation);
     DxgkpVidMmEndResidencyTransaction(Allocation, &OwnerToken);
     return Status;
 }
@@ -17045,6 +17061,296 @@ DxgkVidMmPrepareForIdle(
     _In_ PDXGKRNL_ADAPTER Adapter)
 {
     return DxgkpVidMmPrepareForIdle(Adapter, FALSE);
+}
+
+/* The CPU points to the placement, or a program made it resident and nothing would bring it back */
+static BOOLEAN
+DxgkpVidMmPlacementMustStay(
+    _In_ PDXGKVMM_ALLOCATION Allocation)
+{
+    return Allocation->PersistentCpuMapping ||
+           InterlockedCompareExchange(&Allocation->ResidencyReferenceCount, 0, 0) != 0 ||
+           InterlockedCompareExchange(&Allocation->UserModeMappingCount, 0, 0) != 0 ||
+           (InterlockedCompareExchangePointer((PVOID volatile *)&Allocation->RedirectionSurfaceHandle, NULL, NULL) != NULL &&
+            Allocation->CpuAddress != NULL && Allocation->CpuAddress != Allocation->SystemMemory);
+}
+
+static BOOLEAN
+DxgkpVidMmOnlyHardwareReads(
+    _In_ PDXGKVMM_ALLOCATION Allocation)
+{
+    PDXGKRNL_ADAPTER Adapter = Allocation->Adapter;
+    PDXGKRNL_SEGMENT Segment;
+
+    if (Adapter->Segments == NULL || Allocation->SegmentId < 1 || Allocation->SegmentId > Adapter->SegmentCount)
+        return FALSE;
+    Segment = &ADAPTER_SEGMENTS(Adapter)[Allocation->SegmentId - 1];
+    return !VidMmSegmentIsAperture(Segment) &&
+           (!VidMmSegmentIsCpuVisible(Segment) || (Allocation->Swizzled && Allocation->UnswizzleOnEvict));
+}
+
+/* No job is on the hardware, but one that waits for a signal may have the placement in its commands */
+static NTSTATUS
+DxgkpVidMmSaveOwned(
+    _In_ PDXGKVMM_ALLOCATION Allocation)
+{
+    PDXGKRNL_ADAPTER Adapter = Allocation->Adapter;
+    BOOLEAN Pinned = DxgkSubmissionResidencyPinIsHeld(&Allocation->SubmissionResidencyPinCount);
+    SIZE_T BackingSize;
+    NTSTATUS Status;
+
+    /* The display may still read it */
+    if (Pinned && DxgkPresentHasScanoutPins(Adapter))
+        return STATUS_DEVICE_BUSY;
+    if (Allocation->SavedInPlace)
+        return STATUS_SUCCESS;
+    if (!Allocation->Resident)
+        return DxgkpVidMmReleaseApertureMapping(Allocation, FALSE);
+    if (Adapter->Segments == NULL || Allocation->SegmentId < 1 || Allocation->SegmentId > Adapter->SegmentCount)
+        return STATUS_INVALID_DEVICE_STATE;
+    if (Pinned && VidMmSegmentIsAperture(&ADAPTER_SEGMENTS(Adapter)[Allocation->SegmentId - 1]))
+    {
+        if (Allocation->ApertureMapped)
+        {
+            /* The hardware is still on during the copies before the sleep, and paging work may need the mapping */
+            if (Adapter->KmdExclusiveOwnerThread != PsGetCurrentThread())
+                return STATUS_SUCCESS;
+            DxgkpVidMmForgetApertureMapping(Allocation);
+            Allocation->SavedInPlace = TRUE;
+        }
+        return STATUS_SUCCESS;
+    }
+    if (VidMmSegmentIsAperture(&ADAPTER_SEGMENTS(Adapter)[Allocation->SegmentId - 1]) || (!Pinned && !DxgkpVidMmPlacementMustStay(Allocation)))
+    {
+        Status = DxgkpVidMmEvictIdleOwned(Allocation);
+        if (NT_SUCCESS(Status))
+            DxgkpVidMmCompleteOfferedEvictionOwned(Allocation);
+        return Status;
+    }
+
+    if (Allocation->SystemMemory == NULL)
+    {
+        if (!DxgkpVidMmRoundUpPageSize(Allocation->Size, &BackingSize))
+            return STATUS_INTEGER_OVERFLOW;
+        Allocation->SystemMemory = DxgkpVidMmAllocateBacking(Allocation, BackingSize);
+        if (Allocation->SystemMemory == NULL)
+            return STATUS_NO_MEMORY;
+        DxgkpVidMmPrepareBacking(Allocation, BackingSize);
+    }
+    /* FIXME: what a program writes through a CPU mapping after this copy is lost */
+    Status = DxgkpVidMmTransferAllocationContent(Adapter, Allocation, FALSE);
+    Allocation->SavedInPlace = NT_SUCCESS(Status);
+    return Status;
+}
+
+static VOID
+DxgkpVidMmCollectSavedAllocation(
+    _In_ PDXGKRNL_ADAPTER Adapter,
+    _In_opt_ PDXGKVMM_ALLOCATION Allocation,
+    _Inout_ PLIST_ENTRY Saved)
+{
+    if (Allocation == NULL || Allocation->Adapter != Adapter || !Allocation->SavedInPlace || Allocation->RestoreEntry.Flink != NULL)
+        return;
+    /* Without a reference the allocation is about to be freed, and nothing reads it any more */
+    if (DxgkVidMmDuplicateAllocationReference(Allocation))
+        InsertTailList(Saved, &Allocation->RestoreEntry);
+}
+
+static NTSTATUS
+DxgkpVidMmRestoreOwned(
+    _In_ PDXGKVMM_ALLOCATION Allocation,
+    _In_ BOOLEAN Exclusive,
+    _Inout_ PULONG Retries)
+{
+    LARGE_INTEGER Interval;
+    BOOLEAN Aperture, NoMemory;
+    NTSTATUS Status;
+
+    if (!Allocation->SavedInPlace)
+        return STATUS_SUCCESS;
+    ASSERT(Allocation->Resident);
+    ASSERT(Allocation->SystemMemory != NULL);
+    Aperture = VidMmSegmentIsAperture(&ADAPTER_SEGMENTS(Allocation->Adapter)[Allocation->SegmentId - 1]);
+    if (Aperture && Exclusive)
+        return STATUS_SUCCESS;
+    for (;;)
+    {
+        Status = Aperture ? DxgkpVidMmMapApertureOwned(Allocation) : DxgkpVidMmTransferAllocationContent(Allocation->Adapter, Allocation, TRUE);
+        NoMemory = Status == STATUS_INSUFFICIENT_RESOURCES || Status == STATUS_NO_MEMORY;
+        /* The exclusive owner cannot use the hardware for the copy, so what is left waits for the restore after it */
+        if (Exclusive && (Status == STATUS_NOT_SUPPORTED || NoMemory))
+            return STATUS_SUCCESS;
+        if (!NoMemory || *Retries == DXGKP_RESTORE_RETRIES)
+            break;
+        ++*Retries;
+        Interval.QuadPart = -10000LL * ((LONGLONG)DXGKP_RESTORE_RETRY_MS << min(*Retries - 1, 5));
+        KeDelayExecutionThread(KernelMode, FALSE, &Interval);
+    }
+    if (!NT_SUCCESS(Status))
+    {
+        Allocation->ContentLost = TRUE;
+        /* The program has to create its device and its content again */
+        DxgkDeviceSetExecutionState(Allocation->Device, D3DKMT_DEVICEEXECUTION_ERROR_OUTOFMEMORY);
+    }
+    Allocation->SavedInPlace = FALSE;
+    return Status;
+}
+
+NTSTATUS
+DxgkVidMmRestoreAfterPowerUp(
+    _In_ PDXGKRNL_ADAPTER Adapter)
+{
+    NTSTATUS FirstFailure = STATUS_SUCCESS;
+    ULONG Retries = 0;
+    LIST_ENTRY Saved;
+    PLIST_ENTRY Entry;
+    BOOLEAN Exclusive;
+    NTSTATUS Status;
+
+    PAGED_CODE();
+    ASSERT(Adapter != NULL);
+    Exclusive = Adapter->KmdExclusiveOwnerThread == PsGetCurrentThread();
+    DxgkpVidMmEnsureGlobalsInitialized();
+    InitializeListHead(&Saved);
+
+    ExAcquireFastMutex(&DxgkVidMmAllocationListLock);
+    for (Entry = DxgkVidMmAllocationListHead.Flink; Entry != &DxgkVidMmAllocationListHead; Entry = Entry->Flink)
+        DxgkpVidMmCollectSavedAllocation(Adapter, CONTAINING_RECORD(Entry, DXGKVMM_ALLOCATION, GlobalAllocationEntry), &Saved);
+    ExReleaseFastMutex(&DxgkVidMmAllocationListLock);
+
+    ExAcquireFastMutex(&DxgkVidMmDestroyBatchListLock);
+    for (Entry = DxgkVidMmDestroyBatchListHead.Flink; Entry != &DxgkVidMmDestroyBatchListHead; Entry = Entry->Flink)
+    {
+        PDXGKVMM_DESTROY_BATCH Batch = CONTAINING_RECORD(Entry, DXGKVMM_DESTROY_BATCH, QuarantineEntry);
+        UINT Index;
+
+        /* The worker frees the allocations only after the last one has drained under this lock */
+        if (Batch->Adapter != Adapter || InterlockedCompareExchange(&Batch->Listed, 0, 0) == 0 ||
+            InterlockedCompareExchange(&Batch->PendingAllocationCount, 0, 0) == 0)
+            continue;
+        for (Index = 0; Index < Batch->AllocationCount; ++Index)
+            DxgkpVidMmCollectSavedAllocation(Adapter, Batch->Allocations[Index], &Saved);
+    }
+    ExReleaseFastMutex(&DxgkVidMmDestroyBatchListLock);
+
+    while (!IsListEmpty(&Saved))
+    {
+        PDXGKVMM_ALLOCATION Allocation = CONTAINING_RECORD(RemoveHeadList(&Saved), DXGKVMM_ALLOCATION, RestoreEntry);
+        ULONG OwnerToken;
+
+        Allocation->RestoreEntry.Flink = NULL;
+        Status = DxgkpVidMmBeginResidencyTransactionInternal(Allocation, &OwnerToken, Exclusive, FALSE);
+        if (NT_SUCCESS(Status))
+        {
+            Status = DxgkpVidMmRestoreOwned(Allocation, Exclusive, &Retries);
+            DxgkpVidMmEndResidencyTransaction(Allocation, &OwnerToken);
+            if (!NT_SUCCESS(Status))
+            {
+                DPRINT1("DxgkVidMmRestoreAfterPowerUp: allocation %p lost its content 0x%08lX, segment %lu\n", Allocation, Status, Allocation->SegmentId);
+                if (NT_SUCCESS(FirstFailure))
+                    FirstFailure = Status;
+            }
+        }
+        DxgkVidMmDereferenceAllocation(Allocation);
+    }
+    return FirstFailure;
+}
+
+/* Memory loses its content with the power, so everything leaves it; what the CPU still points to keeps its place and is copied. */
+NTSTATUS
+DxgkVidMmPrepareForPowerDown(
+    _In_ PDXGKRNL_ADAPTER Adapter)
+{
+    DXGKVMM_ALLOCATION_SNAPSHOT Snapshot;
+    NTSTATUS FirstFailure = STATUS_SUCCESS;
+    NTSTATUS Status;
+    SIZE_T Index;
+
+    PAGED_CODE();
+    ASSERT(Adapter != NULL);
+    if (InterlockedCompareExchange(&Adapter->VidMmDestroyQueuesBlocked, 0, 0) == 0)
+        return STATUS_INVALID_DEVICE_STATE;
+    ASSERT(Adapter->KmdExclusiveOwnerThread == PsGetCurrentThread());
+
+    Status = DxgkpVidMmCaptureAdapterAllocations(Adapter, TRUE, &Snapshot);
+    if (!NT_SUCCESS(Status))
+        return Status;
+    for (Index = 0; Index < Snapshot.EntryCount; ++Index)
+    {
+        PDXGKVMM_ALLOCATION Allocation = Snapshot.Entries[Index].Allocation;
+        ULONG OwnerToken;
+
+        Status = DxgkpVidMmBeginResidencyTransactionInternal(Allocation, &OwnerToken, TRUE, FALSE);
+        if (!NT_SUCCESS(Status))
+        {
+            if (NT_SUCCESS(FirstFailure))
+                FirstFailure = Status;
+            continue;
+        }
+        Status = DxgkpVidMmSaveOwned(Allocation);
+        if (!NT_SUCCESS(Status) && Status != STATUS_DEVICE_BUSY)
+        {
+            DPRINT1("DxgkVidMmPrepareForPowerDown: allocation %p loses its content 0x%08lX\n", Allocation, Status);
+            Status = DxgkpVidMmRecoverAllocationOwned(Allocation);
+            /* A placement that stays loses its content all the same */
+            if (Allocation->Resident)
+                Allocation->ContentLost = TRUE;
+            if (Allocation->ContentLost)
+                DxgkDeviceSetExecutionState(Allocation->Device, D3DKMT_DEVICEEXECUTION_ERROR_OUTOFMEMORY);
+        }
+        DxgkpVidMmEndResidencyTransaction(Allocation, &OwnerToken);
+        if (NT_SUCCESS(FirstFailure) && !NT_SUCCESS(Status))
+        {
+            DPRINT1("DxgkVidMmPrepareForPowerDown: allocation %p failed 0x%08lX, segment %lu, pins %ld\n", Allocation,
+                    Status, Allocation->SegmentId, InterlockedCompareExchange(&Allocation->SubmissionResidencyPinCount, 0, 0));
+            FirstFailure = Status;
+        }
+    }
+    DxgkpVidMmReleaseAllocationSnapshot(&Snapshot);
+    return FirstFailure;
+}
+
+/* Copies what only the hardware can read, while it still takes work. What is not copied in time is lost, as after a reset. */
+VOID
+DxgkVidMmSaveBeforeSleep(
+    _In_ PDXGKRNL_ADAPTER Adapter,
+    _In_ ULONG TimeoutMs)
+{
+    DXGKVMM_ALLOCATION_SNAPSHOT Snapshot;
+    ULONGLONG Start100ns = KeQueryInterruptTime();
+    NTSTATUS Status;
+    SIZE_T Index;
+
+    PAGED_CODE();
+    ASSERT(Adapter != NULL);
+    ASSERT(Adapter->KmdExclusiveOwnerThread != PsGetCurrentThread());
+
+    Status = DxgkpVidMmCaptureAdapterAllocations(Adapter, FALSE, &Snapshot);
+    if (!NT_SUCCESS(Status))
+        return;
+    for (Index = 0; Index < Snapshot.EntryCount; ++Index)
+    {
+        PDXGKVMM_ALLOCATION Allocation = Snapshot.Entries[Index].Allocation;
+        ULONG OwnerToken;
+
+        if (KeQueryInterruptTime() - Start100ns >= (ULONGLONG)TimeoutMs * 10000)
+        {
+            DPRINT1("DxgkVidMmSaveBeforeSleep: time is up, %Iu of %Iu allocations visited\n", Index, Snapshot.EntryCount);
+            break;
+        }
+        if (!NT_SUCCESS(DxgkpVidMmTryBeginResidencyTransaction(Allocation, &OwnerToken)))
+            continue;
+        if (Allocation->Resident && DxgkpVidMmOnlyHardwareReads(Allocation))
+        {
+            Status = DxgkpVidMmSaveOwned(Allocation);
+            if (!NT_SUCCESS(Status))
+                DPRINT1("DxgkVidMmSaveBeforeSleep: allocation %p not copied 0x%08lX\n", Allocation, Status);
+        }
+        DxgkpVidMmEndResidencyTransaction(Allocation, &OwnerToken);
+        if (Status == STATUS_IO_TIMEOUT)
+            break;
+    }
+    DxgkpVidMmReleaseAllocationSnapshot(&Snapshot);
 }
 
 NTSTATUS

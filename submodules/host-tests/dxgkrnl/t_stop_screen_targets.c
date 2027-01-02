@@ -357,6 +357,7 @@ VOID NTAPI DxgkTdrResetAdapterSynchronizationObjects(PDXGKRNL_ADAPTER Target) { 
 VOID DxgkPresentRetireScanout(PDXGKRNL_ADAPTER Target) { }
 VOID DxgkPresentCompleteReset(PDXGKRNL_ADAPTER Target) { }
 NTSTATUS DxgkDisplayPresentRect(PDXGKRNL_ADAPTER Target, const RECT *DirtyRect) { return STATUS_SUCCESS; }
+VOID DxgkRequestCompositionRefresh(VOID) { }
 
 static NTSTATUS APIENTRY ResetFromTimeout(IN_CONST_HANDLE Context) { return STATUS_SUCCESS; }
 static NTSTATUS APIENTRY RestartFromTimeout(IN_CONST_HANDLE Context) { return STATUS_SUCCESS; }

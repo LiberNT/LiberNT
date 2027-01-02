@@ -1277,6 +1277,8 @@ NTSTATUS DxgkVidMmPrepareForIdle(PDXGKRNL_ADAPTER a) { return STATUS_SUCCESS; }
 VOID DxgkVidMmQuiesceAdapter(PDXGKRNL_ADAPTER a) { }
 VOID DxgkVidMmResumeAdapter(PDXGKRNL_ADAPTER a) { }
 NTSTATUS VidSchSuspendScheduler(PDXGKRNL_ADAPTER a) { return STATUS_SUCCESS; }
+NTSTATUS VidSchHoldRendering(PDXGKRNL_ADAPTER a, ULONG TimeoutMs) { return STATUS_SUCCESS; }
+VOID VidSchReleaseRendering(PDXGKRNL_ADAPTER a) { }
 NTSTATUS VidSchResumeScheduler(PDXGKRNL_ADAPTER a) { return STATUS_SUCCESS; }
 NTSTATUS DxgkVidMmPrepareForPowerDown(PDXGKRNL_ADAPTER a) { return STATUS_SUCCESS; }
 NTSTATUS DxgkVidMmRestoreAfterPowerUp(PDXGKRNL_ADAPTER a) { return STATUS_SUCCESS; }

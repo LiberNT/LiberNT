@@ -1247,6 +1247,20 @@ struct _DXGKRNL_ADAPTER
      */
     DEVICE_POWER_STATE          DevicePowerState;
     SYSTEM_POWER_STATE          SystemPowerState;
+    BOOLEAN                     KmtRequestsHeld;
+    BOOLEAN                     SleptInD0;
+    BOOLEAN                     DisplayRestorePending;
+    BOOLEAN                     DisplayModeLost;
+
+    /* What a wake could not finish is tried again later, for a limited time. */
+    KSPIN_LOCK                  RecoveryLock;
+    KTIMER                      RecoveryTimer;
+    KDPC                        RecoveryDpc;
+    WORK_QUEUE_ITEM             RecoveryWorkItem;
+    volatile LONG               RecoveryActive;
+    ULONG                       RecoveryStops;
+    ULONG                       RecoveryTries;
+    BOOLEAN                     RecoveryAgain;
 
     /*
      * Child PDO linked list.  One entry per child device returned by
@@ -1327,6 +1341,7 @@ struct _DXGKRNL_ADAPTER
     ULONG                       InheritedDesktopHeight;
     BOOLEAN                     VidPnCommitted;
     BOOLEAN                     HeadlessDesktop;
+    BOOLEAN                     DisplayCommitFailed;
     BOOLEAN                     MonitorEventValid;
     ULONG                       MonitorEventChildUid;
     ULONG64                     MonitorEventConnectSequence;
@@ -4731,6 +4746,16 @@ DxgkDisplaySetLinkFailed(
     _In_ D3DDDI_VIDEO_PRESENT_TARGET_ID TargetId,
     _In_ BOOLEAN Failed);
 
+/* After a wake, how often a step without memory is tried again */
+#define DXGKP_RESTORE_RETRIES 10
+#define DXGKP_RESTORE_RETRY_MS 10
+#define DXGKP_RECOVERY_TRIES 10
+#define DXGKP_RECOVERY_FIRST_MS 100
+
+VOID
+DxgkRepaintLostDisplay(
+    _In_ PDXGKRNL_ADAPTER Adapter);
+
 VOID
 DxgkDisplayMarkLinksLost(
     _In_ PDXGKRNL_ADAPTER Adapter);
@@ -5790,6 +5815,10 @@ DxgkReleaseTrackedDmaBuffers(
     _In_ BOOLEAN MiniportCallbacksValid);
 
 VOID
+DxgkQueueTrackedWork(
+    _Inout_ struct _DXGKRNL_SUBMIT_DMA_BUFFER *Tracker);
+
+VOID
 NTAPI
 DxgkWaitForSubmitDmaReservations(
     _In_ PDXGKRNL_ADAPTER Adapter);
@@ -5838,6 +5867,8 @@ DxgkDebugInit(VOID);
 VOID DxgkDumpRecentKmtIoctls(VOID);
 VOID DxgkKmtReportStuckIoctls(_In_ ULONGLONG Now100ns);
 BOOLEAN DxgkKmtIoctlsInFlight(VOID);
+VOID DxgkKmtInitializeHold(VOID);
+VOID DxgkKmtHoldRequests(_In_ PDXGKRNL_ADAPTER Adapter, _In_ BOOLEAN Hold);
 VOID DxgkVidMmNoteApertureOp(_In_ PDXGKRNL_ADAPTER Adapter, _In_ BOOLEAN Map, _In_ ULONG SegmentId, _In_ ULONGLONG OffsetInPages, _In_ ULONGLONG Pages, _In_opt_ HANDLE hAllocation, _In_opt_ PVOID Allocation);
 VOID DxgkVidMmDumpApertureOps(VOID);
 VOID DxgkPagingDumpRecentOps(VOID);

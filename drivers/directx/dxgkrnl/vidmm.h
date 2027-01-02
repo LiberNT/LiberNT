@@ -424,6 +424,10 @@ typedef struct _DXGKVMM_ALLOCATION
     BOOLEAN             CpuVisible;
     BOOLEAN             Cached;
     BOOLEAN             PersistentCpuMapping;
+
+    /* The placement stayed owned while the adapter lost power; SystemMemory holds its content. */
+    BOOLEAN             SavedInPlace;
+    LIST_ENTRY          RestoreEntry; /* Links the saved allocations at the wake, which must not need memory */
     BOOLEAN             ExplicitResidencyNotification;
 
     /* Miniport-declared capture buffer; required by GetCaptureAddress. */
@@ -670,6 +674,19 @@ DxgkVidMmKickDeferredDestroyBatches(
 
 NTSTATUS
 DxgkVidMmPrepareForIdle(
+    _In_ PDXGKRNL_ADAPTER Adapter);
+
+NTSTATUS
+DxgkVidMmPrepareForPowerDown(
+    _In_ PDXGKRNL_ADAPTER Adapter);
+
+VOID
+DxgkVidMmSaveBeforeSleep(
+    _In_ PDXGKRNL_ADAPTER Adapter,
+    _In_ ULONG TimeoutMs);
+
+NTSTATUS
+DxgkVidMmRestoreAfterPowerUp(
     _In_ PDXGKRNL_ADAPTER Adapter);
 
 NTSTATUS

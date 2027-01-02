@@ -1972,6 +1972,273 @@ DxgkpReferenceTimedOutDevice(
     return Device;
 }
 
+/* Video memory lost its content: gives the hardware its CPU windows and page tables back */
+static VOID
+DxgkpRestoreLostTables(
+    _In_ PDXGKRNL_ADAPTER Adapter)
+{
+    NTSTATUS Status;
+
+    PAGED_CODE();
+    ASSERT(Adapter->KmdExclusiveOwnerThread == PsGetCurrentThread());
+
+    Status = DxgkVidMmRestoreHostApertures(Adapter);
+    if (!NT_SUCCESS(Status))
+        DXGKRNL_ERR("DxgkpRestoreLostTables: host aperture restore failed 0x%08lX\n", Status);
+    DxgkVidMmResumeAdapter(Adapter);
+    Status = DxgkGpuVaRestorePagingProcess(Adapter);
+    if (!NT_SUCCESS(Status))
+        DXGKRNL_ERR("DxgkpRestoreLostTables: paging address space restore failed 0x%08lX\n", Status);
+#if (LIBERNT_WDDM_TARGET_LEVEL >= 2000)
+    DxgkMarkAdapterProcessTablesLost(Adapter);
+#endif
+}
+
+/* Recommitting the unchanged mode does not recreate allocations. Replace a lost adapter-owned primary explicitly, preserving
+ * CDD's mapped system-memory shadow. Present bindings follow the resulting shared-surface generation. */
+VOID
+DxgkRepaintLostDisplay(
+    _In_ PDXGKRNL_ADAPTER Adapter)
+{
+    NTSTATUS Status;
+
+    PAGED_CODE();
+    Status = DxgkDisplayPresentRect(Adapter, NULL);
+    if (!NT_SUCCESS(Status))
+        DXGKRNL_WARN("DxgkRepaintLostDisplay: desktop repaint failed 0x%08lX\n", Status);
+    /* DWM presents only what changed: the rest of the display lost its picture */
+    DxgkRequestCompositionRefresh();
+}
+
+static BOOLEAN
+DxgkpSetRecoveryTimerLocked(
+    _In_ PDXGKRNL_ADAPTER Adapter)
+{
+    LARGE_INTEGER Due;
+
+    Adapter->RecoveryAgain = FALSE;
+    if (Adapter->RecoveryTries >= DXGKP_RECOVERY_TRIES)
+    {
+        DXGKRNL_ERR("DxgkpSetRecoveryTimerLocked: adapter %p stays as it is until the next wake\n", Adapter);
+        return FALSE;
+    }
+    Due.QuadPart = -10000LL * ((LONGLONG)DXGKP_RECOVERY_FIRST_MS << Adapter->RecoveryTries++);
+    InterlockedExchange(&Adapter->RecoveryActive, 1);
+    KeSetTimer(&Adapter->RecoveryTimer, Due, &Adapter->RecoveryDpc);
+    return TRUE;
+}
+
+static VOID
+DxgkpScheduleRecovery(
+    _In_ PDXGKRNL_ADAPTER Adapter,
+    _In_ BOOLEAN Restart)
+{
+    KIRQL OldIrql;
+
+    ASSERT(KeGetCurrentIrql() <= DISPATCH_LEVEL);
+    KeAcquireSpinLock(&Adapter->RecoveryLock, &OldIrql);
+    if (Restart)
+        Adapter->RecoveryTries = 0;
+    if (Adapter->RecoveryStops == 0 && InterlockedCompareExchange(&Adapter->RundownStarted, 0, 0) == 0)
+    {
+        if (Adapter->RecoveryActive == 0 || (Restart && KeCancelTimer(&Adapter->RecoveryTimer)))
+            DxgkpSetRecoveryTimerLocked(Adapter);
+        else
+            Adapter->RecoveryAgain = TRUE;
+    }
+    KeReleaseSpinLock(&Adapter->RecoveryLock, OldIrql);
+}
+
+static VOID
+DxgkpStopRecovery(
+    _In_ PDXGKRNL_ADAPTER Adapter)
+{
+    KIRQL OldIrql;
+
+    PAGED_CODE();
+    ASSERT(Adapter->Level3TransitionOwnerThread != PsGetCurrentThread());
+    KeAcquireSpinLock(&Adapter->RecoveryLock, &OldIrql);
+    Adapter->RecoveryStops++;
+    if (Adapter->RecoveryActive != 0 && KeCancelTimer(&Adapter->RecoveryTimer))
+        InterlockedExchange(&Adapter->RecoveryActive, 0);
+    KeReleaseSpinLock(&Adapter->RecoveryLock, OldIrql);
+    KeFlushQueuedDpcs();
+    DxgkpWaitForFlagClear(&Adapter->RecoveryActive);
+
+    /* The worker clears the flag under the lock and may still be about to release it */
+    KeAcquireSpinLock(&Adapter->RecoveryLock, &OldIrql);
+    ASSERT(Adapter->RecoveryActive == 0);
+    ASSERT(Adapter->RecoveryStops != 0);
+    Adapter->RecoveryStops--;
+    Adapter->RecoveryAgain = FALSE;
+    KeReleaseSpinLock(&Adapter->RecoveryLock, OldIrql);
+}
+
+static VOID
+NTAPI
+DxgkpRecoveryDpcRoutine(
+    _In_ PKDPC Dpc,
+    _In_opt_ PVOID DeferredContext,
+    _In_opt_ PVOID SystemArgument1,
+    _In_opt_ PVOID SystemArgument2)
+{
+    PDXGKRNL_ADAPTER Adapter = DeferredContext;
+
+    UNREFERENCED_PARAMETER(Dpc);
+    UNREFERENCED_PARAMETER(SystemArgument1);
+    UNREFERENCED_PARAMETER(SystemArgument2);
+    ASSERT(Adapter->RecoveryActive != 0);
+    ExQueueWorkItem(&Adapter->RecoveryWorkItem, DelayedWorkQueue);
+}
+
+/* The adapter is meant to be in D0 again after a wake */
+static VOID
+DxgkpCheckAwake(
+    _In_ PDXGKRNL_ADAPTER Adapter,
+    _In_ NTSTATUS Status,
+    _In_ BOOLEAN Restart)
+{
+    ASSERT(KeGetCurrentIrql() <= DISPATCH_LEVEL);
+    if (InterlockedCompareExchange(&Adapter->DeviceFailed, 0, 0) != 0)
+        return;
+    if (!NT_SUCCESS(Status) || Adapter->DevicePowerState != PowerDeviceD0)
+    {
+        DxgkpScheduleRecovery(Adapter, Restart);
+    }
+    else if (Adapter->SleptInD0)
+    {
+        /* It lost its power unprepared, so whatever it held is gone */
+        Adapter->SleptInD0 = FALSE;
+        if (InterlockedCompareExchange(&Adapter->TdrTimerActive, 0, 0) != 0 &&
+            DXGK_CB_FULL(Adapter, DxgkDdiResetFromTimeout) != NULL && DXGK_CB_FULL(Adapter, DxgkDdiRestartFromTimeout) != NULL)
+        {
+            DxgkpRequestAdapterTimeoutRecovery(Adapter);
+        }
+        else if (Adapter->NumberOfVideoPresentSources != 0)
+        {
+            Adapter->DisplayModeLost = Adapter->DisplayRestorePending = TRUE;
+            DxgkpScheduleRecovery(Adapter, TRUE);
+        }
+    }
+}
+
+static VOID
+NTAPI
+DxgkpRecoveryPowerComplete(
+    _In_ PDEVICE_OBJECT DeviceObject,
+    _In_ UCHAR MinorFunction,
+    _In_ POWER_STATE PowerState,
+    _In_opt_ PVOID Context,
+    _In_ PIO_STATUS_BLOCK IoStatus)
+{
+    PDXGKRNL_ADAPTER Adapter = Context;
+
+    ASSERT(Adapter != NULL);
+    ASSERT(PowerState.DeviceState == PowerDeviceD0);
+    DxgkpCheckAwake(Adapter, IoStatus->Status, FALSE);
+    ExReleaseRundownProtection(&Adapter->RemoveRundownRef);
+}
+
+static NTSTATUS
+DxgkpTryRestoreDisplay(
+    _In_ PDXGKRNL_ADAPTER Adapter,
+    _In_ BOOLEAN Commit)
+{
+    NTSTATUS Status = STATUS_SUCCESS;
+
+    PAGED_CODE();
+    if (Commit)
+        Status = DxgkDisplayCommitVidPn(Adapter);
+    if (NT_SUCCESS(Status))
+        Adapter->DisplayModeLost = FALSE;
+    if (NT_SUCCESS(Status) && Adapter->SharedPrimaryAllocationHandle != NULL)
+        Status = DxgkpEnsureSharedDisplaySurfaces(Adapter, Adapter->SharedPrimaryVidPnSourceId);
+    Adapter->DisplayRestorePending = !NT_SUCCESS(Status);
+    return Status;
+}
+
+static VOID
+NTAPI
+DxgkpRecoveryWorker(
+    _In_opt_ PVOID Context)
+{
+    PDXGKRNL_ADAPTER Adapter = Context;
+    BOOLEAN RequestPower = FALSE;
+    POWER_STATE State;
+    NTSTATUS Status;
+    KIRQL OldIrql;
+
+    PAGED_CODE();
+    ASSERT(Adapter != NULL);
+    ASSERT(Adapter->RecoveryActive != 0);
+    DxgkAcquireLevel3Transition(Adapter);
+    if (Adapter->State == DxgkAdapterStateStarted && Adapter->SystemPowerState == PowerSystemWorking &&
+        InterlockedCompareExchange(&Adapter->DeviceFailed, 0, 0) == 0)
+    {
+        if (Adapter->DevicePowerState != PowerDeviceD0 || Adapter->SleptInD0)
+        {
+            RequestPower = TRUE;
+        }
+        else if (Adapter->DisplayRestorePending)
+        {
+            Status = DxgkpTryRestoreDisplay(Adapter, Adapter->DisplayCommitFailed || Adapter->DisplayModeLost);
+            if (NT_SUCCESS(Status))
+                DxgkRepaintLostDisplay(Adapter);
+            else
+                DxgkpScheduleRecovery(Adapter, FALSE);
+        }
+    }
+    DxgkReleaseLevel3Transition(Adapter);
+
+    if (RequestPower && ExAcquireRundownProtection(&Adapter->RemoveRundownRef))
+    {
+        State.DeviceState = PowerDeviceD0;
+        Status = PoRequestPowerIrp(Adapter->FunctionalDeviceObject, IRP_MN_SET_POWER, State, DxgkpRecoveryPowerComplete, Adapter, NULL);
+        if (!NT_SUCCESS(Status))
+        {
+            DxgkpScheduleRecovery(Adapter, FALSE);
+            ExReleaseRundownProtection(&Adapter->RemoveRundownRef);
+        }
+    }
+
+    KeAcquireSpinLock(&Adapter->RecoveryLock, &OldIrql);
+    if (!Adapter->RecoveryAgain || Adapter->RecoveryStops != 0 ||
+        InterlockedCompareExchange(&Adapter->RundownStarted, 0, 0) != 0 || !DxgkpSetRecoveryTimerLocked(Adapter))
+    {
+        InterlockedExchange(&Adapter->RecoveryActive, 0);
+    }
+    KeReleaseSpinLock(&Adapter->RecoveryLock, OldIrql);
+}
+
+static VOID
+DxgkpRestoreLostDisplay(
+    _In_ PDXGKRNL_ADAPTER Adapter)
+{
+    LARGE_INTEGER Interval;
+    ULONG Retries;
+    NTSTATUS Status;
+
+    PAGED_CODE();
+    /* Every link went down, so failures from before say nothing about training them now */
+    InterlockedExchange(&Adapter->LinkRetrainAttempts, 0);
+    for (Retries = 0;; Retries++)
+    {
+        Status = DxgkpTryRestoreDisplay(Adapter, TRUE);
+        if ((Status != STATUS_INSUFFICIENT_RESOURCES && Status != STATUS_NO_MEMORY) || Retries == DXGKP_RESTORE_RETRIES)
+            break;
+        Interval.QuadPart = -10000LL * DXGKP_RESTORE_RETRY_MS;
+        KeDelayExecutionThread(KernelMode, FALSE, &Interval);
+    }
+    if (!NT_SUCCESS(Status))
+    {
+        DXGKRNL_ERR("DxgkpRestoreLostDisplay: display restoration failed 0x%08lX, trying again later\n", Status);
+        DxgkpScheduleRecovery(Adapter, TRUE);
+        return;
+    }
+    DXGKRNL_WARN("DxgkpRestoreLostDisplay: VidPN and shared surfaces restored\n");
+    DxgkRepaintLostDisplay(Adapter);
+}
+
 static VOID
 DxgkpCheckTdrPolicy(_In_ PDXGKRNL_ADAPTER Adapter)
 {
@@ -2317,16 +2584,7 @@ DxgkpTdrWorker(
         DxgkEndKmdExclusive(Adapter, FALSE);
         goto Exit;
     }
-    Status = DxgkVidMmRestoreHostApertures(Adapter);
-    if (!NT_SUCCESS(Status))
-        DXGKRNL_ERR("DxgkpTdrWorker: host aperture restore after reset failed 0x%08lX\n", Status);
-    DxgkVidMmResumeAdapter(Adapter);
-    Status = DxgkGpuVaRestorePagingProcess(Adapter);
-    if (!NT_SUCCESS(Status))
-        DXGKRNL_ERR("DxgkpTdrWorker: paging address space restore after reset failed 0x%08lX\n", Status);
-#if (LIBERNT_WDDM_TARGET_LEVEL >= 2000)
-    DxgkMarkAdapterProcessTablesLost(Adapter);
-#endif
+    DxgkpRestoreLostTables(Adapter);
     if (SchedulerPrepared)
     {
         Status = VidSchResumeScheduler(Adapter);
@@ -2351,33 +2609,7 @@ DxgkpTdrWorker(
         TimedOutDevice = NULL;
     }
 
-    /* Recommitting the unchanged mode does not recreate allocations.
-     * Replace a lost adapter-owned primary explicitly, preserving CDD's
-     * mapped system-memory shadow. Present bindings follow the resulting
-     * shared-surface generation. */
-    {
-        NTSTATUS RecommitStatus;
-
-        /* The reset took every link down, so failures from before it say nothing about training them now */
-        InterlockedExchange(&Adapter->LinkRetrainAttempts, 0);
-        RecommitStatus = DxgkDisplayCommitVidPn(Adapter);
-        if (NT_SUCCESS(RecommitStatus) &&
-            Adapter->SharedPrimaryAllocationHandle != NULL)
-        {
-            RecommitStatus = DxgkpEnsureSharedDisplaySurfaces(
-                                 Adapter,
-                                 Adapter->SharedPrimaryVidPnSourceId);
-        }
-        if (!NT_SUCCESS(RecommitStatus))
-            DXGKRNL_ERR("DxgkpTdrWorker: display restoration after reset failed 0x%08lX\n", RecommitStatus);
-        else
-        {
-            DXGKRNL_WARN("DxgkpTdrWorker: VidPN and shared surfaces restored after reset\n");
-            RecommitStatus = DxgkDisplayPresentRect(Adapter, NULL);
-            if (!NT_SUCCESS(RecommitStatus))
-                DXGKRNL_WARN("DxgkpTdrWorker: desktop repaint after reset failed 0x%08lX\n", RecommitStatus);
-        }
-    }
+    DxgkpRestoreLostDisplay(Adapter);
 
 Exit:
     if (PresentResetStarted)
@@ -2740,6 +2972,7 @@ DxgkpStopTdrWatchdog(
     KIRQL OldIrql;
     LONG WasActive;
 
+    DxgkpStopRecovery(Adapter);
     KeAcquireSpinLock(&Adapter->TdrTimerLock, &OldIrql);
     WasActive = InterlockedExchange(&Adapter->TdrTimerActive, 0);
     if (WasActive != 0)
@@ -4793,6 +5026,20 @@ DxgkQueueTrackedPresent(PDXGKRNL_SUBMIT_DMA_BUFFER Tracker)
     KeReleaseSpinLock(&Adapter->SubmitDmaLock, OldIrql);
 }
 
+/* The scheduler owns the work from here on, so a stop or a sleep finds it there */
+VOID
+DxgkQueueTrackedWork(
+    _In_ PDXGKRNL_SUBMIT_DMA_BUFFER Tracker)
+{
+    LONG Active;
+
+    ASSERT(KeGetCurrentIrql() <= DISPATCH_LEVEL);
+    Active = InterlockedExchange(&Tracker->ReservationActive, 0);
+    ASSERT(Active == 1);
+    if (Active)
+        DxgkpReleaseSubmitDmaReservation(Tracker->Adapter);
+}
+
 VOID
 DxgkStampTrackedDmaBufferReferences(
     _In_ PDXGKRNL_ADAPTER Adapter,
@@ -5710,6 +5957,7 @@ DxgkpEnsureGlobalInitialization(VOID)
     ExInitializeFastMutex(&DxgkpMapMemoryMutex);
     InitializeListHead(&DxgkpMapMemoryList);
     ExInitializeFastMutex(&DxgkpSleepDisableMutex);
+    DxgkKmtInitializeHold();
 #if (DXGKDDI_INTERFACE_VERSION >= DXGKDDI_INTERFACE_VERSION_WDDM2_4)
     ExInitializeFastMutex(&DxgkpCallbackMemoryMutex);
     InitializeListHead(&DxgkpCallbackMemoryList);
@@ -17674,6 +17922,7 @@ CompleteStop:
     ASSERT(Adapter->AdapterStopIntentCount > 0);
     if (NT_SUCCESS(Status) && Adapter->State == DxgkAdapterStateStopping)
         Adapter->State = DxgkAdapterStateStopped;
+    DxgkKmtHoldRequests(Adapter, FALSE);
     Adapter->AdapterStopStatus = Status;
     Adapter->AdapterStopCompletedGeneration = StopGeneration;
     InterlockedExchange(&Adapter->AdapterStopInProgress, 0);
@@ -18413,6 +18662,7 @@ DxgkpMiniportPnpDispatch(
             WaitForStop = (InterlockedCompareExchange(&Adapter->AdapterStopInProgress, 0, 0) != 0);
             NotifyRunningRemoval = PreviousState == DxgkAdapterStateStarted || PreviousState == DxgkAdapterStateStopping || WaitForStop;
             Adapter->State = DxgkAdapterStateSurpriseRemoved;
+            DxgkKmtHoldRequests(Adapter, FALSE);
             DxgkMarkAdapterDevicesStoppedLocked(Adapter);
             KeReleaseMutex(&Adapter->AdapterMutex, FALSE);
 
@@ -18807,6 +19057,144 @@ Done:
     return Status;
 }
 
+#define DXGKP_SLEEP_REQUESTS_MS 1000
+#define DXGKP_SLEEP_COPY_MS     5000
+
+/* Keeps new requests of programs waiting, lets the running ones finish and copies the memory that only the hardware reads */
+static VOID
+DxgkpPrepareAdapterSleep(
+    _In_ PDXGKRNL_ADAPTER Adapter)
+{
+    ULONGLONG Start100ns = KeQueryInterruptTime();
+    LARGE_INTEGER Delay;
+    LONG WasBlocked;
+
+    PAGED_CODE();
+    ASSERT(Adapter->Level3TransitionOwnerThread != PsGetCurrentThread());
+
+    DxgkKmtHoldRequests(Adapter, TRUE);
+    Delay.QuadPart = -(LONGLONG)(10 * 1000 * 10);
+    while (DxgkKmtIoctlsInFlight())
+    {
+        if (KeQueryInterruptTime() - Start100ns >= (ULONGLONG)DXGKP_SLEEP_REQUESTS_MS * 10000)
+        {
+            DXGKRNL_WARN("DxgkpPrepareAdapterSleep: a request is still running\n");
+            break;
+        }
+        KeDelayExecutionThread(KernelMode, FALSE, &Delay);
+    }
+    DxgkPresentBeginStop(Adapter);
+    if (InterlockedCompareExchange(&Adapter->PresentQueueActiveCalls, 0, 0) != 0)
+        KeWaitForSingleObject(&Adapter->PresentQueueCallsDrainedEvent, Executive, KernelMode, FALSE, NULL);
+
+    (VOID)KeWaitForSingleObject(&Adapter->KmdExclusiveMutex, Executive, KernelMode, FALSE, NULL);
+    if (InterlockedCompareExchange(&Adapter->KmdCallsBlocked, 0, 0) == 0)
+        InterlockedExchange(&Adapter->KmdMonitorPowerWindow, 1);
+    DxgkpBeginKmdExclusiveCapture(Adapter, &WasBlocked);
+    if (WasBlocked)
+        InterlockedExchange(&Adapter->KmdMonitorPowerWindow, 0);
+    else
+        DxgkPresentStopScanout(Adapter);
+    DxgkEndKmdExclusive(Adapter, WasBlocked == 0);
+    InterlockedExchange(&Adapter->KmdMonitorPowerWindow, 0);
+    KeReleaseMutex(&Adapter->KmdExclusiveMutex, FALSE);
+    /* No program may write what has been copied */
+    if (!WasBlocked && NT_SUCCESS(VidSchHoldRendering(Adapter, DXGKP_SLEEP_COPY_MS)))
+        DxgkVidMmSaveBeforeSleep(Adapter, DXGKP_SLEEP_COPY_MS);
+}
+
+static VOID
+DxgkpEndAdapterSleep(
+    _In_ PDXGKRNL_ADAPTER Adapter)
+{
+    VidSchReleaseRendering(Adapter);
+    DxgkKmtHoldRequests(Adapter, FALSE);
+}
+
+/* The adapter takes work again: what only the hardware writes returns first, then programs go on */
+static VOID
+DxgkpFinishPowerUp(
+    _In_ PDXGKRNL_ADAPTER Adapter)
+{
+    NTSTATUS Status;
+
+    PAGED_CODE();
+    ASSERT(Adapter->KmdExclusiveOwnerThread != PsGetCurrentThread());
+
+    Status = DxgkVidMmRestoreAfterPowerUp(Adapter);
+    if (!NT_SUCCESS(Status))
+        DXGKRNL_ERR("DxgkpFinishPowerUp: lost video memory 0x%08lX\n", Status);
+    DxgkpEndAdapterSleep(Adapter);
+    if (Adapter->NumberOfVideoPresentSources != 0)
+        DxgkpRestoreLostDisplay(Adapter);
+}
+
+static VOID
+NTAPI
+DxgkpSystemPowerDeviceComplete(
+    _In_ PDEVICE_OBJECT DeviceObject,
+    _In_ UCHAR MinorFunction,
+    _In_ POWER_STATE PowerState,
+    _In_opt_ PVOID Context,
+    _In_ PIO_STATUS_BLOCK IoStatus)
+{
+    PIRP SystemIrp = Context;
+    PDXGKRNL_ADAPTER Adapter;
+
+    ASSERT(SystemIrp != NULL);
+    ASSERT(MinorFunction == IRP_MN_SET_POWER);
+
+    Adapter = DXGKRNL_ADAPTER_FROM_DEVOBJ(IoGetCurrentIrpStackLocation(SystemIrp)->DeviceObject);
+    if (!NT_SUCCESS(IoStatus->Status))
+        DXGKRNL_WARN("DxgkpSystemPowerDeviceComplete: D%d failed 0x%08lX\n", PowerState.DeviceState - PowerDeviceD0, IoStatus->Status);
+
+    if (Adapter->SystemPowerState == PowerSystemWorking)
+    {
+        DxgkKmtHoldRequests(Adapter, FALSE);
+        DxgkpCheckAwake(Adapter, IoStatus->Status, TRUE);
+    }
+    PoStartNextPowerIrp(SystemIrp);
+    ExReleaseRundownProtection(&Adapter->RemoveRundownRef);
+    IoCompleteRequest(SystemIrp, IO_NO_INCREMENT);
+}
+
+static NTSTATUS
+NTAPI
+DxgkpSystemPowerCompletion(
+    _In_ PDEVICE_OBJECT DeviceObject,
+    _In_ PIRP Irp,
+    _In_opt_ PVOID Context)
+{
+    PDXGKRNL_ADAPTER Adapter = Context;
+    PIO_STACK_LOCATION Stack = IoGetCurrentIrpStackLocation(Irp);
+    POWER_STATE State;
+    SYSTEM_POWER_STATE OldState = Adapter->SystemPowerState;
+    NTSTATUS Status = Irp->IoStatus.Status;
+
+    ASSERT(Stack->Parameters.Power.Type == SystemPowerState);
+
+    if (NT_SUCCESS(Status))
+    {
+        Adapter->SystemPowerState = Stack->Parameters.Power.State.SystemState;
+        if (Adapter->SystemPowerState == PowerSystemWorking && OldState != PowerSystemWorking)
+            Adapter->SleptInD0 = Adapter->DevicePowerState == PowerDeviceD0;
+        State.DeviceState = Adapter->SystemPowerState == PowerSystemWorking ? PowerDeviceD0 : PowerDeviceD3;
+        Status = PoRequestPowerIrp(Adapter->FunctionalDeviceObject, IRP_MN_SET_POWER, State, DxgkpSystemPowerDeviceComplete, Irp, NULL);
+        if (NT_SUCCESS(Status))
+            return STATUS_MORE_PROCESSING_REQUIRED;
+        /* The system changes its state all the same, so its request keeps the status of the bus driver */
+        DXGKRNL_ERR("DxgkpSystemPowerCompletion: no device power request 0x%08lX\n", Status);
+        if (Adapter->SystemPowerState == PowerSystemWorking)
+            DxgkpCheckAwake(Adapter, Status, TRUE);
+    }
+
+    if (Stack->Parameters.Power.State.SystemState == PowerSystemWorking)
+        DxgkKmtHoldRequests(Adapter, FALSE);
+    PoStartNextPowerIrp(Irp);
+    ExReleaseRundownProtection(&Adapter->RemoveRundownRef);
+    return STATUS_CONTINUE_COMPLETION;
+}
+
 /*
  * DxgkpMiniportPowerDispatch
  *
@@ -18878,6 +19266,20 @@ DxgkpMiniportPowerDispatch(
     LowerDeviceObject = Adapter->LowerDeviceObject;
     ObReferenceObject(LowerDeviceObject);
 
+    /* TODO: bring the adapter to D3 for shutdown */
+    if (Stack->MinorFunction == IRP_MN_SET_POWER &&
+        Stack->Parameters.Power.Type == SystemPowerState &&
+        Stack->Parameters.Power.State.SystemState != PowerSystemShutdown &&
+        Adapter->State == DxgkAdapterStateStarted)
+    {
+        IoMarkIrpPending(Irp);
+        IoCopyCurrentIrpStackLocationToNext(Irp);
+        IoSetCompletionRoutine(Irp, DxgkpSystemPowerCompletion, Adapter, TRUE, TRUE, TRUE);
+        PoCallDriver(LowerDeviceObject, Irp);
+        ObDereferenceObject(LowerDeviceObject);
+        return STATUS_PENDING;
+    }
+
     if (Stack->MinorFunction == IRP_MN_SET_POWER &&
         Stack->Parameters.Power.Type == DevicePowerState &&
         Adapter->State == DxgkAdapterStateStarted)
@@ -18891,6 +19293,11 @@ DxgkpMiniportPowerDispatch(
         BOOLEAN PoweringDown;
         BOOLEAN PoweringUp;
 
+        if (Adapter->SystemPowerState != PowerSystemWorking && Adapter->DevicePowerState == PowerDeviceD0 &&
+            Stack->Parameters.Power.State.DeviceState > PowerDeviceD0)
+        {
+            DxgkpPrepareAdapterSleep(Adapter);
+        }
         DxgkAcquireLevel3Transition(Adapter);
         Level3TransitionHeld = TRUE;
         if (Adapter->State != DxgkAdapterStateStarted || InterlockedCompareExchange(&Adapter->DeviceFailed, 0, 0) != 0)
@@ -18956,16 +19363,15 @@ DxgkpMiniportPowerDispatch(
 
             DxgkBeginKmdExclusive(Adapter);
             DxgkVidMmQuiesceAdapter(Adapter);
+            DxgkPresentStopScanout(Adapter);
             /* Paging eviction can require ISR/DPC completion progress. */
-            Status = DxgkVidMmPrepareForIdle(Adapter);
+            Status = DxgkVidMmPrepareForPowerDown(Adapter);
             if (!NT_SUCCESS(Status))
             {
                 DXGKRNL_WARN("DxgkpMiniportPowerDispatch: power-down VidMm idle preparation failed 0x%08lX\n", Status);
                 DxgkEndKmdExclusive(Adapter, FALSE);
                 goto ResetFailedPowerDown;
             }
-            DxgkBlockInterruptCallbacks(Adapter);
-            InterruptCallbacksBlocked = TRUE;
             if (Adapter->State != DxgkAdapterStateStarted || Adapter->MiniportDeviceStopped || InterlockedCompareExchange(&Adapter->MiniportCallbacksValid, 0, 0) == 0 || InterlockedCompareExchange(&Adapter->RundownStarted, 0, 0) != 0 || InterlockedCompareExchange(&Adapter->RemoveRundownStarted, 0, 0) != 0 || Adapter->MiniportContext == NULL || Adapter->MiniportDeviceContext == NULL)
             {
                 goto FailPowerDown;
@@ -18974,13 +19380,28 @@ DxgkpMiniportPowerDispatch(
             if (!NT_SUCCESS(KmdStatus))
             {
                 DXGKRNL_WARN("DxgkpMiniportPowerDispatch: power-down DxgkDdiSetPowerState failed 0x%08lX\n", KmdStatus);
+                /* The adapter keeps its power until the system sleeps, and the wake resets it */
+                if (KmdStatus == STATUS_NOT_SUPPORTED || Adapter->SystemPowerState != PowerSystemWorking)
+                {
+                    Status = KmdStatus;
+                    goto RollbackPowerDown;
+                }
                 goto FailPowerDown;
             }
+            /* The driver has quieted its device, so what it queued last can still run */
+            KeFlushQueuedDpcs();
+            DxgkBlockInterruptCallbacks(Adapter);
+            InterruptCallbacksBlocked = TRUE;
 
             LowerPowerIrpStarted = TRUE;
             LowerStatus = DxgkpForwardPowerIrpSynchronously(LowerDeviceObject, Irp);
             if (!NT_SUCCESS(LowerStatus))
             {
+                if (CurrentState == PowerDeviceD0)
+                {
+                    DxgkUnblockInterruptCallbacks(Adapter);
+                    InterruptCallbacksBlocked = FALSE;
+                }
                 KmdStatus = DxgkpCallMiniportSetPowerState(Adapter, DISPLAY_ADAPTER_HW_ID, CurrentState, PowerActionNone);
                 if (!NT_SUCCESS(KmdStatus))
                 {
@@ -19000,7 +19421,16 @@ DxgkpMiniportPowerDispatch(
 RollbackPowerDown:
             if (CurrentState != PowerDeviceD0 || Adapter->State != DxgkAdapterStateStarted || Adapter->MiniportDeviceStopped || InterlockedCompareExchange(&Adapter->MiniportCallbacksValid, 0, 0) == 0 || InterlockedCompareExchange(&Adapter->RundownStarted, 0, 0) != 0 || InterlockedCompareExchange(&Adapter->RemoveRundownStarted, 0, 0) != 0 || Adapter->MiniportContext == NULL || Adapter->MiniportDeviceContext == NULL)
                 goto RetainPowerDownAdmission;
-            DxgkVidMmResumeAdapter(Adapter);
+            DxgkpRestoreLostTables(Adapter);
+            if (InterruptCallbacksBlocked)
+            {
+                DxgkUnblockInterruptCallbacks(Adapter);
+                InterruptCallbacksBlocked = FALSE;
+            }
+            ResumeStatus = DxgkVidMmRestoreAfterPowerUp(Adapter);
+            if (!NT_SUCCESS(ResumeStatus))
+                DXGKRNL_ERR("DxgkpMiniportPowerDispatch: D0 rollback lost video memory 0x%08lX\n", ResumeStatus);
+            ResumeStatus = STATUS_SUCCESS;
             if (SchedulerSuspended)
                 ResumeStatus = VidSchResumeScheduler(Adapter);
             if (!NT_SUCCESS(ResumeStatus) && ResumeStatus != STATUS_NOT_SUPPORTED)
@@ -19010,12 +19440,12 @@ RollbackPowerDown:
                 Status = ResumeStatus;
                 goto RetainPowerDownAdmission;
             }
-            if (InterruptCallbacksBlocked)
-                DxgkUnblockInterruptCallbacks(Adapter);
             InterlockedExchange(&Adapter->SubmitDmaStopping, 0);
             DxgkPresentResume(Adapter);
             DxgkpStartTdrWatchdog(Adapter);
+            DxgkDisplayMarkLinksLost(Adapter);
             DxgkEndKmdExclusive(Adapter, TRUE);
+            DxgkpFinishPowerUp(Adapter);
             if (!LowerPowerIrpStarted)
                 PoStartNextPowerIrp(Irp);
             goto CompletePowerIrp;
@@ -19078,9 +19508,13 @@ FailPowerDown:
                 goto CompletePowerIrp;
 
             DxgkBeginKmdExclusive(Adapter);
+            /* The device interrupts while it starts up, and raises no more messages after one that nobody dismissed */
+            if (NewState == PowerDeviceD0)
+                DxgkUnblockInterruptCallbacks(Adapter);
             KmdStatus = DxgkpCallMiniportSetPowerState(Adapter, DISPLAY_ADAPTER_HW_ID, NewState, ShutdownType);
             if (!NT_SUCCESS(KmdStatus))
             {
+                DxgkBlockInterruptCallbacks(Adapter);
                 DXGKRNL_WARN("DxgkpMiniportPowerDispatch: power-up DxgkDdiSetPowerState failed 0x%08lX; completing the lower power IRP and retaining blocked admission\n", KmdStatus);
                 InterlockedExchange(&Adapter->DeviceFailed, 1);
                 DxgkEndKmdExclusive(Adapter, FALSE);
@@ -19091,22 +19525,29 @@ FailPowerDown:
 
             if (NewState == PowerDeviceD0)
             {
-                DxgkVidMmResumeAdapter(Adapter);
+                DxgkpRestoreLostTables(Adapter);
+                ASSERT(InterlockedCompareExchange(&Adapter->InterruptCallbacksBlocked, 0, 0) == 0);
+                Status = DxgkVidMmRestoreAfterPowerUp(Adapter);
+                if (!NT_SUCCESS(Status))
+                    DXGKRNL_ERR("DxgkpMiniportPowerDispatch: D0 lost video memory 0x%08lX\n", Status);
+                Status = LowerStatus;
                 SchedulerStatus = VidSchResumeScheduler(Adapter);
                 if (!NT_SUCCESS(SchedulerStatus) && SchedulerStatus != STATUS_NOT_SUPPORTED)
                 {
                     DXGKRNL_ERR("DxgkpMiniportPowerDispatch: D0 scheduler resume failed 0x%08lX; retaining blocked admission\n", SchedulerStatus);
+                    DxgkBlockInterruptCallbacks(Adapter);
                     DxgkVidMmQuiesceAdapter(Adapter);
                     InterlockedExchange(&Adapter->DeviceFailed, 1);
                     DxgkEndKmdExclusive(Adapter, FALSE);
                     IoInvalidateDeviceState(Adapter->PhysicalDeviceObject);
                     goto CompletePowerIrp;
                 }
-                DxgkUnblockInterruptCallbacks(Adapter);
                 InterlockedExchange(&Adapter->SubmitDmaStopping, 0);
                 DxgkPresentResume(Adapter);
                 DxgkpStartTdrWatchdog(Adapter);
+                DxgkDisplayMarkLinksLost(Adapter);
                 DxgkEndKmdExclusive(Adapter, TRUE);
+                DxgkpFinishPowerUp(Adapter);
             }
             else
             {
@@ -19381,6 +19822,10 @@ DxgkpAddDeviceRegistered(
     KeInitializeMutex(&Adapter->OverlayMutex, 0);
     KeInitializeMutex(&Adapter->VsyncControlMutex, 0);
     KeInitializeSpinLock(&Adapter->TdrTimerLock);
+    KeInitializeSpinLock(&Adapter->RecoveryLock);
+    KeInitializeTimer(&Adapter->RecoveryTimer);
+    KeInitializeDpc(&Adapter->RecoveryDpc, DxgkpRecoveryDpcRoutine, Adapter);
+    ExInitializeWorkItem(&Adapter->RecoveryWorkItem, DxgkpRecoveryWorker, Adapter);
     KeInitializeEvent(&Adapter->AdapterStartCompletedEvent, NotificationEvent, TRUE);
     KeInitializeEvent(&Adapter->PnpStartIdleEvent, NotificationEvent, TRUE);
     Adapter->PnpStartFailed = 0;

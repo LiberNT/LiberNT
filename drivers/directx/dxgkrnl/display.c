@@ -4840,6 +4840,7 @@ DxgkpDisplayCommitVidPnCandidateWithTarget(
     Result->CommittedWidth = NewCommittedWidth;
     Result->CommittedHeight = NewCommittedHeight;
     Result->VidPnCommitted = TRUE;
+    Adapter->DisplayCommitFailed = FALSE;
 
     /* The monitor on each committed target may be a different one. */
     for (i = 0; !TopologyEmpty && i < VidPn->NumPaths; i++)
@@ -4914,6 +4915,7 @@ DxgkpDisplayCommitVidPnWhileSharedPrimaryLocked(
         DxgkVidPnDestroy(hVidPn);
     if (NT_SUCCESS(Status))
         DxgkpDisplayPublishInitialMode(Adapter, FALSE);
+    Adapter->DisplayCommitFailed = !NT_SUCCESS(Status);
     DxgkpEndSharedSurfaceMutationLocked(Adapter);
     return Status;
 }
@@ -8071,7 +8073,7 @@ DxgkpSourceDisplayControl(
                 return STATUS_BUFFER_TOO_SMALL;
             if (!Live)
                 return STATUS_DEVICE_NOT_READY;
-            if ((Mode->RequestedMode & ~(VIDEO_MODE_NO_ZERO_MEMORY | VIDEO_MODE_MAP_MEM_LINEAR)) == 0)
+            if ((Mode->RequestedMode & ~(VIDEO_MODE_NO_ZERO_MEMORY | VIDEO_MODE_MAP_MEM_LINEAR)) == 0 && !Adapter->DisplayCommitFailed)
                 return STATUS_SUCCESS;
             return DxgkVidPnSetVideoMode(Adapter, Display->VidPnSourceId, Mode->RequestedMode);
         }

@@ -3805,6 +3805,36 @@ DxgkPresentRetireScanout(
     }
 }
 
+/* Turns every source off before the adapter loses power, so that the hardware no longer reads their frames */
+VOID
+DxgkPresentStopScanout(
+    _In_ PDXGKRNL_ADAPTER Adapter)
+{
+    PDXGKRNL_PRESENT_QUEUE Queues = Adapter->PresentQueues;
+    DXGKARG_SETVIDPNSOURCEVISIBILITY Visibility;
+    NTSTATUS Status;
+    ULONG Index;
+
+    PAGED_CODE();
+    ASSERT(Adapter->KmdExclusiveOwnerThread == PsGetCurrentThread());
+    for (Index = 0; Queues != NULL && Index < Adapter->PresentQueueCount; ++Index)
+        InterlockedIncrement(&Queues[Index].HiddenEpoch);
+    InterlockedExchange(&Adapter->DeferredVisibleSourceMask, 0);
+    if (DXGK_CB(Adapter, DxgkDdiSetVidPnSourceVisibility) != NULL && DxgkAcquireMiniportCallback(Adapter))
+    {
+        for (Index = 0; Index < Adapter->PresentQueueCount; ++Index)
+        {
+            RtlZeroMemory(&Visibility, sizeof(Visibility));
+            Visibility.VidPnSourceId = Index;
+            Status = DXGK_CB(Adapter, DxgkDdiSetVidPnSourceVisibility)(Adapter->MiniportDeviceContext, &Visibility);
+            if (!NT_SUCCESS(Status))
+                DXGKRNL_WARN("DxgkPresentStopScanout: source %lu stays visible 0x%08lX\n", Index, Status);
+        }
+        DxgkReleaseMiniportCallback(Adapter);
+    }
+    DxgkPresentRetireScanout(Adapter);
+}
+
 typedef struct _DXGKP_PRESENT_QUEUE_MATCH_CONTEXT
 {
     PDXGKRNL_DEVICE Device;

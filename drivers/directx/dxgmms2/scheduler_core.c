@@ -518,6 +518,24 @@ Dxgmms2SchedCoreMarkReady(
     return STATUS_NOT_FOUND;
 }
 
+/* Jobs whose context still waits for a signal may stay queued while the engine is suspended */
+static BOOLEAN
+Dxgmms2SchedCoreIsQuiet(
+    _In_ PDXGMMS2_SCHED_CORE Core,
+    _In_ PDXGMMS2_SCHED_ENGINE Engine)
+{
+    PLIST_ENTRY Entry, First;
+
+    for (Entry = Engine->RunQueue.Flink; Entry != &Engine->RunQueue; Entry = Entry->Flink)
+    {
+        PDXGMMS2_SCHED_PACKET Packet = CONTAINING_RECORD(Entry, DXGMMS2_SCHED_PACKET, Entry);
+
+        if (Packet->Dispatched || Packet->Claimed || (Packet->Flags & DXGMMS2_SCHEDULER_ADMIT_PAGING))
+            return FALSE;
+    }
+    return Dxgmms2SchedCoreNextReady(Core, Engine, &First) == NULL;
+}
+
 /*
  * Dxgmms2SchedCoreClaim
  *
@@ -849,6 +867,7 @@ Dxgmms2SchedCoreQueryEngine(
         Watch->Available = TRUE;
         Watch->Start = Engine->WatchStart;
         Watch->Fence = Engine->WatchFence;
+        Watch->Quiet = Dxgmms2SchedCoreIsQuiet(Core, Engine);
     }
     Status->OldestKickedFenceId = 0;
     if (!IsListEmpty(&Engine->RunQueue))
@@ -1064,7 +1083,7 @@ Dxgmms2SchedCoreIsValidTransition(
         case Dxgmms2EngineRunning:
             /* Submitting is reachable from Running: the scheduler pipelines,
              * claiming the next packet while the previous one is in flight. */
-            return (NewState == Dxgmms2EngineCompleting || NewState == Dxgmms2EnginePreempting || NewState == Dxgmms2EngineSubmitting || NewState == Dxgmms2EngineIdle || NewState == Dxgmms2EngineError);
+            return (NewState == Dxgmms2EngineCompleting || NewState == Dxgmms2EnginePreempting || NewState == Dxgmms2EngineSubmitting || NewState == Dxgmms2EngineIdle || NewState == Dxgmms2EngineSuspended || NewState == Dxgmms2EngineError);
         case Dxgmms2EnginePreempting:
             return (NewState == Dxgmms2EnginePreempted || NewState == Dxgmms2EngineRunning || NewState == Dxgmms2EngineError);
         case Dxgmms2EnginePreempted:
@@ -1110,6 +1129,8 @@ Dxgmms2SchedCoreSetEngineState(
         return STATUS_INVALID_DEVICE_STATE;
     if (!Dxgmms2SchedCoreIsValidTransition(Engine->State, NewState))
         return STATUS_INVALID_DEVICE_STATE;
+    if (NewState == Dxgmms2EngineSuspended && (Engine->State == Dxgmms2EngineIdle || Engine->State == Dxgmms2EngineRunning) && !Dxgmms2SchedCoreIsQuiet(Core, Engine))
+        return STATUS_DEVICE_BUSY;
     if (NewState == Dxgmms2EngineIdle || NewState == Dxgmms2EngineResetComplete)
     {
         Engine->PriorityReplay = FALSE;

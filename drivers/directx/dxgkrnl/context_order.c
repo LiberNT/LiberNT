@@ -401,6 +401,25 @@ VOID DxgkContextOrderWakeDevice(_Inout_ PDXGKRNL_DEVICE Device)
     ExReleaseFastMutex(&Device->DeviceMutex);
 }
 
+VOID DxgkContextOrderKickAdapter(_Inout_ PDXGKRNL_ADAPTER Adapter)
+{
+    PLIST_ENTRY DeviceEntry, Entry;
+
+    PAGED_CODE();
+    ASSERT(Adapter != NULL);
+    (VOID)KeWaitForSingleObject(&Adapter->AdapterMutex, Executive, KernelMode, FALSE, NULL);
+    for (DeviceEntry = Adapter->DeviceListHead.Flink; DeviceEntry != &Adapter->DeviceListHead; DeviceEntry = DeviceEntry->Flink)
+    {
+        PDXGKRNL_DEVICE Device = CONTAINING_RECORD(DeviceEntry, DXGKRNL_DEVICE, DeviceListEntry);
+
+        ExAcquireFastMutex(&Device->DeviceMutex);
+        for (Entry = Device->ContextListHead.Flink; Entry != &Device->ContextListHead; Entry = Entry->Flink)
+            DxgkContextOrderScheduleReferenced(CONTAINING_RECORD(Entry, DXGKRNL_CONTEXT, ContextListEntry));
+        ExReleaseFastMutex(&Device->DeviceMutex);
+    }
+    KeReleaseMutex(&Adapter->AdapterMutex, FALSE);
+}
+
 static VOID NTAPI DxgkpContextOrderDeviceWakeWorker(_In_ PVOID Parameter)
 {
     PDXGKRNL_DEVICE Device = Parameter;

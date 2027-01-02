@@ -421,6 +421,7 @@ typedef struct _VIDSCH_CONTEXT
     /* Serializes submit admission against suspend, reset, and teardown. */
     FAST_MUTEX                  LifecycleMutex;
     volatile LONG               LifecycleState;
+    volatile LONG               RenderingHeld;
 
     /* Typed DpiGet/SetSchedulerCallbackState bit-mask contract. */
     volatile LONG               CallbackState;
@@ -730,6 +731,15 @@ NTSTATUS
 VidSchResumeScheduler(
     _In_ struct _DXGKRNL_ADAPTER *Adapter);
 
+NTSTATUS
+VidSchHoldRendering(
+    _In_ struct _DXGKRNL_ADAPTER *Adapter,
+    _In_ ULONG                    TimeoutMs);
+
+VOID
+VidSchReleaseRendering(
+    _In_ struct _DXGKRNL_ADAPTER *Adapter);
+
 VOID
 VidSchKickEngines(
     _In_ struct _DXGKRNL_ADAPTER *Adapter);
@@ -807,6 +817,7 @@ NTSTATUS DxgkContextOrderCheckRoom(_Inout_ PDXGKRNL_CONTEXT Context, _In_ DXGK_C
 NTSTATUS DxgkContextOrderWaitForRoom(_Inout_ PDXGKRNL_CONTEXT Context, _In_ DXGK_CONTEXT_ORDER_ROOM Room, _In_ ULONGLONG Deadline);
 NTSTATUS DxgkContextOrderHoldSubmission(_In_ PDXGKRNL_ADAPTER Adapter, _Inout_ PDXGKRNL_CONTEXT Context, _In_ NTSTATUS SubmitStatus, _Inout_ PBOOLEAN TransactionHeld);
 VOID DxgkContextOrderKickContext(_Inout_ PDXGKRNL_CONTEXT Context);
+VOID DxgkContextOrderKickAdapter(_Inout_ PDXGKRNL_ADAPTER Adapter);
 VOID DxgkContextOrderScheduleReferenced(_Inout_ PDXGKRNL_CONTEXT Context);
 VOID DxgkContextOrderCommitPacket(_Inout_ PVIDSCH_DMA_PACKET Packet, _In_ NTSTATUS SubmissionStatus);
 VOID DxgkContextOrderCompletePacket(_Inout_ PVIDSCH_DMA_PACKET Packet, _In_ NTSTATUS CompletionStatus);
