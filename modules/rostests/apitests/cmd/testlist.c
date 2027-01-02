@@ -21,6 +21,7 @@ extern void func_exit(void);
 extern void func_exitcode(void);
 extern void func_fc(void);
 extern void func_helpcmd(void);
+extern void func_helpkeyword(void);
 extern void func_helpswitch(void);
 extern void func_longcommand(void);
 extern void func_mklink(void);
@@ -70,6 +71,7 @@ const struct test winetest_testlist[] =
     { "exitcode", func_exitcode },
     { "fc", func_fc },
     { "helpcmd", func_helpcmd },
+    { "helpkeyword", func_helpkeyword },
     { "helpswitch", func_helpswitch },
     { "longcommand", func_longcommand },
     { "mklink", func_mklink },

@@ -362,9 +362,10 @@ RETURN_CODE WCMD_clear_screen(void)
 #ifdef __LIBERNT__
   if (WCMD_has_switch(args))
       return WCMD_syntax_error();
-#endif
+#else
   if (*quals)
       return errorlevel = ERROR_INVALID_FUNCTION;
+#endif
   if (GetConsoleScreenBufferInfo(hStdOut, &consoleInfo))
   {
       COORD topLeft;

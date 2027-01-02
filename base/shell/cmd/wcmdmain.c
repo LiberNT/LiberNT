@@ -2741,6 +2741,45 @@ static BOOL WCMD_echo_has_help_switch(const WCHAR *args)
     }
 }
 
+static BOOL WCMD_rem_has_help_switch(const WCHAR *args)
+{
+    static const WCHAR separators[] = L" \t,;=";
+    WCHAR *word;
+    BOOL help;
+
+    args += wcsspn(args, separators);
+    word = xstrdupW(args);
+    word[wcscspn(word, separators)] = L'\0';
+    help = WCMD_has_help_switch(word);
+    free(word);
+    return help;
+}
+
+static BOOL WCMD_start_has_help_switch(const WCHAR *args)
+{
+    BOOL title = FALSE;
+
+    for (;;)
+    {
+        args += wcsspn(args, L" \t");
+        if (*args == L'"' && !title)
+        {
+            title = TRUE;
+            args += 1 + wcscspn(args + 1, L"\"");
+            if (*args)
+                ++args;
+        }
+        else if (*args == L'/')
+        {
+            if (args[1] == L'?')
+                return TRUE;
+            args += 1 + wcscspn(args + 1, L" \t/");
+        }
+        else
+            return FALSE;
+    }
+}
+
 static BOOL WCMD_is_bad_color(const WCHAR *args)
 {
     size_t digits = wcsspn(args, L"0123456789abcdefABCDEF");
@@ -2754,16 +2793,47 @@ static BOOL WCMD_is_help_request(int cmd_index, const WCHAR *args)
     {
     case WCMD_ECHO:
         return WCMD_echo_has_help_switch(args);
+    case WCMD_SET:
+        return *args == L'/' && WCMD_has_help_switch(args);
+    case WCMD_REM:
+        return WCMD_rem_has_help_switch(args);
+    case WCMD_START:
+        return WCMD_start_has_help_switch(args);
+    case WCMD_FOR:
+    case WCMD_IF:
+        return args[0] == L'/' && args[1] == L'?';
+    case WCMD_ASSOC:
     case WCMD_BREAK:
+    case WCMD_CALL:
+    case WCMD_CD:
+    case WCMD_CHDIR:
     case WCMD_CLS:
     case WCMD_COLOR:
+    case WCMD_COPY:
+    case WCMD_DATE:
+    case WCMD_DEL:
+    case WCMD_DIR:
     case WCMD_ENDLOCAL:
+    case WCMD_ERASE:
     case WCMD_EXIT:
+    case WCMD_FTYPE:
+    case WCMD_GOTO:
+    case WCMD_MD:
+    case WCMD_MKDIR:
+    case WCMD_MKLINK:
+    case WCMD_MOVE:
     case WCMD_PATH:
     case WCMD_PAUSE:
+    case WCMD_POPD:
     case WCMD_PROMPT:
+    case WCMD_PUSHD:
+    case WCMD_RD:
+    case WCMD_REN:
+    case WCMD_RENAME:
+    case WCMD_RMDIR:
     case WCMD_SETLOCAL:
     case WCMD_SHIFT:
+    case WCMD_TIME:
     case WCMD_TITLE:
     case WCMD_TYPE:
     case WCMD_VER:
@@ -2789,6 +2859,8 @@ RETURN_CODE WCMD_run_builtin_command(int cmd_index, WCHAR *cmd)
     if (WCMD_is_help_request(cmd_index, parms_start))
     {
         WCMD_output_asis(WCMD_LoadMessage(cmd_index));
+        if (cmd_index == WCMD_FOR || cmd_index == WCMD_IF || cmd_index == WCMD_REM)
+            return NO_ERROR;
         return ERROR_INVALID_FUNCTION;
     }
     if (cmd_index == WCMD_BREAK)
@@ -3111,10 +3183,36 @@ RETURN_CODE WCMD_call_command(WCHAR *command)
  *    Load a string from the resource file, handling any error
  *    Returns string retrieved from resource file
  */
+#ifdef __LIBERNT__
+static BOOL WCMD_load_english_message(UINT id, WCHAR *msg, SIZE_T size)
+{
+    HINSTANCE hinst = GetModuleHandleW(NULL);
+    HRSRC resource = FindResourceExW(hinst, (const WCHAR *)RT_STRING, MAKEINTRESOURCEW((id >> 4) + 1),
+                                     MAKELANGID(LANG_ENGLISH, SUBLANG_ENGLISH_US));
+    const WCHAR *text = resource ? LockResource(LoadResource(hinst, resource)) : NULL;
+    SIZE_T len;
+    UINT i;
+
+    if (!text)
+        return FALSE;
+    for (i = 0; i < (id & 15); ++i)
+        text += *text + 1;
+    len = min(*text, size - 1);
+    memcpy(msg, text + 1, len * sizeof(WCHAR));
+    msg[len] = L'\0';
+    return len != 0;
+}
+
+#endif
 WCHAR *WCMD_LoadMessage(UINT id) {
     static WCHAR msg[2048];
 
+#ifdef __LIBERNT__
+    if (!LoadStringW(GetModuleHandleW(NULL), id, msg, ARRAY_SIZE(msg)) &&
+        !WCMD_load_english_message(id, msg, ARRAY_SIZE(msg))) {
+#else
     if (!LoadStringW(GetModuleHandleW(NULL), id, msg, ARRAY_SIZE(msg))) {
+#endif
        WINE_FIXME("LoadString failed with %ld\n", GetLastError());
        lstrcpyW(msg, L"Failed!");
     }
@@ -3437,6 +3535,16 @@ static void redirection_list_append(CMD_REDIRECTION **redir, CMD_REDIRECTION *la
     }
 }
 
+#ifdef __LIBERNT__
+static BOOL is_help_operand(const WCHAR *command, BOOL allow_suffix)
+{
+    if (wcsncmp(command, L"/?", 2)) return FALSE;
+    command += 2;
+    if (allow_suffix) command += wcscspn(command, L" \t");
+    return !command[wcsspn(command, L" \t")];
+}
+#endif
+
 static BOOL node_builder_parse(struct node_builder *builder, unsigned precedence, CMD_NODE **result)
 {
     CMD_REDIRECTION *redir = NULL;
@@ -3580,11 +3688,19 @@ static BOOL node_builder_parse(struct node_builder *builder, unsigned precedence
                 node_builder_consume(builder);
                 tkn = node_builder_peek_next_token(builder, &pmt);
                 ERROR_IF(tkn != TKN_COMMAND);
+#ifdef __LIBERNT__
+                if (is_help_operand(pmt.command, FALSE))
+#else
                 if (!wcscmp(pmt.command, L"/?"))
+#endif
                 {
                     node_builder_consume(builder);
                     free(pmt.command);
+#ifdef __LIBERNT__
+                    left = node_create_single(command_create(L"if /?", 5), do_echo);
+#else
                     left = node_create_single(command_create(L"help if", 7), do_echo);
+#endif
                     break;
                 }
                 ERROR_IF(!if_condition_parse(pmt.command, &end, &cond));
@@ -3628,11 +3744,19 @@ static BOOL node_builder_parse(struct node_builder *builder, unsigned precedence
                 node_builder_consume(builder);
                 tkn = node_builder_peek_next_token(builder, &pmt);
                 ERROR_IF(tkn != TKN_COMMAND);
+#ifdef __LIBERNT__
+                if (is_help_operand(pmt.command, TRUE))
+#else
                 if (!wcscmp(pmt.command, L"/?"))
+#endif
                 {
                     node_builder_consume(builder);
                     free(pmt.command);
+#ifdef __LIBERNT__
+                    left = node_create_single(command_create(L"for /?", 6), do_echo);
+#else
                     left = node_create_single(command_create(L"help for", 8), do_echo);
+#endif
                     break;
                 }
                 node_builder_consume(builder);

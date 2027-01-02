@@ -1836,7 +1836,7 @@ START_TEST(vercmd)
     }
     ok(Version.Exit == 0, "ver returned %lu\n", Version.Exit);
     ok(!*Version.Err, "ver wrote %s to stderr\n", Version.Err);
-    ok(!strncmp(Version.Out, "\r\nMicrosoft Windows [Version ", 29) && strstr(Version.Out, "]\r\n"),
+    ok(!strncmp(Version.Out, "\r\nMicrosoft Windows [", 21) && strstr(Version.Out, "]\r\n"),
        "Unexpected version format: %s\n", Version.Out);
     ok(*HelpControl.Out, "ver /? printed no help\n");
     ok(!*HelpControl.Err, "ver /? wrote %s to stderr\n", HelpControl.Err);
@@ -1846,6 +1846,7 @@ START_TEST(vercmd)
     ok(SyntaxControl.Exit == 1, "ver /x returned %lu\n", SyntaxControl.Exit);
     if (PRIMARYLANGID(GetUserDefaultUILanguage()) == LANG_ENGLISH)
     {
+        ok(!strncmp(Version.Out, "\r\nMicrosoft Windows [Version ", 29), "ver printed %s\n", Version.Out);
         ok(strstr(HelpControl.Out, "\r\nVER\r\n") || strstr(HelpControl.Out, "VER displays the version"),
            "ver /? printed %s\n", HelpControl.Out);
         ok(!strcmp(SyntaxControl.Err, EnglishSyntax), "ver /x printed %s\n", SyntaxControl.Err);
@@ -2004,6 +2005,11 @@ START_TEST(helpswitch)
         { "////?", FALSE }, { "/x//?", FALSE }, { "/x ///?", TRUE }, { "/\"x y\" /?", TRUE }, { "/x \"/?\"", FALSE },
         { "/,x /?", TRUE }, { "/ x/?", TRUE }, { ". /?", FALSE }
     };
+    static const PCSTR HelpOnly[] =
+    {
+        "assoc", "call", "cd", "chdir", "copy", "date", "del", "dir", "erase", "ftype", "goto", "md", "mkdir", "mklink",
+        "move", "popd", "pushd", "rd", "ren", "rename", "rmdir", "set", "time"
+    };
     static const PCSTR Switches[] =
     {
         "/x", "x/y", "x,/y", "\"/x\"", "x \"/x\"", "x,\"/y\"", "\"/?\" x", "\"/\"x", "\"/"
@@ -2050,6 +2056,25 @@ START_TEST(helpswitch)
         }
     }
 
+    for (i = 0; i < ARRAYSIZE(HelpOnly); ++i)
+    {
+        StringCbPrintfA(Command, sizeof(Command), "%s /?", HelpOnly[i]);
+        if (!RunCmd(Command, NULL, &Help))
+            continue;
+        ok(*Help.Out && !*Help.Err && Help.Exit == 1, "%s printed %s, %s and returned %lu\n", Command, Help.Out, Help.Err,
+           Help.Exit);
+        for (j = 0; j < ARRAYSIZE(Cases); ++j)
+        {
+            if (!Cases[j].Help || (!strcmp(HelpOnly[i], "set") && Cases[j].Operands[0] != '/'))
+                continue;
+            StringCbPrintfA(Command, sizeof(Command), "cmd /d /c exit 7&%s %s&call exit %%^errorlevel%%", HelpOnly[i],
+                            Cases[j].Operands);
+            if (RunCmd(Command, NULL, &Result))
+                ok(!strcmp(Result.Out, Help.Out) && !*Result.Err && Result.Exit == 7, "%s printed %s, %s and returned %lu\n",
+                   Command, Result.Out, Result.Err, Result.Exit);
+        }
+    }
+
     for (j = 0; j < ARRAYSIZE(Cases) + ARRAYSIZE(EchoCases); ++j)
     {
         BOOL Extra = j >= ARRAYSIZE(Cases);
@@ -2074,6 +2099,60 @@ START_TEST(helpswitch)
                             Switch ? Switches[j] : NoSwitches[j - ARRAYSIZE(Switches)]);
             if (RunCmd(Command, NULL, &Result))
                 ok((strcmp(Result.Err, Syntax.Err) == 0) == Switch, "%s printed %s\n", Command, Result.Err);
+        }
+    }
+    CleanupDirs();
+}
+
+START_TEST(helpkeyword)
+{
+    static const struct
+    {
+        PCSTR Topic;
+        DWORD Exit;
+        PCSTR Forms[8];
+        DWORD OtherExit;
+        PCSTR Others[6];
+    } Keywords[] =
+    {
+        { "if /?", 0, { "if/?", "@if /?", "(if /?)", "if /? " }, 1, { "if / ?", "if /x /?", "if \"/?\"", "if /?x", "if /? x" } },
+        { "for /?", 0, { "for/?", "for /?x", "(for /?)", "for /? " }, 1,
+          { "for / ?", "for /x /?", "for \"/?\"", "for /f /?", "for /? x" } },
+        { "rem /?", 0, { "rem/?", "rem x/?", "rem /x/?", "rem /?x", "rem ,/?", "rem ///?" }, 0,
+          { "rem / ?", "rem /x /?", "rem x /?", "rem \"/?\"", "rem //?" } },
+        { "start /?", 1, { "start/?", "start /b /?", "start /b/?", "start \"t\" /?", "start \"t\" /b /?", "start /?x" } },
+    };
+    static CHAR Topics[ARRAYSIZE(Keywords)][FILEOPS_OUTPUT_SIZE];
+    CMD_RESULT Help, Result;
+    CHAR Batch[256];
+    SIZE_T i, j;
+
+    if (!SetupDirs("k"))
+        return;
+
+    for (i = 0; i < ARRAYSIZE(Keywords); ++i)
+    {
+        if (!RunCmd(Keywords[i].Topic, NULL, &Help))
+            continue;
+        ok(*Help.Out && !*Help.Err && Help.Exit == Keywords[i].Exit, "%s printed %s, %s and returned %lu\n",
+           Keywords[i].Topic, Help.Out, Help.Err, Help.Exit);
+        StringCbCopyA(Topics[i], sizeof(Topics[i]), Help.Out);
+        for (j = 0; j < i; ++j)
+            ok(strcmp(Topics[i], Topics[j]) != 0, "%s printed the same as %s\n", Keywords[i].Topic, Keywords[j].Topic);
+
+        for (j = 0; j < ARRAYSIZE(Keywords[i].Forms) && Keywords[i].Forms[j]; ++j)
+        {
+            CheckCmd(Keywords[i].Forms[j], NULL, Help.Out, "", Keywords[i].Exit);
+            StringCbPrintfA(Batch, sizeof(Batch), "@echo off\r\ncmd /d /c exit 7\r\n%s\r\nexit /b %%errorlevel%%\r\n",
+                            Keywords[i].Forms[j]);
+            WriteText("keyword.cmd", Batch);
+            CheckCmd("keyword.cmd", NULL, Help.Out, "", 7);
+        }
+        for (j = 0; j < ARRAYSIZE(Keywords[i].Others) && Keywords[i].Others[j]; ++j)
+        {
+            if (RunCmd(Keywords[i].Others[j], NULL, &Result))
+                ok(!*Result.Out && Result.Exit == Keywords[i].OtherExit, "%s printed %s and returned %lu\n",
+                   Keywords[i].Others[j], Result.Out, Result.Exit);
         }
     }
     CleanupDirs();
