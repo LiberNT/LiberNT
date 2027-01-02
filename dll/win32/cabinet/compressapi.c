@@ -18,6 +18,9 @@
  * Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301, USA
  */
 
+#ifdef __LIBERNT__
+/* Implemented in compression.c */
+#else
 #include <string.h>
 
 #include "windef.h"
@@ -100,3 +103,4 @@ BOOL WINAPI CloseDecompressor( DECOMPRESSOR_HANDLE handle )
     FIXME("stub\n");
     return TRUE;
 }
+#endif /* __LIBERNT__ */

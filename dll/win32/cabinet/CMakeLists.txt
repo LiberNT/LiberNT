@@ -10,8 +10,10 @@ spec2def(cabinet.dll cabinet.spec ADD_IMPORTLIB)
 list(APPEND SOURCE
     cabinet_main.c
     compressapi.c
+    compression.c
     fci.c
-    fdi.c)
+    fdi.c
+    xpress.c)
 
 add_library(cabinet MODULE
     ${SOURCE}
@@ -20,7 +22,7 @@ add_library(cabinet MODULE
     ${CMAKE_CURRENT_BINARY_DIR}/cabinet_stubs.c)
 
 set_module_type(cabinet win32dll)
-target_link_libraries(cabinet wine wine_dll_version zlib)
+target_link_libraries(cabinet wine wine_dll_version zlib wimlib pseh)
 target_compile_definitions(cabinet PRIVATE NO_SHLWAPI_REG)
 add_importlibs(cabinet msvcrt kernel32 ntdll)
 add_pch(cabinet precomp.h SOURCE)
