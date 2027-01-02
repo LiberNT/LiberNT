@@ -414,6 +414,8 @@ START_TEST(StartSearchPrefix)
     }
 
     TestSearchPrefix(Tray, L"WinV", L"winver.exe", FALSE);
+    TestSearchPrefix(Tray, L"Settings", L"SystemSettings.exe", TRUE);
+    TestSearchPrefix(Tray, L"SystemSettings", L"SystemSettings.exe", TRUE);
     TestMissingShortcut(Tray);
 }
 

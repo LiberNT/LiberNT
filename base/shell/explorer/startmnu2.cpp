@@ -2114,6 +2114,7 @@ public:
     VOID BuildResults(LPCWSTR pszQuery)
     {
         int cchQuery = lstrlenW(pszQuery);
+        SM2ITEM *pSettings;
 
         m_Results.SetCount(0);
         for (SIZE_T i = 0; i < m_Flat.GetCount() && m_Results.GetCount() < 100; i++)
@@ -2124,6 +2125,25 @@ public:
             {
                 m_Results.Add(m_Flat[i]);
             }
+        }
+        pSettings = !SHRestricted(REST_NOCONTROLPANEL) ? EzSettingsItem() : NULL;
+        if (pSettings && m_Results.GetCount() < 100 &&
+            (StrStrIW(pSettings->szName, pszQuery) ||
+             StrCmpNIW(PathFindFileNameW(pSettings->szTargetPath), pszQuery, cchQuery) == 0))
+        {
+            BOOL bFound = FALSE;
+
+            for (SIZE_T i = 0; i < m_Results.GetCount(); i++)
+            {
+                if (SM2GetTargetPath(m_Results[i]) &&
+                    !m_Results[i]->szTargetPath.CompareNoCase(pSettings->szTargetPath))
+                {
+                    bFound = TRUE;
+                    break;
+                }
+            }
+            if (!bFound)
+                m_Results.Add(pSettings);
         }
         AddCommandResult(pszQuery);
     }
