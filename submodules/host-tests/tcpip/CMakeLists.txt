@@ -35,6 +35,8 @@ host_c_test(NAME tcpip.loopback_destination SOURCE loopback-destination.c COMPON
 
 host_c_test(NAME tcpip.connect_timeout SOURCE connect-timeout.c COMPONENT ip)
 
+host_c_test(NAME tcpip.connect_source SOURCE connect-source.c COMPONENT ip)
+
 host_c_test(NAME tcpip.packet SOURCE ipv4/packet.c COMPONENT ip SOURCES "${tcpip}/ip/packet.c"
     "${tcpip}/ip/ipv4/fragment.c" "${tcpip}/ip/ipv4/input.c" "${tcpip}/ip/ipv4/output.c" ${sums})
 
