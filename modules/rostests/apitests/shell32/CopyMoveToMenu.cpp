@@ -502,29 +502,65 @@ static void TestDialog(void)
         SHDeleteValueW(HKEY_CURRENT_USER, LAST_FOLDER, L"LastFolder");
 }
 
+static PCWSTR CreateFolders(PCWSTR const *Folders, UINT Count)
+{
+    for (UINT i = 0; i < Count; ++i)
+    {
+        if (CreateDirectoryW(Folders[i], NULL))
+            continue;
+
+        DWORD Error = GetLastError();
+        PCWSTR Failed = Folders[i];
+        while (i)
+        {
+            PCWSTR Folder = Folders[--i];
+            BOOL Removed = RemoveDirectoryW(Folder);
+            ok(Removed, "%S: error %lu\n", Folder, GetLastError());
+        }
+        SetLastError(Error);
+        return Failed;
+    }
+    return NULL;
+}
+
+static void TestFolderCleanup(void)
+{
+    WCHAR Scratch[MAX_PATH], Child[MAX_PATH];
+    PCWSTR const Folders[] = { Scratch, Child, To };
+    PCWSTR Failed;
+    DWORD Error;
+
+    PathCombineW(Scratch, Root, L"scratch");
+    PathCombineW(Child, Scratch, L"child");
+    Failed = CreateFolders(Folders, _countof(Folders));
+    Error = GetLastError();
+    ok(Failed == To && Error == ERROR_ALREADY_EXISTS, "failed at %S, error %lu\n", Failed ? Failed : L"(none)", Error);
+    ok(GetFileAttributesW(Scratch) == INVALID_FILE_ATTRIBUTES, "left %S behind\n", Scratch);
+    ok(PathIsDirectoryW(To), "removed %S\n", To);
+}
+
 static BOOL MakeFolders(void)
 {
-    PWSTR const Folders[] = { From, To, Other };
+    PCWSTR const Folders[] = { Root, From, To, Other };
     WCHAR Path[MAX_PATH];
-    BOOL Made;
+    PCWSTR Failed;
+    DWORD Error;
 
     /* The shell knows a folder of the profile by another name than its path */
     GetWindowsDirectoryW(Path, _countof(Path));
     PathStripToRootW(Path);
     StringCchPrintfW(Root, _countof(Root), L"%sCopyMoveToMenu%lx", Path, GetCurrentProcessId());
-    Made = CreateDirectoryW(Root, NULL);
-    ok(Made, "%S: error %lu\n", Root, GetLastError());
     PathCombineW(From, Root, L"from");
     PathCombineW(To, Root, L"to");
     PathCombineW(Other, Root, L"other");
-    for (UINT i = 0; i < _countof(Folders) && Made; i++)
-        Made = CreateDirectoryW(Folders[i], NULL);
-    if (Made)
-    {
-        MakeFile(From, L"a.txt");
-        MakeFile(From, L"b.txt");
-    }
-    return Made;
+    Failed = CreateFolders(Folders, _countof(Folders));
+    Error = GetLastError();
+    ok(!Failed, "%S: error %lu\n", Failed ? Failed : Root, Error);
+    if (Failed)
+        return FALSE;
+    MakeFile(From, L"a.txt");
+    MakeFile(From, L"b.txt");
+    return TRUE;
 }
 
 static void RemoveFolders(void)
@@ -557,6 +593,7 @@ START_TEST(CopyMoveToMenu)
     }
     if (MakeFolders())
     {
+        TestFolderCleanup();
         for (UINT Command = 0; Command < 2; Command++)
         {
             TestInitialize(Command);

@@ -373,6 +373,20 @@ static void RunMix(const char *Name, const int *Roles, int Count, LONG SpinCount
     printf("  %-30s %10.1f Mops/s total (%lu waits)\n", Name, Total / Seconds / 1e6, Waits);
 }
 
+static void TestSrwBackoff(void)
+{
+    ULONG Processors = Peb.NumberOfProcessors;
+    ULONG Window = 0;
+
+    Peb.NumberOfProcessors = 1;
+    RtlpSrwCasBackoff(&Window);
+    HOST_CHECK(Window == 0);
+    Peb.NumberOfProcessors = 2;
+    RtlpSrwCasBackoff(&Window);
+    HOST_CHECK(Window == RTLP_SRWLOCK_CAS_WINDOW_FIRST);
+    Peb.NumberOfProcessors = Processors;
+}
+
 static void TestSingleThread(void)
 {
     RTL_CRITICAL_SECTION Lock;
@@ -421,6 +435,7 @@ int main(int argc, char **argv)
 
     setvbuf(stdout, NULL, _IONBF, 0);
     printf("critical section host test (%u CPUs, %.2f s per mix)\n", Peb.NumberOfProcessors, Seconds);
+    TestSrwBackoff();
     TestSingleThread();
     RunMix("4 enter, default spin", Enter4, 4, -1, Seconds);
     RunMix("4 enter, no spin", Enter4, 4, 0, Seconds);

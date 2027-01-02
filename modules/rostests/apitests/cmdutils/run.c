@@ -213,13 +213,11 @@ CheckTool(PCWSTR Tool, const TOOL_TEST *Tests, ULONG Count)
     }
 }
 
-BOOL
-CreateTestFolder(PWSTR Folder)
+static BOOL
+GetLongTempPath(PWSTR Long)
 {
-    WCHAR Temp[MAX_PATH], Long[MAX_PATH];
+    WCHAR Temp[MAX_PATH];
     DWORD Length;
-    int Written;
-    BOOL Created;
 
     Length = GetTempPathW(ARRAYSIZE(Temp), Temp);
     if (!Length || Length >= ARRAYSIZE(Temp))
@@ -227,13 +225,25 @@ CreateTestFolder(PWSTR Folder)
         ok(0, "Invalid temporary path length %lu\n", Length);
         return FALSE;
     }
-    Length = GetLongPathNameW(Temp, Long, ARRAYSIZE(Long));
-    if (!Length || Length >= ARRAYSIZE(Long))
+    Length = GetLongPathNameW(Temp, Long, MAX_PATH);
+    if (!Length || Length >= MAX_PATH)
     {
         ok(0, "Invalid expanded path length %lu\n", Length);
         return FALSE;
     }
-    Written = _snwprintf(Folder, MAX_PATH, L"%lscmdutils%lu", Long, GetCurrentProcessId());
+    return TRUE;
+}
+
+BOOL
+CreateTestFolderWithPrefix(PWSTR Folder, PCWSTR Prefix)
+{
+    WCHAR Long[MAX_PATH];
+    int Written;
+    BOOL Created;
+
+    if (!GetLongTempPath(Long))
+        return FALSE;
+    Written = _snwprintf(Folder, MAX_PATH, L"%ls%ls%lu", Long, Prefix, GetCurrentProcessId());
     if (Written < 0 || Written >= MAX_PATH)
     {
         ok(0, "Test folder path is too long\n");
@@ -244,6 +254,38 @@ CreateTestFolder(PWSTR Folder)
     Created = CreateDirectoryW(Folder, NULL);
     ok(Created, "cannot create '%ls': %lu\n", Folder, GetLastError());
     return Created;
+}
+
+BOOL
+CreateShortTestFolder(PWSTR Folder)
+{
+    WCHAR Long[MAX_PATH];
+    int Written;
+    BOOL Created;
+
+    if (!GetLongTempPath(Long))
+        return FALSE;
+    if (Long[1] != L':' || Long[2] != L'\\')
+    {
+        ok(0, "Temporary path '%ls' has no volume root\n", Long);
+        return FALSE;
+    }
+    Written = _snwprintf(Folder, MAX_PATH, L"%lc%lc\\t%lu", Long[0], Long[1], GetCurrentProcessId());
+    if (Written < 0 || Written >= MAX_PATH)
+    {
+        ok(0, "Short test folder path is too long\n");
+        return FALSE;
+    }
+
+    Created = CreateDirectoryW(Folder, NULL);
+    ok(Created, "cannot create '%ls': %lu\n", Folder, GetLastError());
+    return Created;
+}
+
+BOOL
+CreateTestFolder(PWSTR Folder)
+{
+    return CreateTestFolderWithPrefix(Folder, L"cmdutils");
 }
 
 VOID
@@ -294,11 +336,20 @@ DeleteTestFolder(PCWSTR Folder)
     ok(RemoveDirectoryW(Folder), "cannot delete '%ls': %lu\n", Folder, GetLastError());
 }
 
-VOID
-EnterTestFolder(PCWSTR Folder)
+BOOL
+TryEnterTestFolder(PCWSTR Folder)
 {
     GetCurrentDirectoryW(ARRAYSIZE(Previous), Previous);
-    ok(SetCurrentDirectoryW(Folder), "cannot enter '%ls': %lu\n", Folder, GetLastError());
+    return SetCurrentDirectoryW(Folder) != FALSE;
+}
+
+BOOL
+EnterTestFolder(PCWSTR Folder)
+{
+    BOOL Entered = TryEnterTestFolder(Folder);
+
+    ok(Entered, "cannot enter '%ls': %lu\n", Folder, GetLastError());
+    return Entered;
 }
 
 VOID

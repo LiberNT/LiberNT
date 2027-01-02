@@ -1028,7 +1028,9 @@ W32kActivateInputLocked(
     {
         /* Also for a window that becomes active in the background */
         W32kNotifyWinEvent(EVENT_SYSTEM_FOREGROUND, Window, OBJID_WINDOW, 0);
-        if (W32kWindowAlive(Window) && Window == W32kGetForegroundWindow() && W32kIsTaskWindow(Window))
+        /* A hidden window is reported when it is shown, after its creation */
+        if (W32kWindowAlive(Window) && Window == W32kGetForegroundWindow() && (Window->Style & WS_VISIBLE) &&
+            W32kIsTaskWindow(Window))
             W32kShellNotifyActivated(Window);
     }
 
@@ -2073,7 +2075,10 @@ W32kReleaseWindowInput(
     if ((PW32K_WINDOW)Input->Active == Window)
         W32kSetQueueWindow(&Input->Active, NULL);
     if ((PW32K_WINDOW)Input->Focus == Window)
+    {
         W32kSetQueueWindow(&Input->Focus, NULL);
+        W32kRetargetKeys(Input);
+    }
     if ((PW32K_WINDOW)Input->Capture == Window)
         W32kSetQueueWindow(&Input->Capture, NULL);
     if ((PW32K_WINDOW)Input->MenuOwner == Window)

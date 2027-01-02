@@ -137,6 +137,14 @@ struct recordset
     VARIANT_BOOL       is_bof;
     VARIANT_BOOL       is_eof;
     ADO_LONGPTR        max_records;
+#ifdef __LIBERNT__
+    LONG               page_size;
+    BOOL               local_rows;
+    MarshalOptionsEnum marshal_options;
+    VARIANT_BOOL       stay_in_sync;
+    BSTR               data_member;
+    PositionEnum_Param add_origin;
+#endif
 
     struct rb_tree     hacc_cache;
 
@@ -165,11 +173,22 @@ static inline BOOL cache_is_empty( struct recordset *recordset )
     return !recordset->cache.fetched;
 }
 
+#ifdef __LIBERNT__
+static BOOL current_row_deleted( const struct recordset *recordset )
+{
+    return recordset->local_rows && recordset->current_row &&
+            client_cursor_row_deleted( recordset->row_set, recordset->current_row );
+}
+#endif
+
 static HRESULT update_current_row( struct recordset *recordset )
 {
     VARIANT missing;
 
     if ( !recordset->current_row ) return S_OK;
+#ifdef __LIBERNT__
+    if (current_row_deleted( recordset )) return S_OK;
+#endif
 
     V_VT( &missing ) = VT_ERROR;
     V_ERROR( &missing ) = DISP_E_PARAMNOTFOUND;
@@ -291,6 +310,162 @@ static void release_bookmark_data( VARIANT *bookmark )
         SafeArrayUnlock(V_ARRAY(bookmark));
 }
 
+#ifdef __LIBERNT__
+static void set_cache_boundary( struct recordset *recordset, BOOL at_end )
+{
+    VariantClear( &recordset->bookmark );
+    V_VT( &recordset->bookmark ) = VT_R8;
+    V_R8( &recordset->bookmark ) = at_end ? INFINITY : -INFINITY;
+}
+
+static HRESULT cache_fetch( struct recordset *recordset, BOOL forward, DBROWOFFSET initial_offset )
+{
+    int dir = forward ? 1 : -1;
+    DBROWOFFSET off;
+    LONG fetch = 0;
+    HRESULT hr;
+
+    hr = update_current_row( recordset );
+    if (FAILED(hr)) return hr;
+
+    if (!recordset->cache.dir)
+    {
+        off = initial_offset;
+        fetch = dir * recordset->cache.size;
+    }
+    else if (recordset->cache.dir == dir)
+    {
+        if (recordset->cache.pos + 1 > recordset->cache.fetched)
+        {
+            off = 0;
+            if (recordset->bookmark_hacc) off += dir;
+            fetch = dir * recordset->cache.size;
+        }
+    }
+    else
+    {
+        if (recordset->cache.pos -1 <= 0)
+        {
+            off = dir * recordset->cache.fetched;
+            fetch = dir * recordset->cache.size;
+        }
+    }
+
+    if (fetch)
+    {
+        DBCOUNTITEM count;
+        BOOL deleted = current_row_deleted( recordset );
+        VARIANT_BOOL b;
+        HROW row = 0;
+
+        if (!cache_is_empty( recordset ) &&
+                SUCCEEDED(_Recordset_Supports(&recordset->Recordset_iface, adHoldRecords, &b)) && b &&
+                SUCCEEDED(IRowset_AddRefRows(recordset->row_set, 1, &recordset->current_row, NULL, NULL)))
+        {
+            row = recordset->current_row;
+        }
+        cache_release( recordset );
+        recordset->current_row = row;
+
+        if (recordset->bookmark_hacc)
+        {
+            const BYTE *data;
+            DBBKMARK len;
+            int int_buf;
+
+            hr = get_bookmark_data(&recordset->bookmark, &data, &len, &int_buf);
+            if (FAILED(hr)) return hr;
+            if (!forward && len == 1 && *data == DBBMK_FIRST) off -= 2;
+            else if (forward && len == 1 && *data == DBBMK_LAST) off += 2;
+
+            if (!data)
+            {
+                hr = IRowset_GetNextRows(recordset->row_set, 0, off, fetch, &count, &recordset->cache.rows);
+            }
+            else
+            {
+                hr = IRowsetLocate_GetRowsAt(recordset->rowset_locate, 0, 0, len, data,
+                        off, fetch, &count, &recordset->cache.rows);
+            }
+            release_bookmark_data(&recordset->bookmark);
+
+            if (hr == DB_E_BADSTARTPOSITION)
+            {
+                count = 0;
+                hr = S_OK;
+                set_cache_boundary( recordset, forward );
+            }
+            else if (hr == DB_S_ENDOFROWSET)
+            {
+                set_cache_boundary( recordset, forward );
+            }
+            else if (SUCCEEDED(hr))
+            {
+                VARIANT tmp;
+
+                hr = get_bookmark(recordset, recordset->cache.rows[count - 1], &tmp);
+                if (FAILED(hr))
+                {
+                    cache_release( recordset );
+                    recordset->current_row = row;
+                    return hr;
+                }
+
+                VariantClear(&recordset->bookmark);
+                recordset->bookmark = tmp;
+            }
+        }
+        else
+        {
+            hr = IRowset_GetNextRows(recordset->row_set, 0, off, fetch, &count, &recordset->cache.rows);
+        }
+        if (FAILED(hr)) return hr;
+
+        if (recordset->current_row)
+        {
+            IRowset_ReleaseRows(recordset->row_set, 1, &recordset->current_row, NULL, NULL, NULL);
+            recordset->current_row = 0;
+        }
+
+        if (!count)
+        {
+            if (!recordset->is_eof && forward)
+            {
+                recordset->is_eof = VARIANT_TRUE;
+                if (!row && !deleted) recordset->is_bof = VARIANT_TRUE;
+                return S_OK;
+            }
+            if (!recordset->is_bof && !forward)
+            {
+                recordset->is_bof = VARIANT_TRUE;
+                return S_OK;
+            }
+            return MAKE_ADO_HRESULT(adErrNoCurrentRecord);
+        }
+
+
+        recordset->cache.pos = 0;
+        recordset->cache.fetched = count;
+        recordset->cache.dir = dir;
+    }
+
+    recordset->is_bof = recordset->is_eof = VARIANT_FALSE;
+    if (dir == recordset->cache.dir)
+        recordset->current_row = recordset->cache.rows[recordset->cache.pos++];
+    else
+    {
+        recordset->cache.pos--;
+        recordset->current_row = recordset->cache.rows[recordset->cache.pos - 1];
+    }
+    return S_OK;
+}
+
+static HRESULT cache_get( struct recordset *recordset, BOOL forward )
+{
+    return cache_fetch( recordset, forward, 0 );
+}
+
+#else
 static HRESULT cache_get( struct recordset *recordset, BOOL forward )
 {
     int dir = forward ? 1 : -1;
@@ -429,6 +604,8 @@ static HRESULT cache_get( struct recordset *recordset, BOOL forward )
     return S_OK;
 }
 
+#endif
+
 static ULONG WINAPI field_AddRef( Field *iface )
 {
     struct field *field = impl_from_Field( iface );
@@ -514,6 +691,9 @@ static HRESULT WINAPI field_GetIDsOfNames( Field *iface, REFIID riid, LPOLESTR *
 static HRESULT WINAPI field_Invoke( Field *iface, DISPID member, REFIID riid, LCID lcid, WORD flags,
                                     DISPPARAMS *params, VARIANT *result, EXCEPINFO *excep_info, UINT *arg_err )
 {
+#ifdef __LIBERNT__
+    enum { DISPID_FIELD_DEFINED_SIZE = 0x44f };
+#endif
     struct field *field = impl_from_Field( iface );
     HRESULT hr;
     ITypeInfo *typeinfo;
@@ -529,6 +709,11 @@ static HRESULT WINAPI field_Invoke( Field *iface, DISPID member, REFIID riid, LC
         ITypeInfo_Release(typeinfo);
     }
 
+#ifdef __LIBERNT__
+    if (SUCCEEDED(hr) && member == DISPID_FIELD_DEFINED_SIZE &&
+            (flags & DISPATCH_PROPERTYGET) && result && V_VT(result) == VT_I8)
+        hr = VariantChangeType(result, result, 0, VT_I4);
+#endif
     return hr;
 }
 
@@ -668,6 +853,9 @@ static HRESULT WINAPI field_put_Value( Field *iface, VARIANT val )
         DBLENGTH len;
     } buf;
     HRESULT hr;
+#ifdef __LIBERNT__
+    BOOL track_edit;
+#endif
 
     TRACE( "%p, %s\n", field, debugstr_variant(&val) );
 
@@ -724,12 +912,34 @@ static HRESULT WINAPI field_put_Value( Field *iface, VARIANT val )
         }
     }
 
+#ifdef __LIBERNT__
+    track_edit = recordset->local_rows && recordset->lock_type == adLockOptimistic &&
+            recordset->editmode != adEditAdd;
+    if (track_edit)
+    {
+        hr = client_cursor_begin_edit( recordset->row_set, recordset->current_row );
+        if (FAILED(hr)) return hr;
+    }
+#endif
     memset(&buf, 0, sizeof(buf));
     buf.val = val;
     hr = IRowsetChange_SetData(recordset->rowset_change, recordset->current_row, field->hacc_put, &buf);
+#ifdef __LIBERNT__
+    if (track_edit)
+    {
+        if (SUCCEEDED(hr) && (buf.status == DBSTATUS_S_OK || buf.status == DBSTATUS_S_ISNULL))
+            recordset->editmode = adEditInProgress;
+        else if (recordset->editmode == adEditNone) client_cursor_finish_edit( recordset->row_set, TRUE );
+    }
+#endif
     if (FAILED(hr)) return hr;
+#ifdef __LIBERNT__
+    if (recordset->local_rows && buf.status == DBSTATUS_S_ISNULL) return S_OK;
+    return buf.status == DBSTATUS_S_OK ? S_OK : E_FAIL;
+#else
     if (buf.status != DBSTATUS_S_OK) return E_FAIL;
     return S_OK;
+#endif
 }
 
 static HRESULT WINAPI field_get_Precision( Field *iface, unsigned char *precision )
@@ -1536,6 +1746,9 @@ static HRESULT map_index( struct fields *fields, VARIANT *index, ULONG *ret )
         return MAKE_ADO_HRESULT(adErrItemNotFound);
     }
 
+#ifdef __LIBERNT__
+    if (!V_BSTR(index)) return MAKE_ADO_HRESULT( adErrItemNotFound );
+#endif
     hash = get_hash( V_BSTR(index) );
     for (i = 0; i < fields->count; i++)
     {
@@ -1577,7 +1790,11 @@ static HRESULT WINAPI fields__Append( Fields *iface, BSTR name, DataTypeEnum typ
     if ((hr = init_fields( fields )) != S_OK) return hr;
 
     memset( &colinfo, 0, sizeof(colinfo) );
+#ifdef __LIBERNT__
+    colinfo.iOrdinal = fields->count ? fields->field[fields->count - 1]->ordinal + 1 : 1;
+#else
     colinfo.iOrdinal = fields->count ? (*fields->field)[fields->count - 1].ordinal + 1 : 1;
+#endif
     colinfo.pwszName = name;
     colinfo.wType = type;
     colinfo.ulColumnSize = size;
@@ -1716,6 +1933,11 @@ static void close_recordset( struct recordset *recordset )
 
     cache_release( recordset );
     recordset->is_bof = recordset->is_eof = VARIANT_FALSE;
+#ifdef __LIBERNT__
+    recordset->local_rows = FALSE;
+    recordset->add_origin = 0;
+    recordset->editmode = adEditNone;
+#endif
 
     rb_destroy( &recordset->hacc_cache, free_hacc, recordset );
 
@@ -1799,6 +2021,9 @@ static ULONG WINAPI recordset_Release( _Recordset *iface )
         TRACE( "destroying %p\n", recordset );
         close_recordset( recordset );
         if (recordset->active_connection) _Connection_Release( recordset->active_connection );
+#ifdef __LIBERNT__
+        SysFreeString( recordset->data_member );
+#endif
         free( recordset->fields.field );
         free( recordset->cache.rows );
         free( recordset );
@@ -1879,6 +2104,11 @@ static HRESULT WINAPI recordset_GetIDsOfNames( _Recordset *iface, REFIID riid, L
 static HRESULT WINAPI recordset_Invoke( _Recordset *iface, DISPID member, REFIID riid, LCID lcid, WORD flags,
                                          DISPPARAMS *params, VARIANT *result, EXCEPINFO *excep_info, UINT *arg_err )
 {
+#ifdef __LIBERNT__
+    enum { DISPID_RECORDSET_ABSOLUTE_POSITION = 0x3e8, DISPID_RECORDSET_MAX_RECORDS = 0x3f1,
+           DISPID_RECORDSET_RECORD_COUNT = 0x3f2, DISPID_RECORDSET_ABSOLUTE_PAGE = 0x417,
+           DISPID_RECORDSET_PAGE_COUNT = 0x41a };
+#endif
     struct recordset *recordset = impl_from_Recordset( iface );
     HRESULT hr;
     ITypeInfo *typeinfo;
@@ -1894,6 +2124,23 @@ static HRESULT WINAPI recordset_Invoke( _Recordset *iface, DISPID member, REFIID
         ITypeInfo_Release(typeinfo);
     }
 
+#ifdef __LIBERNT__
+    if (SUCCEEDED(hr) && (flags & DISPATCH_PROPERTYGET) && result && V_VT(result) == VT_I8 &&
+        (LONG)V_I8(result) == V_I8(result))
+    {
+        switch (member)
+        {
+        case DISPID_RECORDSET_ABSOLUTE_POSITION:
+        case DISPID_RECORDSET_ABSOLUTE_PAGE:
+        case DISPID_RECORDSET_MAX_RECORDS:
+        case DISPID_RECORDSET_RECORD_COUNT:
+        case DISPID_RECORDSET_PAGE_COUNT:
+            return VariantChangeType(result, result, 0, VT_I4);
+        default:
+            break;
+        }
+    }
+#endif
     return hr;
 }
 
@@ -1903,16 +2150,123 @@ static HRESULT WINAPI recordset_get_Properties( _Recordset *iface, Properties **
     return E_NOTIMPL;
 }
 
+#ifdef __LIBERNT__
+static IRowsetExactScroll *get_exact_scroll( struct recordset *recordset )
+{
+    if (!recordset->rowset_es)
+    {
+        HRESULT hr = IUnknown_QueryInterface( recordset->row_set, &IID_IRowsetExactScroll,
+                (void **)&recordset->rowset_es );
+        if (FAILED(hr) || !recordset->rowset_es)
+            recordset->rowset_es = NO_INTERFACE;
+    }
+    return recordset->rowset_es == NO_INTERFACE ? NULL : recordset->rowset_es;
+}
+#endif
+
 static HRESULT WINAPI recordset_get_AbsolutePosition( _Recordset *iface, PositionEnum_Param *pos )
 {
+#ifdef __LIBERNT__
+    struct recordset *recordset = impl_from_Recordset( iface );
+    IRowsetExactScroll *scroll;
+    VARIANT bookmark;
+    const BYTE *data;
+    DBBKMARK len;
+    DBCOUNTITEM ordinal;
+    int buffer;
+    HRESULT hr;
+
+    TRACE( "%p, %p\n", recordset, pos );
+
+    if (!pos) return MAKE_ADO_HRESULT( adErrInvalidArgument );
+    if (recordset->state == adStateClosed) return MAKE_ADO_HRESULT( adErrObjectClosed );
+
+    *pos = adPosUnknown;
+    if (recordset->cursor_location != adUseClient && recordset->cursor_type == adOpenForwardOnly)
+        return S_OK;
+    if (!recordset->is_eof && !recordset->is_bof && !recordset->current_row)
+    {
+        hr = cache_get( recordset, TRUE );
+        if (FAILED(hr)) return hr;
+    }
+    if (!recordset->current_row)
+    {
+        if (recordset->is_bof && !recordset->is_eof) *pos = adPosBOF;
+        else if (recordset->is_eof && !recordset->is_bof) *pos = adPosEOF;
+        return S_OK;
+    }
+
+    if (!recordset->bookmark_hacc) return S_OK;
+    scroll = get_exact_scroll( recordset );
+    if (!scroll) return S_OK;
+    VariantInit( &bookmark );
+    hr = get_bookmark( recordset, recordset->current_row, &bookmark );
+    if (FAILED(hr)) return hr;
+    hr = get_bookmark_data( &bookmark, &data, &len, &buffer );
+    if (SUCCEEDED(hr))
+    {
+        hr = IRowsetExactScroll_GetExactPosition( scroll, 0, len, data, &ordinal, NULL );
+        release_bookmark_data( &bookmark );
+        if (hr == S_OK && ordinal && ordinal <= (DBCOUNTITEM)MAXLONG_PTR) *pos = ordinal;
+    }
+    VariantClear( &bookmark );
+    return hr;
+#else
     FIXME( "%p, %p\n", iface, pos );
     return E_NOTIMPL;
+#endif
 }
+
+#ifdef __LIBERNT__
+static HRESULT get_seek_row_count( struct recordset *recordset, PositionEnum_Param requested, DBCOUNTITEM *rows )
+{
+    IRowsetExactScroll *scroll;
+    HRESULT hr;
+
+    if (recordset->state == adStateClosed) return MAKE_ADO_HRESULT( adErrObjectClosed );
+    if (requested < 1) return MAKE_ADO_HRESULT( adErrInvalidArgument );
+    if (!recordset->bookmark_hacc) return MAKE_ADO_HRESULT( adErrFeatureNotAvailable );
+    scroll = get_exact_scroll( recordset );
+    if (!scroll) return MAKE_ADO_HRESULT( adErrFeatureNotAvailable );
+
+    hr = IRowsetExactScroll_GetExactPosition( scroll, 0, 0, NULL, NULL, rows );
+    if (FAILED(hr)) return hr;
+    if (hr != S_OK) return MAKE_ADO_HRESULT( adErrFeatureNotAvailable );
+    if (!*rows) return MAKE_ADO_HRESULT( adErrNoCurrentRecord );
+    return S_OK;
+}
+
+static HRESULT seek_recordset( struct recordset *recordset, DBROWOFFSET offset, BOOL past_end )
+{
+    HRESULT hr = update_current_row( recordset );
+    if (FAILED(hr)) return hr;
+
+    cache_release( recordset );
+    set_cache_boundary( recordset, past_end );
+    recordset->is_bof = VARIANT_FALSE;
+    recordset->is_eof = past_end ? VARIANT_TRUE : VARIANT_FALSE;
+    if (past_end) return S_OK;
+    return cache_fetch( recordset, TRUE, offset );
+}
+#endif
 
 static HRESULT WINAPI recordset_put_AbsolutePosition( _Recordset *iface, PositionEnum_Param pos )
 {
+#ifdef __LIBERNT__
+    struct recordset *recordset = impl_from_Recordset( iface );
+    DBCOUNTITEM rows;
+    HRESULT hr;
+
+    TRACE( "%p, %Id\n", recordset, pos );
+
+    hr = get_seek_row_count( recordset, pos, &rows );
+    if (FAILED(hr)) return hr;
+    if ((DBCOUNTITEM)pos > rows) return seek_recordset( recordset, 0, TRUE );
+    return seek_recordset( recordset, pos - 1, FALSE );
+#else
     FIXME( "%p, %Id\n", iface, pos );
     return E_NOTIMPL;
+#endif
 }
 
 static HRESULT WINAPI recordset_putref_ActiveConnection( _Recordset *iface, IDispatch *connection )
@@ -2134,9 +2488,23 @@ static HRESULT WINAPI recordset_get_CursorType( _Recordset *iface, CursorTypeEnu
 
     TRACE( "%p, %p\n", iface, cursor_type );
 
+#ifdef __LIBERNT__
+    if (recordset->state == adStateOpen && recordset->cursor_location == adUseClient)
+    {
+        *cursor_type = adOpenStatic;
+        return S_OK;
+    }
+#endif
     *cursor_type = recordset->cursor_type;
     return S_OK;
 }
+
+#ifdef __LIBERNT__
+static BOOL is_valid_cursor_type(CursorTypeEnum cursor_type)
+{
+    return cursor_type >= adOpenForwardOnly && cursor_type <= adOpenStatic;
+}
+#endif
 
 static HRESULT WINAPI recordset_put_CursorType( _Recordset *iface, CursorTypeEnum cursor_type )
 {
@@ -2144,6 +2512,11 @@ static HRESULT WINAPI recordset_put_CursorType( _Recordset *iface, CursorTypeEnu
 
     TRACE( "%p, %d\n", iface, cursor_type );
 
+#ifdef __LIBERNT__
+    if (recordset->state == adStateOpen) return MAKE_ADO_HRESULT( adErrObjectOpen );
+    if (!is_valid_cursor_type(cursor_type))
+        return MAKE_ADO_HRESULT( adErrInvalidArgument );
+#endif
     recordset->cursor_type = cursor_type;
     return S_OK;
 }
@@ -2218,6 +2591,10 @@ static HRESULT WINAPI recordset_put_MaxRecords( _Recordset *iface, ADO_LONGPTR m
     struct recordset *recordset = impl_from_Recordset( iface );
     TRACE( "%p, %Id\n", iface, max_records );
 
+#ifdef __LIBERNT__
+    if (recordset->state == adStateOpen) return MAKE_ADO_HRESULT( adErrObjectOpen );
+    if (max_records < 0) return MAKE_ADO_HRESULT( adErrInvalidArgument );
+#endif
     recordset->max_records = max_records;
     return S_OK;
 }
@@ -2225,6 +2602,9 @@ static HRESULT WINAPI recordset_put_MaxRecords( _Recordset *iface, ADO_LONGPTR m
 static HRESULT WINAPI recordset_get_RecordCount( _Recordset *iface, ADO_LONGPTR *count )
 {
     struct recordset *recordset = impl_from_Recordset( iface );
+#ifdef __LIBERNT__
+    IRowsetExactScroll *scroll;
+#endif
     DBCOUNTITEM rows;
     HRESULT hr;
 
@@ -2234,6 +2614,12 @@ static HRESULT WINAPI recordset_get_RecordCount( _Recordset *iface, ADO_LONGPTR 
 
     if (recordset->state == adStateClosed) return MAKE_ADO_HRESULT( adErrObjectClosed );
 
+#ifdef __LIBERNT__
+    scroll = get_exact_scroll( recordset );
+    if (!scroll) return S_OK;
+
+    hr = IRowsetExactScroll_GetExactPosition( scroll, 0, 0, 0, 0, &rows );
+#else
     if (!recordset->rowset_es)
     {
         hr = IUnknown_QueryInterface( recordset->row_set, &IID_IRowsetExactScroll,
@@ -2245,6 +2631,7 @@ static HRESULT WINAPI recordset_get_RecordCount( _Recordset *iface, ADO_LONGPTR 
         return S_OK;
 
     hr = IRowsetExactScroll_GetExactPosition( recordset->rowset_es, 0, 0, 0, 0, &rows );
+#endif
     if (SUCCEEDED(hr))
         *count = rows;
     return S_OK;
@@ -2380,6 +2767,23 @@ static HRESULT get_accessor( struct recordset *recordset, VARIANT *fields, HACCE
     return S_OK;
 }
 
+#ifdef __LIBERNT__
+static void cache_inserted_row( struct recordset *recordset )
+{
+    VARIANT bookmark;
+
+    if (!recordset->bookmark_hacc || !recordset->cache.rows || !recordset->current_row) return;
+
+    VariantInit( &bookmark );
+    if (FAILED(get_bookmark( recordset, recordset->current_row, &bookmark ))) return;
+
+    VariantClear( &recordset->bookmark );
+    recordset->bookmark = bookmark;
+    recordset->cache.rows[0] = recordset->current_row;
+    recordset->cache.pos = recordset->cache.fetched = recordset->cache.dir = 1;
+}
+#endif
+
 static HRESULT WINAPI recordset_AddNew( _Recordset *iface, VARIANT field_list, VARIANT values )
 {
     struct recordset *recordset = impl_from_Recordset( iface );
@@ -2387,6 +2791,9 @@ static HRESULT WINAPI recordset_AddNew( _Recordset *iface, VARIANT field_list, V
     HACCESSOR hacc;
     HRESULT hr;
     void *data;
+#ifdef __LIBERNT__
+    PositionEnum_Param origin = 0;
+#endif
 
     TRACE( "%p, %s, %s\n", recordset, debugstr_variant(&field_list), debugstr_variant(&values) );
 
@@ -2414,6 +2821,17 @@ static HRESULT WINAPI recordset_AddNew( _Recordset *iface, VARIANT field_list, V
 
     hr = update_current_row( recordset );
     if (FAILED(hr)) return hr;
+#ifdef __LIBERNT__
+    if (recordset->local_rows && recordset->lock_type == adLockOptimistic && V_VT(&field_list) == VT_ERROR)
+    {
+        if (current_row_deleted( recordset )) origin = adPosUnknown;
+        else
+        {
+            hr = recordset_get_AbsolutePosition( iface, &origin );
+            if (FAILED(hr)) return hr;
+        }
+    }
+#endif
     cache_release( recordset );
 
     hr = get_accessor( recordset, &field_list, &hacc );
@@ -2433,9 +2851,35 @@ static HRESULT WINAPI recordset_AddNew( _Recordset *iface, VARIANT field_list, V
         return MAKE_ADO_HRESULT( adErrNoCurrentRecord );
     recordset->is_bof = recordset->is_eof = FALSE;
 
+#ifdef __LIBERNT__
+    cache_inserted_row( recordset );
+    recordset->add_origin = origin;
+    recordset->editmode = V_VT(&field_list) == VT_ERROR ? adEditAdd : adEditNone;
+#else
     recordset->editmode = adEditAdd;
+#endif
     return S_OK;
 }
+
+#ifdef __LIBERNT__
+static HRESULT cancel_local_insert( struct recordset *recordset )
+{
+    PositionEnum_Param origin = recordset->add_origin;
+    HRESULT hr;
+
+    hr = client_cursor_discard_last( recordset->row_set, recordset->current_row );
+    if (FAILED(hr)) return hr;
+
+    cache_release( recordset );
+    recordset->add_origin = 0;
+    recordset->editmode = adEditNone;
+    if (origin > 0) return seek_recordset( recordset, origin - 1, FALSE );
+
+    set_cache_boundary( recordset, FALSE );
+    recordset->is_bof = recordset->is_eof = VARIANT_TRUE;
+    return S_OK;
+}
+#endif
 
 static HRESULT WINAPI recordset_CancelUpdate( _Recordset *iface )
 {
@@ -2450,6 +2894,15 @@ static HRESULT WINAPI recordset_CancelUpdate( _Recordset *iface )
 
     if (recordset->state == adStateClosed) return MAKE_ADO_HRESULT( adErrObjectClosed );
     if (!recordset->current_row) return MAKE_ADO_HRESULT( adErrNoCurrentRecord );
+#ifdef __LIBERNT__
+    if (recordset->add_origin) return cancel_local_insert( recordset );
+    if (recordset->local_rows && recordset->editmode == adEditInProgress)
+    {
+        client_cursor_finish_edit( recordset->row_set, FALSE );
+        recordset->editmode = adEditNone;
+        return S_OK;
+    }
+#endif
 
     if (!recordset->rowset_update)
     {
@@ -2495,20 +2948,293 @@ static HRESULT WINAPI recordset_Close( _Recordset *iface )
 
 static HRESULT WINAPI recordset_Delete( _Recordset *iface, AffectEnum affect_records )
 {
+#ifdef __LIBERNT__
+    struct recordset *recordset = impl_from_Recordset( iface );
+    VARIANT bookmark = {0};
+    HROW row;
+    HRESULT hr;
+
+    TRACE( "%p, %u\n", recordset, affect_records );
+
+    if (recordset->state == adStateClosed) return MAKE_ADO_HRESULT( adErrObjectClosed );
+    if (!recordset->local_rows || recordset->lock_type != adLockOptimistic)
+        return E_NOTIMPL;
+    if (affect_records < adAffectCurrent || affect_records > adAffectAllChapters)
+        return MAKE_ADO_HRESULT( adErrInvalidArgument );
+    if (affect_records != adAffectCurrent) return MAKE_ADO_HRESULT( adErrIllegalOperation );
+    if (!recordset->current_row && !recordset->is_bof && !recordset->is_eof)
+    {
+        hr = cache_get( recordset, TRUE );
+        if (FAILED(hr)) return hr;
+    }
+    if (!recordset->current_row) return MAKE_ADO_HRESULT( adErrNoCurrentRecord );
+
+    row = recordset->current_row;
+    hr = get_bookmark( recordset, row, &bookmark );
+    if (SUCCEEDED(hr))
+        hr = client_cursor_delete_row( recordset->row_set, row );
+    if (FAILED(hr))
+    {
+        VariantClear( &bookmark );
+        return hr;
+    }
+
+    cache_release( recordset );
+    recordset->cache.dir = 0;
+    recordset->current_row = row;
+    recordset->editmode = adEditNone;
+    recordset->add_origin = 0;
+    VariantClear( &recordset->bookmark );
+    recordset->bookmark = bookmark;
+    return S_OK;
+#else
     FIXME( "%p, %u\n", iface, affect_records );
     return E_NOTIMPL;
+#endif
 }
+
+#ifdef __LIBERNT__
+enum
+{
+    adGetRowsRest = -1,
+    adBookmarkCurrent = 0,
+    adBookmarkFirst = 1,
+    adBookmarkLast = 2
+};
+
+static BOOL is_missing_argument( const VARIANT *value )
+{
+    return V_VT(value) == VT_ERROR && V_ERROR(value) == DISP_E_PARAMNOTFOUND;
+}
+
+static HRESULT select_recordset_start( _Recordset *iface, VARIANT *start )
+{
+    LONG bookmark;
+
+    if (is_missing_argument( start )) return S_OK;
+    if (V_VT(start) == VT_I2) bookmark = V_I2(start);
+    else if (V_VT(start) == VT_I4) bookmark = V_I4(start);
+    else return recordset_put_Bookmark( iface, *start );
+
+    switch (bookmark)
+    {
+    case adBookmarkCurrent:
+        return S_OK;
+    case adBookmarkFirst:
+        return _Recordset_MoveFirst( iface );
+    case adBookmarkLast:
+        return _Recordset_MoveLast( iface );
+    default:
+        return MAKE_ADO_HRESULT( adErrInvalidArgument );
+    }
+}
+
+static HRESULT select_row_fields( struct fields *fields, VARIANT *argument, ULONG **selection, ULONG *count )
+{
+    VARIANT *indexes = argument;
+    SAFEARRAY *array = NULL;
+    ULONG *columns, i;
+    HRESULT hr;
+
+    hr = init_fields( fields );
+    if (FAILED(hr)) return hr;
+    if (is_missing_argument( argument ))
+    {
+        *count = fields->count;
+        *selection = NULL;
+        return S_OK;
+    }
+
+    *count = 1;
+    if (V_VT(argument) & VT_ARRAY)
+    {
+        if (V_VT(argument) != (VT_ARRAY | VT_VARIANT)) return MAKE_ADO_HRESULT( adErrInvalidArgument );
+        array = V_ARRAY(argument);
+        if (!array || SafeArrayGetDim(array) != 1) return MAKE_ADO_HRESULT( adErrInvalidArgument );
+        *count = array->rgsabound[0].cElements;
+        if (!*count) return MAKE_ADO_HRESULT( adErrInvalidArgument );
+    }
+
+    columns = calloc( *count, sizeof(*columns) );
+    if (!columns) return E_OUTOFMEMORY;
+
+    if (array)
+    {
+        hr = SafeArrayAccessData( array, (void **)&indexes );
+        if (FAILED(hr))
+        {
+            free( columns );
+            return hr;
+        }
+    }
+    for (i = 0; i < *count; ++i)
+    {
+        hr = map_index( fields, &indexes[i], &columns[i] );
+        if (FAILED(hr)) break;
+    }
+    if (array) SafeArrayUnaccessData( array );
+    if (FAILED(hr))
+    {
+        free( columns );
+        return hr;
+    }
+    *selection = columns;
+    return S_OK;
+}
+
+static HRESULT copy_current_row( struct recordset *recordset, SAFEARRAY *result, const ULONG *selection,
+        ULONG count, LONG row )
+{
+    LONG index[2] = { 0, row };
+    HRESULT hr = S_OK;
+    ULONG i;
+
+    for (i = 0; i < count; ++i)
+    {
+        struct field *field = recordset->fields.field[selection ? selection[i] : i];
+        VARIANT value;
+
+        VariantInit( &value );
+        hr = Field_get_Value( &field->Field_iface, &value );
+        if (SUCCEEDED(hr))
+        {
+            if (V_VT(&value) == VT_EMPTY && field->type == adInteger)
+            {
+                V_VT(&value) = VT_I4;
+                V_I4(&value) = 0;
+            }
+            index[0] = i;
+            hr = SafeArrayPutElement( result, index, &value );
+        }
+        VariantClear( &value );
+        if (FAILED(hr)) break;
+    }
+    return hr;
+}
+
+static HRESULT read_recordset_rows( struct recordset *recordset, LONG requested, VARIANT *start,
+        const ULONG *selection, ULONG columns, VARIANT *result )
+{
+    SAFEARRAYBOUND bounds[2] = {{ columns, 0 }, { 0, 0 }};
+    ULONG max_rows, count = 0;
+    SAFEARRAY *array;
+    HRESULT hr;
+
+    hr = select_recordset_start( &recordset->Recordset_iface, start );
+    if (FAILED(hr)) return hr;
+    if (!recordset->current_row && !recordset->is_eof && !recordset->is_bof)
+    {
+        hr = cache_get( recordset, TRUE );
+        if (FAILED(hr)) return hr;
+    }
+    if (!recordset->current_row) return MAKE_ADO_HRESULT( adErrNoCurrentRecord );
+
+    if (!columns) return MAKE_ADO_HRESULT( adErrItemNotFound );
+    max_rows = ULONG_MAX / sizeof(VARIANT) / columns;
+    if (requested != adGetRowsRest) max_rows = min( max_rows, (ULONG)requested );
+    if (!max_rows) return E_OUTOFMEMORY;
+    bounds[1].cElements = min( max_rows, 16 );
+    array = SafeArrayCreate( VT_VARIANT, 2, bounds );
+    if (!array) return E_OUTOFMEMORY;
+
+    while (recordset->current_row && (requested == adGetRowsRest || count < (ULONG)requested))
+    {
+        if (count == bounds[1].cElements)
+        {
+            if (count == max_rows)
+            {
+                hr = E_OUTOFMEMORY;
+                break;
+            }
+            bounds[1].cElements = count + min( count, max_rows - count );
+            hr = SafeArrayRedim( array, &bounds[1] );
+            if (FAILED(hr)) break;
+        }
+
+        hr = copy_current_row( recordset, array, selection, columns, count );
+        if (FAILED(hr)) break;
+        ++count;
+        hr = cache_get( recordset, TRUE );
+        if (FAILED(hr)) break;
+    }
+    if (SUCCEEDED(hr) && count != bounds[1].cElements)
+    {
+        bounds[1].cElements = count;
+        hr = SafeArrayRedim( array, &bounds[1] );
+    }
+
+    if (FAILED(hr))
+    {
+        SafeArrayDestroy( array );
+        return hr;
+    }
+    V_VT(result) = VT_ARRAY | VT_VARIANT;
+    V_ARRAY(result) = array;
+    return S_OK;
+}
+#endif
 
 static HRESULT WINAPI recordset_GetRows( _Recordset *iface, LONG rows, VARIANT start, VARIANT fields, VARIANT *var )
 {
+#ifdef __LIBERNT__
+    struct recordset *recordset = impl_from_Recordset( iface );
+    ULONG *selection, count;
+    HRESULT hr;
+
+    TRACE( "%p, %ld, %s, %s, %p\n", recordset, rows, debugstr_variant(&start), debugstr_variant(&fields), var );
+
+    if (recordset->state == adStateClosed) return MAKE_ADO_HRESULT( adErrObjectClosed );
+    if (rows < adGetRowsRest || !rows) return MAKE_ADO_HRESULT( adErrIllegalOperation );
+    if (!var) return E_INVALIDARG;
+    hr = select_row_fields( &recordset->fields, &fields, &selection, &count );
+    if (FAILED(hr)) return hr;
+    hr = read_recordset_rows( recordset, rows, &start, selection, count, var );
+    free( selection );
+    return hr;
+#else
     FIXME( "%p, %ld, %s, %s, %p\n", iface, rows, debugstr_variant(&start), debugstr_variant(&fields), var );
     return E_NOTIMPL;
+#endif
 }
 
 static HRESULT WINAPI recordset_Move( _Recordset *iface, ADO_LONGPTR num_records, VARIANT start )
 {
+#ifdef __LIBERNT__
+    struct recordset *recordset = impl_from_Recordset( iface );
+    BOOL forward = num_records > 0;
+    HRESULT hr;
+
+    TRACE( "%p, %Id, %s\n", recordset, num_records, debugstr_variant(&start) );
+
+    if (recordset->state == adStateClosed) return MAKE_ADO_HRESULT( adErrObjectClosed );
+    hr = select_recordset_start( iface, &start );
+    if (FAILED(hr)) return hr;
+
+    if (!recordset->current_row && !recordset->is_eof && !recordset->is_bof)
+    {
+        hr = cache_get( recordset, TRUE );
+        if (FAILED(hr)) return hr;
+    }
+    if ((num_records >= 0 && recordset->is_eof) ||
+            (num_records < 0 && recordset->is_bof && !recordset->is_eof))
+        return MAKE_ADO_HRESULT( adErrNoCurrentRecord );
+
+    if (!num_records && recordset->is_bof)
+    {
+        set_cache_boundary( recordset, TRUE );
+        recordset->is_eof = VARIANT_TRUE;
+    }
+    while (num_records)
+    {
+        hr = cache_get( recordset, forward );
+        if (FAILED(hr) || recordset->is_bof || recordset->is_eof) return hr;
+        num_records += forward ? -1 : 1;
+    }
+    return S_OK;
+#else
     FIXME( "%p, %Id, %s\n", iface, num_records, debugstr_variant(&start) );
     return E_NOTIMPL;
+#endif
 }
 
 static HRESULT WINAPI recordset_MoveNext( _Recordset *iface )
@@ -2571,7 +3297,17 @@ static HRESULT WINAPI recordset_MoveFirst( _Recordset *iface )
     }
 
     recordset->is_bof = recordset->is_eof = VARIANT_FALSE;
+#ifdef __LIBERNT__
+    hr = cache_get( recordset, TRUE );
+    if (SUCCEEDED(hr) && !recordset->current_row)
+    {
+        recordset->is_bof = recordset->is_eof = VARIANT_TRUE;
+        return MAKE_ADO_HRESULT( adErrNoCurrentRecord );
+    }
+    return hr;
+#else
     return cache_get( recordset, TRUE );
+#endif
 }
 
 static HRESULT WINAPI recordset_MoveLast( _Recordset *iface )
@@ -2600,7 +3336,17 @@ static HRESULT WINAPI recordset_MoveLast( _Recordset *iface )
     }
 
     recordset->is_bof = recordset->is_eof = VARIANT_FALSE;
+#ifdef __LIBERNT__
+    hr = cache_get( recordset, FALSE );
+    if (SUCCEEDED(hr) && !recordset->current_row)
+    {
+        recordset->is_bof = recordset->is_eof = VARIANT_TRUE;
+        return MAKE_ADO_HRESULT( adErrNoCurrentRecord );
+    }
+    return hr;
+#else
     return cache_get( recordset, FALSE );
+#endif
 }
 
 static inline void add_bool_prop(DBPROPSET *propset, DWORD options, DBPROPID id, BOOL b)
@@ -2770,6 +3516,11 @@ static HRESULT WINAPI recordset_Open( _Recordset *iface, VARIANT source, VARIANT
 
     if (recordset->state == adStateOpen) return MAKE_ADO_HRESULT( adErrObjectOpen );
 
+#ifdef __LIBERNT__
+    if (cursor_type != adOpenUnspecified && !is_valid_cursor_type(cursor_type))
+        return MAKE_ADO_HRESULT( adErrInvalidArgument );
+#endif
+
     if (V_VT(&active_connection) != VT_ERROR || V_ERROR(&active_connection) != DISP_E_PARAMNOTFOUND)
     {
         hr = _Recordset_put_ActiveConnection( iface, active_connection );
@@ -2777,8 +3528,12 @@ static HRESULT WINAPI recordset_Open( _Recordset *iface, VARIANT source, VARIANT
             return hr;
     }
 
+#ifdef __LIBERNT__
+    if (cursor_type != adOpenUnspecified) recordset->cursor_type = cursor_type;
+#else
     if (cursor_type == adOpenUnspecified) cursor_type = adOpenForwardOnly;
     _Recordset_put_CursorType( iface, cursor_type );
+#endif
     if (lock_type != adLockUnspecified)
         _Recordset_put_LockType( iface, lock_type );
 
@@ -2827,6 +3582,9 @@ static HRESULT WINAPI recordset_Open( _Recordset *iface, VARIANT source, VARIANT
             return hr;
 
         hr = ADORecordsetConstruction_put_Rowset(&recordset->ADORecordsetConstruction_iface, rowset);
+#ifdef __LIBERNT__
+        if (SUCCEEDED(hr)) recordset->local_rows = TRUE;
+#endif
         IUnknown_Release(rowset);
         return hr;
     }
@@ -2950,8 +3708,18 @@ static HRESULT WINAPI recordset_Update( _Recordset *iface, VARIANT fields, VARIA
         if (FAILED(hr) || !recordset->rowset_update)
             recordset->rowset_update = NO_INTERFACE;
     }
+#ifdef __LIBERNT__
+    if (recordset->rowset_update == NO_INTERFACE)
+    {
+        if (recordset->local_rows) client_cursor_finish_edit( recordset->row_set, TRUE );
+        recordset->editmode = adEditNone;
+        recordset->add_origin = 0;
+        return S_OK;
+    }
+#else
     if (recordset->rowset_update == NO_INTERFACE)
         return S_OK;
+#endif
 
     hr = IRowsetUpdate_GetRowStatus( recordset->rowset_update, 0,
             1, &recordset->current_row, &pending_status );
@@ -2974,14 +3742,42 @@ static HRESULT WINAPI recordset_Update( _Recordset *iface, VARIANT fields, VARIA
 
 static HRESULT WINAPI recordset_get_AbsolutePage( _Recordset *iface, PositionEnum_Param *pos )
 {
+#ifdef __LIBERNT__
+    struct recordset *recordset = impl_from_Recordset( iface );
+    HRESULT hr;
+
+    TRACE( "%p, %p\n", recordset, pos );
+
+    hr = recordset_get_AbsolutePosition( iface, pos );
+    if (SUCCEEDED(hr) && *pos > 0)
+        *pos = 1 + (*pos - 1) / recordset->page_size;
+    return hr;
+#else
     FIXME( "%p, %p\n", iface, pos );
     return E_NOTIMPL;
+#endif
 }
 
 static HRESULT WINAPI recordset_put_AbsolutePage( _Recordset *iface, PositionEnum_Param pos )
 {
+#ifdef __LIBERNT__
+    struct recordset *recordset = impl_from_Recordset( iface );
+    DBCOUNTITEM rows, offset;
+    HRESULT hr;
+
+    TRACE( "%p, %Id\n", recordset, pos );
+
+    hr = get_seek_row_count( recordset, pos, &rows );
+    if (FAILED(hr)) return hr;
+    if ((DBCOUNTITEM)(pos - 1) > (rows - 1) / recordset->page_size)
+        return seek_recordset( recordset, 0, TRUE );
+    offset = (DBCOUNTITEM)(pos - 1) * recordset->page_size;
+    if (offset > (DBCOUNTITEM)MAXLONG_PTR) return MAKE_ADO_HRESULT( adErrInvalidArgument );
+    return seek_recordset( recordset, offset, FALSE );
+#else
     FIXME( "%p, %Id\n", iface, pos );
     return E_NOTIMPL;
+#endif
 }
 
 static HRESULT WINAPI recordset_get_EditMode( _Recordset *iface, EditModeEnum *mode )
@@ -3016,20 +3812,49 @@ static HRESULT WINAPI recordset_put_Filter( _Recordset *iface, VARIANT criteria 
 
 static HRESULT WINAPI recordset_get_PageCount( _Recordset *iface, ADO_LONGPTR *count )
 {
+#ifdef __LIBERNT__
+    struct recordset *recordset = impl_from_Recordset( iface );
+    ADO_LONGPTR rows;
+    HRESULT hr;
+
+    TRACE( "%p, %p\n", iface, count );
+    hr = recordset_get_RecordCount( iface, &rows );
+    if (FAILED( hr )) return hr;
+    *count = rows > 0 ? 1 + (rows - 1) / recordset->page_size : rows;
+    return S_OK;
+#else
     FIXME( "%p, %p\n", iface, count );
     return E_NOTIMPL;
+#endif
 }
 
 static HRESULT WINAPI recordset_get_PageSize( _Recordset *iface, LONG *size )
 {
+#ifdef __LIBERNT__
+    struct recordset *recordset = impl_from_Recordset( iface );
+
+    TRACE( "%p, %p\n", iface, size );
+    *size = recordset->page_size;
+    return S_OK;
+#else
     FIXME( "%p, %p\n", iface, size );
     return E_NOTIMPL;
+#endif
 }
 
 static HRESULT WINAPI recordset_put_PageSize( _Recordset *iface, LONG size )
 {
+#ifdef __LIBERNT__
+    struct recordset *recordset = impl_from_Recordset( iface );
+
+    TRACE( "%p, %ld\n", iface, size );
+    if (size < 1) return MAKE_ADO_HRESULT( adErrInvalidArgument );
+    recordset->page_size = size;
+    return S_OK;
+#else
     FIXME( "%p, %ld\n", iface, size );
     return E_NOTIMPL;
+#endif
 }
 
 static HRESULT WINAPI recordset_get_Sort( _Recordset *iface, BSTR *criteria )
@@ -3046,8 +3871,24 @@ static HRESULT WINAPI recordset_put_Sort( _Recordset *iface, BSTR criteria )
 
 static HRESULT WINAPI recordset_get_Status( _Recordset *iface, LONG *status )
 {
+#ifdef __LIBERNT__
+    struct recordset *recordset = impl_from_Recordset( iface );
+    EditModeEnum mode;
+    HRESULT hr;
+
+    TRACE( "%p, %p\n", recordset, status );
+
+    if (!status) return MAKE_ADO_HRESULT( adErrInvalidArgument );
+    hr = recordset_get_EditMode( iface, &mode );
+    if (FAILED(hr)) return hr;
+    if (recordset->lock_type == adLockBatchOptimistic) return E_NOTIMPL;
+
+    *status = current_row_deleted( recordset ) ? adRecDBDeleted : adRecOK;
+    return S_OK;
+#else
     FIXME( "%p, %p\n", iface, status );
     return E_NOTIMPL;
+#endif
 }
 
 static HRESULT WINAPI recordset_get_State( _Recordset *iface, LONG *state )
@@ -3286,26 +4127,81 @@ static HRESULT WINAPI recordset_Supports( _Recordset *iface, CursorOptionEnum cu
 
 static HRESULT WINAPI recordset_get_Collect( _Recordset *iface, VARIANT index, VARIANT *var )
 {
+#ifdef __LIBERNT__
+    struct recordset *recordset = impl_from_Recordset( iface );
+    Field *field;
+    HRESULT hr;
+
+    TRACE( "%p, %s, %p\n", recordset, debugstr_variant(&index), var );
+
+    if (recordset->state == adStateClosed) return MAKE_ADO_HRESULT( adErrObjectClosed );
+    hr = fields_get_Item( &recordset->fields.Fields_iface, index, &field );
+    if (hr != S_OK) return hr;
+
+    hr = Field_get_Value( field, var );
+    Field_Release( field );
+    return hr;
+#else
     FIXME( "%p, %s, %p\n", iface, debugstr_variant(&index), var );
     return E_NOTIMPL;
+#endif
 }
 
 static HRESULT WINAPI recordset_put_Collect( _Recordset *iface, VARIANT index, VARIANT var )
 {
+#ifdef __LIBERNT__
+    struct recordset *recordset = impl_from_Recordset( iface );
+    Field *field;
+    HRESULT hr;
+
+    TRACE( "%p, %s, %s\n", recordset, debugstr_variant(&index), debugstr_variant(&var) );
+
+    if (recordset->state == adStateClosed) return MAKE_ADO_HRESULT( adErrObjectClosed );
+    hr = fields_get_Item( &recordset->fields.Fields_iface, index, &field );
+    if (hr != S_OK) return hr;
+
+    hr = Field_put_Value( field, var );
+    Field_Release( field );
+    return hr;
+#else
     FIXME( "%p, %s, %s\n", iface, debugstr_variant(&index), debugstr_variant(&var) );
     return E_NOTIMPL;
+#endif
 }
 
 static HRESULT WINAPI recordset_get_MarshalOptions( _Recordset *iface, MarshalOptionsEnum *options )
 {
+#ifdef __LIBERNT__
+    struct recordset *recordset = impl_from_Recordset( iface );
+
+    TRACE( "%p, %p\n", iface, options );
+
+    if (!options) return MAKE_ADO_HRESULT( adErrInvalidArgument );
+    *options = recordset->marshal_options;
+    return S_OK;
+#else
     FIXME( "%p, %p\n", iface, options );
     return E_NOTIMPL;
+#endif
 }
 
 static HRESULT WINAPI recordset_put_MarshalOptions( _Recordset *iface, MarshalOptionsEnum options )
 {
+#ifdef __LIBERNT__
+    struct recordset *recordset = impl_from_Recordset( iface );
+
+    TRACE( "%p, %u\n", iface, options );
+
+    if (recordset->state == adStateClosed) return MAKE_ADO_HRESULT( adErrObjectClosed );
+    if (options != adMarshalAll && options != adMarshalModifiedOnly)
+        return MAKE_ADO_HRESULT( adErrInvalidArgument );
+
+    recordset->marshal_options = options;
+    return S_OK;
+#else
     FIXME( "%p, %u\n", iface, options );
     return E_NOTIMPL;
+#endif
 }
 
 static HRESULT parse_criteria( const WCHAR **str, BSTR *col, DBCOMPAREOP *op, BSTR *val )
@@ -3619,41 +4515,229 @@ static HRESULT WINAPI recordset_get_ActiveCommand( _Recordset *iface, IDispatch 
 
 static HRESULT WINAPI recordset_put_StayInSync( _Recordset *iface, VARIANT_BOOL stay_in_sync )
 {
+#ifdef __LIBERNT__
+    struct recordset *recordset = impl_from_Recordset( iface );
+
+    TRACE( "%p, %d\n", iface, stay_in_sync );
+
+    recordset->stay_in_sync = stay_in_sync ? VARIANT_TRUE : VARIANT_FALSE;
+    return S_OK;
+#else
     FIXME( "%p, %d\n", iface, stay_in_sync );
     return E_NOTIMPL;
+#endif
 }
 
 static HRESULT WINAPI recordset_get_StayInSync( _Recordset *iface, VARIANT_BOOL *stay_in_sync )
 {
+#ifdef __LIBERNT__
+    struct recordset *recordset = impl_from_Recordset( iface );
+
+    TRACE( "%p, %p\n", iface, stay_in_sync );
+
+    if (!stay_in_sync) return MAKE_ADO_HRESULT( adErrInvalidArgument );
+    *stay_in_sync = recordset->stay_in_sync;
+    return S_OK;
+#else
     FIXME( "%p, %p\n", iface, stay_in_sync );
     return E_NOTIMPL;
+#endif
 }
+
+#ifdef __LIBERNT__
+static HRESULT format_recordset_rows( SAFEARRAY *rows, BSTR column_delimiter, BSTR row_delimiter,
+        BSTR null_expr, BSTR *string )
+{
+    const WCHAR *column = column_delimiter, *row = row_delimiter;
+    UINT column_len = SysStringLen( column_delimiter ), row_len = SysStringLen( row_delimiter );
+    UINT null_len = SysStringLen( null_expr ), cell_len;
+    ULONG columns = rows->rgsabound[1].cElements, row_count = rows->rgsabound[0].cElements;
+    SIZE_T count = (SIZE_T)columns * row_count, i;
+    VARIANT *cells;
+    ULONGLONG length;
+    BSTR cell;
+    WCHAR *output;
+    HRESULT hr;
+
+    if (!column_len)
+    {
+        column = L"\t";
+        column_len = 1;
+    }
+    if (!row_len)
+    {
+        row = L"\r";
+        row_len = 1;
+    }
+    hr = SafeArrayAccessData( rows, (void **)&cells );
+    if (FAILED(hr)) return hr;
+
+    length = (ULONGLONG)(count - row_count) * column_len + (ULONGLONG)row_count * row_len;
+    for (i = 0; i < count && length <= UINT_MAX / sizeof(WCHAR); ++i)
+    {
+        if (V_VT(&cells[i]) == VT_NULL)
+            length += null_len;
+        else
+        {
+            hr = VariantChangeType( &cells[i], &cells[i], VARIANT_NOVALUEPROP, VT_BSTR );
+            if (FAILED(hr)) break;
+            length += SysStringLen( V_BSTR(&cells[i]) );
+        }
+    }
+    if (SUCCEEDED(hr))
+    {
+        if (length > UINT_MAX / sizeof(WCHAR)) hr = E_OUTOFMEMORY;
+        else
+        {
+            *string = SysAllocStringLen( NULL, (UINT)length );
+            if (!*string) hr = E_OUTOFMEMORY;
+        }
+    }
+    if (SUCCEEDED(hr))
+    {
+        output = *string;
+        for (i = 0; i < count; ++i)
+        {
+            cell = V_VT(&cells[i]) == VT_NULL ? null_expr : V_BSTR(&cells[i]);
+            cell_len = SysStringLen( cell );
+            if (cell_len)
+            {
+                memcpy( output, cell, cell_len * sizeof(WCHAR) );
+                output += cell_len;
+            }
+            if ((i + 1) % columns)
+            {
+                memcpy( output, column, column_len * sizeof(WCHAR) );
+                output += column_len;
+            }
+            else
+            {
+                memcpy( output, row, row_len * sizeof(WCHAR) );
+                output += row_len;
+            }
+        }
+    }
+    SafeArrayUnaccessData( rows );
+    return hr;
+}
+#endif
 
 static HRESULT WINAPI recordset_GetString( _Recordset *iface, StringFormatEnum string_format, LONG num_rows,
                                            BSTR column_delimiter, BSTR row_delimiter, BSTR null_expr,
                                            BSTR *ret_string )
 {
+#ifdef __LIBERNT__
+    VARIANT missing = {0}, rows;
+    HRESULT hr;
+
+    TRACE( "%p, %u, %ld, %s, %s, %s, %p\n", iface, string_format, num_rows, debugstr_w(column_delimiter),
+           debugstr_w(row_delimiter), debugstr_w(null_expr), ret_string );
+
+    if (!ret_string) return E_INVALIDARG;
+    *ret_string = NULL;
+    if (string_format != adClipString) return MAKE_ADO_HRESULT( adErrInvalidArgument );
+
+    V_VT(&missing) = VT_ERROR;
+    V_ERROR(&missing) = DISP_E_PARAMNOTFOUND;
+    VariantInit( &rows );
+    hr = recordset_GetRows( iface, num_rows, missing, missing, &rows );
+    if (SUCCEEDED(hr))
+        hr = format_recordset_rows( V_ARRAY(&rows), column_delimiter, row_delimiter, null_expr, ret_string );
+    VariantClear( &rows );
+    return hr;
+#else
     FIXME( "%p, %u, %ld, %s, %s, %s, %p\n", iface, string_format, num_rows, debugstr_w(column_delimiter),
            debugstr_w(row_delimiter), debugstr_w(null_expr), ret_string );
     return E_NOTIMPL;
+#endif
 }
 
 static HRESULT WINAPI recordset_get_DataMember( _Recordset *iface, BSTR *data_member )
 {
+#ifdef __LIBERNT__
+    struct recordset *recordset = impl_from_Recordset( iface );
+
+    TRACE( "%p, %p\n", iface, data_member );
+
+    if (!data_member) return MAKE_ADO_HRESULT( adErrInvalidArgument );
+    if (!recordset->data_member)
+    {
+        *data_member = NULL;
+        return S_OK;
+    }
+    *data_member = SysAllocStringLen( recordset->data_member, SysStringLen(recordset->data_member) );
+    return *data_member ? S_OK : E_OUTOFMEMORY;
+#else
     FIXME( "%p, %p\n", iface, data_member );
     return E_NOTIMPL;
+#endif
 }
 
 static HRESULT WINAPI recordset_put_DataMember( _Recordset *iface, BSTR data_member )
 {
+#ifdef __LIBERNT__
+    struct recordset *recordset = impl_from_Recordset( iface );
+    BSTR copy = NULL;
+
+    TRACE( "%p, %s\n", iface, debugstr_w(data_member) );
+
+    if (recordset->state != adStateClosed) return MAKE_ADO_HRESULT( adErrObjectOpen );
+    if (data_member)
+    {
+        copy = SysAllocStringLen( data_member, SysStringLen(data_member) );
+        if (!copy) return E_OUTOFMEMORY;
+    }
+
+    SysFreeString( recordset->data_member );
+    recordset->data_member = copy;
+    return S_OK;
+#else
     FIXME( "%p, %s\n", iface, debugstr_w(data_member) );
     return E_NOTIMPL;
+#endif
 }
+
+#ifdef __LIBERNT__
+static HRESULT find_local_bookmark( IRowsetExactScroll *scroll, double value, DBCOUNTITEM *position )
+{
+    int key;
+
+    if (!(value >= 1 && value < (double)INT_MAX + 1)) return DB_E_BADBOOKMARK;
+    key = value;
+    return IRowsetExactScroll_GetExactPosition( scroll, 0, sizeof(key), (const BYTE *)&key, position, NULL );
+}
+#endif
 
 static HRESULT WINAPI recordset_CompareBookmarks( _Recordset *iface, VARIANT bookmark1, VARIANT bookmark2, CompareEnum *compare )
 {
+#ifdef __LIBERNT__
+    struct recordset *recordset = impl_from_Recordset( iface );
+    DBCOUNTITEM left, right;
+    IRowsetExactScroll *scroll;
+    HRESULT hr;
+
+    TRACE( "%p, %s, %s, %p\n", iface, debugstr_variant(&bookmark1), debugstr_variant(&bookmark2), compare );
+
+    if (!compare) return MAKE_ADO_HRESULT( adErrInvalidArgument );
+    if (recordset->state == adStateClosed) return MAKE_ADO_HRESULT( adErrObjectClosed );
+    if (!recordset->local_rows) return E_NOTIMPL;
+    if (V_VT(&bookmark1) != VT_R8 || V_VT(&bookmark2) != VT_R8)
+        return MAKE_ADO_HRESULT( adErrDataConversion );
+
+    scroll = get_exact_scroll( recordset );
+    if (!scroll) return MAKE_ADO_HRESULT( adErrFeatureNotAvailable );
+    hr = find_local_bookmark( scroll, V_R8(&bookmark1), &left );
+    if (hr != S_OK) return hr;
+    hr = find_local_bookmark( scroll, V_R8(&bookmark2), &right );
+    if (hr != S_OK) return hr;
+
+    if (left == right) *compare = adCompareEqual;
+    else *compare = left < right ? adCompareLessThan : adCompareGreaterThan;
+    return S_OK;
+#else
     FIXME( "%p, %s, %s, %p\n", iface, debugstr_variant(&bookmark1), debugstr_variant(&bookmark2), compare );
     return E_NOTIMPL;
+#endif
 }
 
 static HRESULT WINAPI recordset_Clone( _Recordset *iface, LockTypeEnum lock_type, _Recordset **obj )
@@ -4340,6 +5424,10 @@ HRESULT Recordset_create( void **obj )
     recordset->refs = 1;
     recordset->cursor_location = adUseServer;
     recordset->cursor_type = adOpenForwardOnly;
+#ifdef __LIBERNT__
+    recordset->page_size = 10;
+    recordset->stay_in_sync = VARIANT_TRUE;
+#endif
     recordset->lock_type = adLockReadOnly;
     recordset->row_set = NULL;
     recordset->editmode = adEditNone;

@@ -52,6 +52,19 @@ static LPWSTR BuildPath(LPCWSTR Dir, LPCSTR File, UINT Attr)
     return path;
 }
 
+static BOOL HasParentComponent(LPCWSTR Path)
+{
+    for (SIZE_T i = 0; Path[i]; ++i)
+    {
+        if ((!i || IsPathSep(Path[i - 1])) && Path[i] == L'.' && Path[i + 1] == L'.' &&
+            (!Path[i + 2] || IsPathSep(Path[i + 2])))
+        {
+            return TRUE;
+        }
+    }
+    return FALSE;
+}
+
 static HRESULT HResultFrom(const ERF &erf)
 {
     switch (erf.fError ? erf.erfOper : FDIERROR_NONE)
@@ -163,6 +176,13 @@ FNFDINOTIFY(ExtractCabinetCallback)
                 LPWSTR path = BuildPath(ecd.destination, pfdin->psz1, pfdin->attribs);
                 if (path)
                 {
+                    // A name that leads out of the chosen folder is not extracted
+                    if (HasParentComponent(path + lstrlenW(ecd.destination)))
+                    {
+                        SHFree(path);
+                        return 0;
+                    }
+
                     // Callee is using SHPPFW_IGNOREFILENAME so we don't need to remove the name.
                     /*LPWSTR file = PathFindFileNameW(path);
                     if (file > path)

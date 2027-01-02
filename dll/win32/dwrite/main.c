@@ -1261,7 +1261,7 @@ HRESULT factory_get_cached_fontface(const struct fontface_desc *desc, struct lis
         const void *cached_key;
         IDWriteFontFile *file;
 
-        if (face->index != desc->index || face->simulations != desc->simulations ||
+        if (cached->system_alias != !!desc->system_alias || face->index != desc->index || face->simulations != desc->simulations ||
                 face->fontset_entry != desc->fontset_entry || face->axis_value_count != desc->axis_value_count ||
                 face->reference_axis_value_count != desc->reference_axis_value_count)
             continue;
@@ -1297,7 +1297,7 @@ HRESULT factory_get_cached_fontface(const struct fontface_desc *desc, struct lis
 }
 
 struct fontfacecached *factory_cache_fontface(IDWriteFactory7 *iface, struct list *fontfaces,
-        IDWriteFontFace7 *fontface)
+        IDWriteFontFace7 *fontface, BOOL system_alias)
 {
     struct dwritefactory *factory = impl_from_IDWriteFactory7(iface);
     struct fontfacecached *cached;
@@ -1312,6 +1312,7 @@ struct fontfacecached *factory_cache_fontface(IDWriteFactory7 *iface, struct lis
         return NULL;
 
     cached->fontface = fontface;
+    cached->system_alias = system_alias;
     EnterCriticalSection(&factory->cs);
     list_add_tail(fontfaces, &cached->entry);
     LeaveCriticalSection(&factory->cs);
@@ -2396,8 +2397,28 @@ static DWRITE_CONTAINER_TYPE WINAPI dwritefactory5_AnalyzeContainerType(IDWriteF
 static HRESULT WINAPI dwritefactory5_UnpackFontFile(IDWriteFactory7 *iface, DWRITE_CONTAINER_TYPE container_type, void const *data,
         UINT32 data_size, IDWriteFontFileStream **stream)
 {
-    FIXME("%p, %d, %p, %u, %p: stub\n", iface, container_type, data, data_size, stream);
+#ifdef __LIBERNT__
+    UINT32 unpacked_size;
+    void *unpacked;
+    HRESULT hr;
 
+    TRACE("%p, %d, %p, %u, %p.\n", iface, container_type, data, data_size, stream);
+
+    *stream = NULL;
+    if (container_type == DWRITE_CONTAINER_TYPE_UNKNOWN)
+        return E_INVALIDARG;
+    if (container_type == DWRITE_CONTAINER_TYPE_WOFF || container_type == DWRITE_CONTAINER_TYPE_WOFF2)
+    {
+        if (!data || opentype_analyze_container_type(data, data_size) != container_type)
+            return DWRITE_E_FILEFORMAT;
+        if (FAILED(hr = freetype_unpack_font(data, data_size, &unpacked, &unpacked_size)))
+            return hr;
+        if (FAILED(hr = create_unpacked_fontfilestream(unpacked, unpacked_size, stream)))
+            free(unpacked);
+        return hr;
+    }
+#endif
+    FIXME("%p, %d, %p, %u, %p: stub\n", iface, container_type, data, data_size, stream);
     return E_NOTIMPL;
 }
 

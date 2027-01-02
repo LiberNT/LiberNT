@@ -25,6 +25,31 @@ NTSTATUS NTAPI RtlWriteRegistryValue(ULONG RelativeTo, PCWSTR Path, PCWSTR Value
 }
 #else
 RTL_TIME_ZONE_INFORMATION ExpTimeZoneInfo;
+ERESOURCE ExpTimeRefreshLock;
+
+BOOLEAN
+NTAPI
+ExAcquireTimeRefreshLock(
+    _In_ BOOLEAN Wait)
+{
+    KeEnterCriticalRegion();
+
+    if (ExAcquireResourceExclusiveLite(&ExpTimeRefreshLock, Wait))
+    {
+        return TRUE;
+    }
+
+    KeLeaveCriticalRegion();
+    return FALSE;
+}
+
+VOID
+NTAPI
+ExReleaseTimeRefreshLock(VOID)
+{
+    ExReleaseResourceLite(&ExpTimeRefreshLock);
+    KeLeaveCriticalRegion();
+}
 #endif
 
 static const WCHAR One[4] = L"1\0\0";
@@ -71,6 +96,8 @@ int main(void)
 #else
     CHAR Brand[EXP_BRAND_STRING_LENGTH];
     RTL_DYNAMIC_TIME_ZONE_INFORMATION Dynamic;
+
+    HOST_CHECK(NT_SUCCESS(ExInitializeResourceLite(&ExpTimeRefreshLock)));
 
     SetBinary(L"ProcessorNameString", sizeof(UNICODE_STRING));
     memset(Brand, 0x55, sizeof(Brand));

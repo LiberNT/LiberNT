@@ -1869,6 +1869,38 @@ static BOOL WINAPI CRYPT_AsnDecodeNameValue(DWORD dwCertEncodingType,
     return ret;
 }
 
+#ifdef __LIBERNT__
+/* Characters past U+10FFFF become U+FFFD, as in CertNameToStr */
+static DWORD CRYPT_UniversalToUnicode(const BYTE *data, DWORD size, WCHAR *str)
+{
+    DWORD i, length = 0;
+
+    for (i = 0; i + 4 <= size; i += 4)
+    {
+        DWORD ch = ((DWORD)data[i] << 24) | (data[i + 1] << 16) | (data[i + 2] << 8) | data[i + 3];
+
+        if (ch > 0x10ffff)
+            ch = 0xfffd;
+        if (ch >= 0x10000)
+        {
+            if (str)
+            {
+                str[length] = 0xd800 + ((ch - 0x10000) >> 10);
+                str[length + 1] = 0xdc00 + ((ch - 0x10000) & 0x3ff);
+            }
+            length += 2;
+        }
+        else
+        {
+            if (str)
+                str[length] = ch;
+            length++;
+        }
+    }
+    return length;
+}
+#endif
+
 static BOOL CRYPT_AsnDecodeUnicodeNameValueInternal(const BYTE *pbEncoded,
  DWORD cbEncoded, DWORD dwFlags, void *pvStructInfo, DWORD *pcbStructInfo,
  DWORD *pcbDecoded)
@@ -1927,7 +1959,11 @@ static BOOL CRYPT_AsnDecodeUnicodeNameValueInternal(const BYTE *pbEncoded,
         case ASN_UNIVERSALSTRING:
             valueType = CERT_RDN_UNIVERSAL_STRING;
             if (dataLen)
+#ifdef __LIBERNT__
+                bytesNeeded += (CRYPT_UniversalToUnicode(pbEncoded + 1 + lenBytes, dataLen, NULL) + 1) * sizeof(WCHAR);
+#else
                 bytesNeeded += dataLen / 2 + sizeof(WCHAR);
+#endif
             break;
         case ASN_BMPSTRING:
             valueType = CERT_RDN_BMP_STRING;
@@ -1981,10 +2017,15 @@ static BOOL CRYPT_AsnDecodeUnicodeNameValueInternal(const BYTE *pbEncoded,
                     str[i] = 0;
                     break;
                 case ASN_UNIVERSALSTRING:
+#ifdef __LIBERNT__
+                    i = CRYPT_UniversalToUnicode(pbEncoded + 1 + lenBytes, dataLen, str);
+                    value->Value.cbData = i * sizeof(WCHAR);
+#else
                     value->Value.cbData = dataLen / 2;
                     for (i = 0; i < dataLen / 4; i++)
                         str[i] = (pbEncoded[1 + lenBytes + 2 * i + 2] << 8)
                          | pbEncoded[1 + lenBytes + 2 * i + 3];
+#endif
                     str[i] = 0;
                     break;
                 case ASN_BMPSTRING:
@@ -2790,7 +2831,11 @@ static BOOL CRYPT_AsnDecodeUnicodeString(const BYTE *pbEncoded,
             break;
         case ASN_UNIVERSALSTRING:
             if (dataLen)
+#ifdef __LIBERNT__
+                bytesNeeded += (CRYPT_UniversalToUnicode(pbEncoded + 1 + lenBytes, dataLen, NULL) + 1) * sizeof(WCHAR);
+#else
                 bytesNeeded += dataLen / 2 + sizeof(WCHAR);
+#endif
             break;
         case ASN_BMPSTRING:
             if (dataLen)
@@ -2842,9 +2887,13 @@ static BOOL CRYPT_AsnDecodeUnicodeString(const BYTE *pbEncoded,
                     str[i] = 0;
                     break;
                 case ASN_UNIVERSALSTRING:
+#ifdef __LIBERNT__
+                    i = CRYPT_UniversalToUnicode(pbEncoded + 1 + lenBytes, dataLen, str);
+#else
                     for (i = 0; i < dataLen / 4; i++)
                         str[i] = (pbEncoded[1 + lenBytes + 2 * i + 2] << 8)
                          | pbEncoded[1 + lenBytes + 2 * i + 3];
+#endif
                     str[i] = 0;
                     break;
                 case ASN_BMPSTRING:
@@ -2855,9 +2904,15 @@ static BOOL CRYPT_AsnDecodeUnicodeString(const BYTE *pbEncoded,
                     break;
                 case ASN_UTF8STRING:
                 {
+#ifdef __LIBERNT__
+                    int len = MultiByteToWideChar(CP_UTF8, 0,
+                     (LPCSTR)pbEncoded + 1 + lenBytes, dataLen,
+                     str, (bytesNeeded - sizeof(LPWSTR)) / sizeof(WCHAR));
+#else
                     int len = MultiByteToWideChar(CP_UTF8, 0,
                      (LPCSTR)pbEncoded + 1 + lenBytes, dataLen,
                      str, bytesNeeded - sizeof(CERT_NAME_VALUE)) * 2;
+#endif
                     str[len] = 0;
                     break;
                 }
@@ -3393,6 +3448,11 @@ static BOOL CRYPT_AsnDecodeAltNameEntry(const BYTE *pbEncoded, DWORD cbEncoded,
         }
         case 3: /* x400Address, unimplemented */
         case 5: /* ediPartyName, unimplemented */
+#ifdef __LIBERNT__
+            /* Only the choice is reported for the constructed form */
+            if (pbEncoded[0] & ASN_CONSTRUCTOR)
+                break;
+#endif
             TRACE("type %d unimplemented\n", pbEncoded[0] & ASN_TYPE_MASK);
             SetLastError(CRYPT_E_ASN1_BADTAG);
             ret = FALSE;
@@ -3434,6 +3494,13 @@ static BOOL CRYPT_AsnDecodeAltNameEntry(const BYTE *pbEncoded, DWORD cbEncoded,
                      debugstr_w(entry->pwszURL));
                     break;
                 }
+#ifdef __LIBERNT__
+                case 3: /* x400Address */
+                case 5: /* ediPartyName */
+                    entry->IPAddress.cbData = 0;
+                    entry->IPAddress.pbData = NULL;
+                    break;
+#endif
                 case 4: /* directoryName */
                     /* The data are memory-equivalent with the IPAddress case,
                      * fall-through

@@ -3,6 +3,7 @@
 #include <apitest.h>
 
 extern void func_AuthChallenge(void);
+extern void func_AuthenticatedConnection(void);
 extern void func_AutologonPolicy(void);
 extern void func_CertificateErrors(void);
 extern void func_ConnectionHeaders(void);
@@ -22,6 +23,7 @@ extern void func_WinHttpOpen(void);
 const struct test winetest_testlist[] =
 {
     { "AuthChallenge", func_AuthChallenge },
+    { "AuthenticatedConnection", func_AuthenticatedConnection },
     { "AutologonPolicy", func_AutologonPolicy },
     { "CertificateErrors", func_CertificateErrors },
     { "ConnectionHeaders", func_ConnectionHeaders },

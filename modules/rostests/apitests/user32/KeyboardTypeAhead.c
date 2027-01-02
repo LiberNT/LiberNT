@@ -6,6 +6,7 @@
  */
 
 #include "precomp.h"
+#include <strsafe.h>
 
 #define CLASSNAME L"KeyboardTypeAhead"
 #define MARKER_KEY VK_F8
@@ -78,13 +79,51 @@ PumpMessages(void)
     }
 }
 
+static HANDLE
+StartMarkerThread(PDWORD ThreadId)
+{
+    HANDLE Ready, Thread;
+
+    s_MarkerDown = CreateEventW(NULL, FALSE, FALSE, NULL);
+    s_MarkerUp = CreateEventW(NULL, FALSE, FALSE, NULL);
+    Ready = CreateEventW(NULL, FALSE, FALSE, NULL);
+    Thread = CreateThread(NULL, 0, HookThread, Ready, 0, ThreadId);
+    ok(Thread != NULL, "CreateThread failed with error %lu\n", GetLastError());
+    if (Thread)
+        ok(WaitForSingleObject(Ready, 5000) == WAIT_OBJECT_0, "the hook thread did not start\n");
+    CloseHandle(Ready);
+    return Thread;
+}
+
+static void
+StopMarkerThread(HANDLE Thread, DWORD ThreadId)
+{
+    PostThreadMessageW(ThreadId, WM_QUIT, 0, 0);
+    WaitForSingleObject(Thread, 5000);
+    CloseHandle(Thread);
+    CloseHandle(s_MarkerUp);
+    CloseHandle(s_MarkerDown);
+}
+
+/* Nothing is retrieved until every key before the marker is in the queue */
+static void
+QueueKeys(INPUT *Input, UINT Count)
+{
+    KeyInput(&Input[Count], MARKER_KEY, 0, FALSE);
+    ok(SendInput(Count + 1, Input, sizeof(INPUT)) == Count + 1, "SendInput failed with error %lu\n", GetLastError());
+    ok(WaitForSingleObject(s_MarkerDown, 5000) == WAIT_OBJECT_0, "the keys were not queued\n");
+    KeyInput(&Input[0], MARKER_KEY, 0, TRUE);
+    ok(SendInput(1, Input, sizeof(INPUT)) == 1, "SendInput failed with error %lu\n", GetLastError());
+    ok(WaitForSingleObject(s_MarkerUp, 5000) == WAIT_OBJECT_0, "the marker key was not released\n");
+}
+
 START_TEST(KeyboardTypeAhead)
 {
     WNDCLASSW wc = { 0 };
     HWND hwnd;
     INPUT Input[7];
     WCHAR Text1[16], Text2[16];
-    HANDLE Ready, Thread;
+    HANDLE Thread;
     DWORD ThreadId;
 
     wc.lpfnWndProc = DefWindowProcW;
@@ -110,14 +149,9 @@ START_TEST(KeyboardTypeAhead)
         return;
     }
 
-    s_MarkerDown = CreateEventW(NULL, FALSE, FALSE, NULL);
-    s_MarkerUp = CreateEventW(NULL, FALSE, FALSE, NULL);
-    Ready = CreateEventW(NULL, FALSE, FALSE, NULL);
-    Thread = CreateThread(NULL, 0, HookThread, Ready, 0, &ThreadId);
-    ok(Thread != NULL, "CreateThread failed with error %lu\n", GetLastError());
+    Thread = StartMarkerThread(&ThreadId);
     if (!Thread)
         return;
-    ok(WaitForSingleObject(Ready, 5000) == WAIT_OBJECT_0, "the hook thread did not start\n");
 
     KeyInput(&Input[0], VK_F2, 0, FALSE);
     KeyInput(&Input[1], VK_F2, 0, TRUE);
@@ -125,15 +159,7 @@ START_TEST(KeyboardTypeAhead)
     KeyInput(&Input[3], 0, L'a', TRUE);
     KeyInput(&Input[4], 0, L'b', FALSE);
     KeyInput(&Input[5], 0, L'b', TRUE);
-    KeyInput(&Input[6], MARKER_KEY, 0, FALSE);
-    ok(SendInput(_countof(Input), Input, sizeof(INPUT)) == _countof(Input), "SendInput failed with error %lu\n", GetLastError());
-
-    /* Nothing is retrieved until every key before the marker is in the queue */
-    ok(WaitForSingleObject(s_MarkerDown, 5000) == WAIT_OBJECT_0, "the keys were not queued\n");
-
-    KeyInput(&Input[0], MARKER_KEY, 0, TRUE);
-    ok(SendInput(1, Input, sizeof(INPUT)) == 1, "SendInput failed with error %lu\n", GetLastError());
-    ok(WaitForSingleObject(s_MarkerUp, 5000) == WAIT_OBJECT_0, "the marker key was not released\n");
+    QueueKeys(Input, 6);
     PumpMessages();
 
     Text1[0] = Text2[0] = UNICODE_NULL;
@@ -144,12 +170,164 @@ START_TEST(KeyboardTypeAhead)
     ok(!wcscmp(Text1, L""), "the first edit got \"%ls\"\n", Text1);
     ok(!wcscmp(Text2, L"ab"), "the second edit got \"%ls\", expected \"ab\"\n", Text2);
 
-    PostThreadMessageW(ThreadId, WM_QUIT, 0, 0);
-    WaitForSingleObject(Thread, 5000);
-    CloseHandle(Thread);
-    CloseHandle(Ready);
-    CloseHandle(s_MarkerUp);
-    CloseHandle(s_MarkerDown);
+    StopMarkerThread(Thread, ThreadId);
     DestroyWindow(hwnd);
     UnregisterClassW(CLASSNAME, wc.hInstance);
+}
+
+#define FOCUS_CLASS L"KeyboardFocusGone"
+
+typedef enum
+{
+    DestroyFocus,
+    DestroyFocusOfDisabledParent,
+    DestroyFocusInDisabledContainer,
+    DestroyContainer,
+    DestroyDisabledContainer,
+    DestroyFocusHookRefuses,
+    DestroyFocusThenFocusOther,
+    DestroyEverything,
+} FOCUS_ACTION;
+
+static HWND s_Top, s_Container, s_Focus, s_Other;
+static FOCUS_ACTION s_Action;
+static CHAR s_Keys[256];
+static BOOL s_Refuse;
+
+static LRESULT CALLBACK
+RefuseFocusProc(int nCode, WPARAM wParam, LPARAM lParam)
+{
+    if (nCode == HCBT_SETFOCUS && s_Refuse)
+        return 1;
+    return CallNextHookEx(NULL, nCode, wParam, lParam);
+}
+
+static void
+RunFocusAction(void)
+{
+    HHOOK Hook;
+
+    switch (s_Action)
+    {
+        case DestroyFocus:
+            DestroyWindow(s_Focus);
+            break;
+        case DestroyFocusOfDisabledParent:
+            EnableWindow(s_Top, FALSE);
+            DestroyWindow(s_Focus);
+            EnableWindow(s_Top, TRUE);
+            break;
+        case DestroyFocusInDisabledContainer:
+            EnableWindow(s_Container, FALSE);
+            DestroyWindow(s_Focus);
+            break;
+        case DestroyContainer:
+            DestroyWindow(s_Container);
+            break;
+        case DestroyDisabledContainer:
+            EnableWindow(s_Container, FALSE);
+            DestroyWindow(s_Container);
+            break;
+        case DestroyFocusHookRefuses:
+            Hook = SetWindowsHookExW(WH_CBT, RefuseFocusProc, NULL, GetCurrentThreadId());
+            s_Refuse = TRUE;
+            DestroyWindow(s_Focus);
+            s_Refuse = FALSE;
+            UnhookWindowsHookEx(Hook);
+            break;
+        case DestroyFocusThenFocusOther:
+            EnableWindow(s_Container, FALSE);
+            DestroyWindow(s_Focus);
+            SetFocus(s_Other);
+            break;
+        case DestroyEverything:
+            EnableWindow(s_Container, FALSE);
+            DestroyWindow(s_Top);
+            break;
+    }
+}
+
+static LRESULT CALLBACK
+FocusProc(HWND hwnd, UINT uMsg, WPARAM wParam, LPARAM lParam)
+{
+    size_t Length = strlen(s_Keys);
+
+    if (uMsg != WM_KEYDOWN && uMsg != WM_KEYUP && uMsg != WM_SYSKEYDOWN && uMsg != WM_SYSKEYUP)
+        return DefWindowProcW(hwnd, uMsg, wParam, lParam);
+    StringCbPrintfA(s_Keys + Length, sizeof(s_Keys) - Length, "%s%s%s %Ix", Length ? ", " : "",
+                    hwnd == s_Top ? "top" : hwnd == s_Container ? "container" : hwnd == s_Focus ? "focus" : "other",
+                    uMsg == WM_KEYDOWN ? " down" : uMsg == WM_KEYUP ? " up" : uMsg == WM_SYSKEYDOWN ? " sysdown" : " sysup",
+                    wParam);
+    if (uMsg == WM_KEYDOWN && wParam == 'A')
+        RunFocusAction();
+    return 0;
+}
+
+START_TEST(KeyboardFocusGone)
+{
+    static const struct
+    {
+        FOCUS_ACTION Action;
+        PCSTR Keys;
+    } Cases[] =
+    {
+        { DestroyFocus, "focus down 41, container up 41, container down 77, container up 77" },
+        { DestroyFocusOfDisabledParent, "focus down 41, top sysup 41, top sysdown 77, top sysup 77" },
+        { DestroyFocusInDisabledContainer, "focus down 41, top sysup 41, top sysdown 77, top sysup 77" },
+        { DestroyContainer, "focus down 41, top up 41, top down 77, top up 77" },
+        { DestroyDisabledContainer, "focus down 41, top sysup 41, top sysdown 77, top sysup 77" },
+        { DestroyFocusHookRefuses, "focus down 41, top sysup 41, top sysdown 77, top sysup 77" },
+        { DestroyFocusThenFocusOther, "focus down 41, other up 41, other down 77, other up 77" },
+        { DestroyEverything, "focus down 41" },
+    };
+    WNDCLASSW Class = { 0 };
+    INPUT Input[3];
+    HANDLE Thread;
+    DWORD ThreadId;
+    ULONG i;
+
+    Class.lpfnWndProc = FocusProc;
+    Class.hInstance = GetModuleHandleW(NULL);
+    Class.lpszClassName = FOCUS_CLASS;
+    ok(RegisterClassW(&Class) != 0, "RegisterClassW failed with error %lu\n", GetLastError());
+    Thread = StartMarkerThread(&ThreadId);
+    if (!Thread)
+        return;
+
+    for (i = 0; i < _countof(Cases); i++)
+    {
+        s_Action = Cases[i].Action;
+        s_Keys[0] = ANSI_NULL;
+        s_Top = CreateWindowW(FOCUS_CLASS, L"top", WS_OVERLAPPEDWINDOW | WS_VISIBLE, 50, 50, 300, 200, NULL, NULL,
+                              Class.hInstance, NULL);
+        s_Container = CreateWindowW(FOCUS_CLASS, L"container", WS_CHILD | WS_VISIBLE, 0, 0, 100, 100, s_Top, NULL,
+                                    Class.hInstance, NULL);
+        s_Focus = CreateWindowW(FOCUS_CLASS, L"focus", WS_CHILD | WS_VISIBLE, 0, 0, 50, 50,
+                                s_Action == DestroyFocusOfDisabledParent ? s_Top : s_Container, NULL,
+                                Class.hInstance, NULL);
+        s_Other = CreateWindowW(FOCUS_CLASS, L"other", WS_CHILD | WS_VISIBLE, 100, 0, 50, 50, s_Top, NULL,
+                                Class.hInstance, NULL);
+        ok(s_Top && s_Container && s_Focus && s_Other, "%lu: CreateWindowW failed with error %lu\n", i, GetLastError());
+        SetForegroundWindow(s_Top);
+        SetFocus(s_Focus);
+        PumpMessages();
+        if (GetForegroundWindow() != s_Top || GetFocus() != s_Focus)
+        {
+            skip("%lu: the test window is not the foreground window with the keyboard focus\n", i);
+            DestroyWindow(s_Top);
+            continue;
+        }
+
+        KeyInput(&Input[0], 'A', 0, FALSE);
+        KeyInput(&Input[1], 'A', 0, TRUE);
+        QueueKeys(Input, 2);
+        PumpMessages();
+        ok(!strcmp(s_Keys, Cases[i].Keys), "%lu: got \"%s\", expected \"%s\"\n", i, s_Keys, Cases[i].Keys);
+        if (IsWindow(s_Top))
+            DestroyWindow(s_Top);
+        PumpMessages();
+    }
+
+    StopMarkerThread(Thread, ThreadId);
+    UnregisterClassW(FOCUS_CLASS, Class.hInstance);
 }

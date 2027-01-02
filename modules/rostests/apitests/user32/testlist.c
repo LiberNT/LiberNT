@@ -7,6 +7,7 @@ extern void func_MirroredScrollLook(void);
 extern void func_MirroredScrollBar(void);
 extern void func_EditMirroring(void);
 extern void func_CompositionInputSink(void);
+extern void func_DefaultInputLanguage(void);
 extern void func_DelegateInput(void);
 extern void func_FrameChangeUpdateRegion(void);
 extern void func_FrameworkExports(void);
@@ -170,6 +171,7 @@ extern void func_MouseLLNoMotion(void);
 extern void func_MouseMoveExtraInfo(void);
 extern void func_MouseMoveOnWindowChange(void);
 extern void func_MoveSizeCapture(void);
+extern void func_KeyboardFocusGone(void);
 extern void func_KeyboardTypeAhead(void);
 extern void func_GetMessageTime(void);
 extern void func_GetPeekMessage(void);
@@ -419,6 +421,7 @@ const struct test winetest_testlist[] =
     { "MirroredScrollBar", func_MirroredScrollBar },
     { "EditMirroring", func_EditMirroring },
     { "CompositionInputSink", func_CompositionInputSink },
+    { "DefaultInputLanguage", func_DefaultInputLanguage },
     { "DelegateInput", func_DelegateInput },
     { "FocusInputLanguage", func_FocusInputLanguage },
     { "FrameChangeUpdateRegion", func_FrameChangeUpdateRegion },
@@ -580,6 +583,7 @@ const struct test winetest_testlist[] =
     { "MouseMoveExtraInfo", func_MouseMoveExtraInfo },
     { "MouseMoveOnWindowChange", func_MouseMoveOnWindowChange },
     { "MoveSizeCapture", func_MoveSizeCapture },
+    { "KeyboardFocusGone", func_KeyboardFocusGone },
     { "KeyboardTypeAhead", func_KeyboardTypeAhead },
     { "GetMessageTime", func_GetMessageTime },
     { "GetPeekMessage", func_GetPeekMessage },
