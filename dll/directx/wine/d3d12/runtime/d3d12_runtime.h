@@ -32,6 +32,7 @@ struct d3d12_runtime
     BOOL mesh_shaders;
     BOOL dynamic_pipeline_flags;
     UINT outputless_sample_counts;
+    UINT max_sampler_heap_size;
     UINT resource_heap_tier;
     BOOL uma;
     BOOL gpu_upload_heaps;

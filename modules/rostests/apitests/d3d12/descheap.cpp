@@ -25,8 +25,6 @@ static void TestDescriptions(ID3D12Device *device)
         { "visible views", D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV, 64, D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE, 1, S_OK },
         { "visible samplers at the limit", D3D12_DESCRIPTOR_HEAP_TYPE_SAMPLER, 2048,
           D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE, 0, S_OK },
-        { "visible samplers past the limit", D3D12_DESCRIPTOR_HEAP_TYPE_SAMPLER, 2049,
-          D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE, 0, E_INVALIDARG },
         { "hidden samplers past the limit", D3D12_DESCRIPTOR_HEAP_TYPE_SAMPLER, 4096, 0, 0, S_OK },
         { "visible render targets", D3D12_DESCRIPTOR_HEAP_TYPE_RTV, 8, D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE, 0,
           E_INVALIDARG },
@@ -81,6 +79,29 @@ static void TestCapabilityQueries(ID3D12Device *device)
     ok(hr == S_FALSE, "no description and no output: %#lx\n", hr);
 }
 
+static void TestSamplerLimit(ID3D12Device *device)
+{
+    D3D12_DESCRIPTOR_HEAP_DESC desc = { D3D12_DESCRIPTOR_HEAP_TYPE_SAMPLER, D3D12_MAX_SHADER_VISIBLE_SAMPLER_HEAP_SIZE,
+            D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE, 0 };
+    D3D12_FEATURE_DATA_D3D12_OPTIONS19 options = {};
+    ID3D12DescriptorHeap *heap;
+    HRESULT hr;
+
+    if (SUCCEEDED(device->CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS19, &options, sizeof(options))))
+        desc.NumDescriptors = options.MaxSamplerDescriptorHeapSize;
+
+    heap = NULL;
+    hr = device->CreateDescriptorHeap(&desc, __uuidof(ID3D12DescriptorHeap), reinterpret_cast<void **>(&heap));
+    ok(hr == S_OK, "%u visible samplers, the reported limit: %#lx\n", desc.NumDescriptors, hr);
+    if (heap) heap->Release();
+
+    heap = NULL;
+    ++desc.NumDescriptors;
+    hr = device->CreateDescriptorHeap(&desc, __uuidof(ID3D12DescriptorHeap), reinterpret_cast<void **>(&heap));
+    ok(hr == E_INVALIDARG, "%u visible samplers, past the reported limit: %#lx\n", desc.NumDescriptors, hr);
+    if (heap) heap->Release();
+}
+
 static void TestIncrements(ID3D12Device *device)
 {
     for (UINT type = 0; type < D3D12_DESCRIPTOR_HEAP_TYPE_NUM_TYPES + 2; ++type)
@@ -101,6 +122,7 @@ START_TEST(descheap)
 
     if (!(device = d3d12_test_create_device())) return;
     TestDescriptions(device);
+    TestSamplerLimit(device);
     TestCapabilityQueries(device);
     TestIncrements(device);
     hr = device->GetDeviceRemovedReason();
