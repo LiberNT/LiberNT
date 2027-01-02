@@ -3204,7 +3204,11 @@ static UINT query_feature_state( const WCHAR *product, const WCHAR *squashed, co
         if (!path) missing = TRUE;
         else if (lstrlenW( path ) > 2 &&
                  path[0] >= '0' && path[0] <= '9' &&
+#ifdef __LIBERNT__
+                 path[1] >= '0' && path[1] <= '9' && path[2] != ':')
+#else
                  path[1] >= '0' && path[1] <= '9')
+#endif
         {
             source = TRUE;
         }

@@ -6,6 +6,7 @@ extern void func_columnsize(void);
 extern void func_database(void);
 extern void func_estimatedsize(void);
 extern void func_exeaction(void);
+extern void func_featurestate(void);
 extern void func_filesource(void);
 extern void func_installend(void);
 extern void func_logfile(void);
@@ -27,6 +28,7 @@ const struct test winetest_testlist[] =
     { "database", func_database },
     { "estimatedsize", func_estimatedsize },
     { "exeaction", func_exeaction },
+    { "featurestate", func_featurestate },
     { "filesource", func_filesource },
     { "installend", func_installend },
     { "logfile", func_logfile },
