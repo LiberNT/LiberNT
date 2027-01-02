@@ -603,3 +603,91 @@ START_TEST(movevolume)
     }
     CleanupDirs();
 }
+
+START_TEST(vercmd)
+{
+    static const CHAR EnglishSyntax[] = "The syntax of the command is incorrect.\r\n";
+    static const PCSTR Requests[] = { "ver /?", "ver /?x", "ver /x /?", "ver / ?", "ver x/?",
+                                      "ver /,?", "ver /;?", "ver /=?", "ver ///?", "ver / /? /?" };
+    static const struct
+    {
+        PCSTR Command;
+        BOOL Help;
+        PCSTR After;
+    } BatchCases[] =
+    {
+        { "ver /?", TRUE, "7" },
+        { "ver /\"x/?\"", FALSE, "1" },
+        { "ver /\"x\" /?", TRUE, "7" }
+    };
+    CMD_RESULT Result, Version, HelpControl, SyntaxControl;
+    CHAR Batch[512], Expected[FILEOPS_OUTPUT_SIZE];
+    SIZE_T Index;
+
+    if (!SetupDirs("v"))
+        return;
+
+    if (!RunCmd("ver", NULL, &Version) ||
+        !RunCmd("ver /?", NULL, &HelpControl) ||
+        !RunCmd("ver /x", NULL, &SyntaxControl))
+    {
+        CleanupDirs();
+        return;
+    }
+    ok(Version.Exit == 0, "ver returned %lu\n", Version.Exit);
+    ok(!*Version.Err, "ver wrote %s to stderr\n", Version.Err);
+    ok(!strncmp(Version.Out, "\r\nMicrosoft Windows [Version ", 29) && strstr(Version.Out, "]\r\n"),
+       "Unexpected version format: %s\n", Version.Out);
+    ok(*HelpControl.Out, "ver /? printed no help\n");
+    ok(!*HelpControl.Err, "ver /? wrote %s to stderr\n", HelpControl.Err);
+    ok(HelpControl.Exit == 1, "ver /? returned %lu\n", HelpControl.Exit);
+    ok(!*SyntaxControl.Out, "ver /x printed %s\n", SyntaxControl.Out);
+    ok(*SyntaxControl.Err, "ver /x wrote no error\n");
+    ok(SyntaxControl.Exit == 1, "ver /x returned %lu\n", SyntaxControl.Exit);
+    if (PRIMARYLANGID(GetUserDefaultUILanguage()) == LANG_ENGLISH)
+    {
+        ok(strstr(HelpControl.Out, "\r\nVER\r\n") || strstr(HelpControl.Out, "VER displays the version"),
+           "ver /? printed %s\n", HelpControl.Out);
+        ok(!strcmp(SyntaxControl.Err, EnglishSyntax), "ver /x printed %s\n", SyntaxControl.Err);
+    }
+
+    CheckCmd("ver ignored", NULL, Version.Out, "", 0);
+    CheckCmd("ver \"x /?\"", NULL, Version.Out, "", 0);
+    CheckCmd("ver ;", NULL, Version.Out, "", 0);
+    CheckCmd("ver /x", NULL, "", SyntaxControl.Err, 1);
+    CheckCmd("ver /", NULL, "", SyntaxControl.Err, 1);
+    CheckCmd("ver /q /x", NULL, "", SyntaxControl.Err, 1);
+    CheckCmd("ver x/q", NULL, "", SyntaxControl.Err, 1);
+    CheckCmd("ver x /q", NULL, "", SyntaxControl.Err, 1);
+    CheckCmd("ver / /?", NULL, "", SyntaxControl.Err, 1);
+    CheckCmd("ver //?", NULL, "", SyntaxControl.Err, 1);
+    CheckCmd("ver \"/q\"", NULL, "", SyntaxControl.Err, 1);
+    CheckCmd("ver \"/?\"", NULL, "", SyntaxControl.Err, 1);
+    CheckCmd("ver /\"x/?\"", NULL, "", SyntaxControl.Err, 1);
+    CheckCmd("ver /\"x\" /?", NULL, HelpControl.Out, "", 1);
+    CheckCmd("ver \" /?\" /q", NULL, Version.Out, "", 0);
+    CheckCmd("ver \"x\" /q", NULL, Version.Out, "", 0);
+    CheckCmd("ver x \"/q\"", NULL, "", SyntaxControl.Err, 1);
+
+    for (Index = 0; Index < ARRAYSIZE(Requests); ++Index)
+    {
+        if (RunCmd(Requests[Index], NULL, &Result))
+        {
+            ok(strstr(Result.Out, HelpControl.Out) != NULL, "%s printed %s\n", Requests[Index], Result.Out);
+            ok(!*Result.Err, "%s wrote %s to stderr\n", Requests[Index], Result.Err);
+            ok(Result.Exit == 1, "%s returned %lu\n", Requests[Index], Result.Exit);
+        }
+    }
+    for (Index = 0; Index < ARRAYSIZE(BatchCases); ++Index)
+    {
+        StringCbPrintfA(Batch, sizeof(Batch), "@echo off\r\ncmd /d /c exit 7\r\n%s\r\necho after=%%errorlevel%%\r\nexit /b 0\r\n",
+                        BatchCases[Index].Command);
+        WriteText("ver.cmd", Batch);
+        if (BatchCases[Index].Help)
+            StringCbPrintfA(Expected, sizeof(Expected), "%safter=%s\r\n", HelpControl.Out, BatchCases[Index].After);
+        else
+            StringCbPrintfA(Expected, sizeof(Expected), "after=%s\r\n", BatchCases[Index].After);
+        CheckCmd("ver.cmd", NULL, Expected, BatchCases[Index].Help ? "" : SyntaxControl.Err, 0);
+    }
+    CleanupDirs();
+}
