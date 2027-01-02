@@ -194,8 +194,12 @@ NTSTATUS FASTCALL IofCallDriver(PDEVICE_OBJECT DeviceObject, PIRP Irp)
         Status = ListObjects();
     else if (HasFirmware && Request.Code == IOCTL_ACPI_EVAL_METHOD_EX)
         Status = EvaluateMethod();
-    Request.IoStatus->Status = Status;
-    Request.Event->Header.SignalState = 1;
+    /* An error that is not pended is only the return value, the I/O manager leaves the status block and the event alone */
+    if (!NT_ERROR(Status) || IsPending)
+    {
+        Request.IoStatus->Status = Status;
+        Request.Event->Header.SignalState = 1;
+    }
     return IsPending ? STATUS_PENDING : Status;
 }
 
@@ -405,6 +409,9 @@ static VOID TestLimits(VOID)
     HOST_CHECK(!Length && Information.NumberOfPorts == 0xA5A5A5A5);
     Query("no firmware");
     CheckPorts("no firmware", NULL, 0);
+    IsPending = TRUE;
+    Query("no firmware, answered late");
+    CheckPorts("no firmware, answered late", NULL, 0);
 }
 
 static VOID TestFirmware(VOID)
