@@ -8,6 +8,7 @@
 /* INCLUDES *******************************************************************/
 
 #include "ksecdd.h"
+#include <entropy.h>
 #if defined(_M_ARM64) || defined(__aarch64__)
 #include <libernt/arm64/sysreg.h>
 #elif defined(_M_ARM)
@@ -23,6 +24,15 @@
 static KSPIN_LOCK KsecRandomLock;
 static ULONG KsecRandomKey[8];
 static ULONG64 KsecRandomBlockCounter;
+static ULONG64 KsecRandomSeedVersion;
+static ULONG KsecRandomPool[16];
+
+typedef struct _KSEC_ENTROPY_SOURCE
+{
+    BOOLEAN Seeded;
+} KSEC_ENTROPY_SOURCE, *PKSEC_ENTROPY_SOURCE;
+
+#define TAG_KSEC_ENTROPY 'tnEK'
 
 static const ULONG KsecRandomSigma[4] = { 0x61707865, 0x3320646E, 0x79622D32, 0x6B206574 };
 
@@ -109,6 +119,18 @@ KsecRandomAbsorb(
     KsecRandomPermutePool(Pool);
 }
 
+static
+VOID
+KsecRandomPublishSeedVersion(VOID)
+{
+    NTSTATUS Status;
+
+    KsecRandomSeedVersion++;
+    Status = RtlSetSystemGlobalData(GlobalDataIdRngSeedVersion, &KsecRandomSeedVersion, sizeof(KsecRandomSeedVersion));
+    ASSERT(NT_SUCCESS(Status));
+    DBG_UNREFERENCED_LOCAL_VARIABLE(Status);
+}
+
 VOID
 NTAPI
 KsecInitializeRandomSupport(VOID)
@@ -145,6 +167,9 @@ KsecInitializeRandomSupport(VOID)
 
     RtlCopyMemory(KsecRandomKey, &Pool[4], sizeof(KsecRandomKey));
     KsecRandomBlockCounter = (ULONG64)PerformanceCounter.QuadPart ^ (ULONG64)SystemTime.QuadPart;
+    KsecRandomPermutePool(Pool);
+    RtlCopyMemory(KsecRandomPool, Pool, sizeof(KsecRandomPool));
+    KsecRandomPublishSeedVersion();
 
     RtlSecureZeroMemory(&EntropyData, sizeof(EntropyData));
     RtlSecureZeroMemory(Pool, sizeof(Pool));
@@ -214,6 +239,82 @@ KsecGenRandom(
 
     RtlSecureZeroMemory(Input, sizeof(Input));
     RtlSecureZeroMemory(Output, sizeof(Output));
+    return STATUS_SUCCESS;
+}
+
+NTSTATUS
+NTAPI
+EntropyRegisterSource(
+    _Out_ ENTROPY_SOURCE_HANDLE *phEntropySource,
+    _In_ ENTROPY_SOURCE_TYPE entropySourceType,
+    _In_ PCWSTR entropySourceName)
+{
+    PKSEC_ENTROPY_SOURCE Source;
+
+    ASSERT(KeGetCurrentIrql() <= DISPATCH_LEVEL);
+
+    if (phEntropySource == NULL || (ULONG)entropySourceType - 1 >= ENTROPY_SOURCE_TYPE_HIGH_PUSH || entropySourceName == NULL)
+        return STATUS_INVALID_PARAMETER;
+
+    Source = ExAllocatePoolWithTag(NonPagedPoolNx, sizeof(*Source), TAG_KSEC_ENTROPY);
+    if (Source == NULL)
+        return STATUS_INSUFFICIENT_RESOURCES;
+
+    Source->Seeded = FALSE;
+    *phEntropySource = Source;
+    return STATUS_SUCCESS;
+}
+
+NTSTATUS
+NTAPI
+EntropyUnregisterSource(
+    _In_ ENTROPY_SOURCE_HANDLE hEntropySource)
+{
+    if (hEntropySource == NULL)
+        return STATUS_INVALID_PARAMETER;
+
+    ExFreePoolWithTag(hEntropySource, TAG_KSEC_ENTROPY);
+    return STATUS_SUCCESS;
+}
+
+/* TODO: reseed from the pool on a schedule; later data of a source waits for the next source until then */
+NTSTATUS
+NTAPI
+EntropyProvideData(
+    _In_ ENTROPY_SOURCE_HANDLE hEntropySource,
+    _In_reads_bytes_(cbData) const UCHAR *pbData,
+    _In_ SIZE_T cbData,
+    _In_ ULONG entropyEstimateInMilliBits)
+{
+    PKSEC_ENTROPY_SOURCE Source = hEntropySource;
+    LARGE_INTEGER PerformanceCounter;
+    ULONG Digest[16] = {0};
+    KIRQL OldIrql;
+
+    UNREFERENCED_PARAMETER(entropyEstimateInMilliBits);
+    ASSERT(KeGetCurrentIrql() <= DISPATCH_LEVEL);
+
+    if (Source == NULL || pbData == NULL || cbData == 0)
+        return STATUS_INVALID_PARAMETER;
+
+    /* The caller's buffer may be pageable: only its digest is read under the lock */
+    RtlCopyMemory(Digest, KsecRandomSigma, sizeof(KsecRandomSigma));
+    KsecRandomAbsorb(Digest, pbData, cbData);
+
+    PerformanceCounter = KeQueryPerformanceCounter(NULL);
+    KeAcquireSpinLock(&KsecRandomLock, &OldIrql);
+    KsecRandomAbsorb(KsecRandomPool, &PerformanceCounter, sizeof(PerformanceCounter));
+    KsecRandomAbsorb(KsecRandomPool, Digest, sizeof(Digest));
+    if (!Source->Seeded)
+    {
+        Source->Seeded = TRUE;
+        KsecRandomAbsorb(KsecRandomPool, KsecRandomKey, sizeof(KsecRandomKey));
+        RtlCopyMemory(KsecRandomKey, &KsecRandomPool[4], sizeof(KsecRandomKey));
+        KsecRandomPermutePool(KsecRandomPool);
+        KsecRandomPublishSeedVersion();
+    }
+    KeReleaseSpinLock(&KsecRandomLock, OldIrql);
+    RtlSecureZeroMemory(Digest, sizeof(Digest));
     return STATUS_SUCCESS;
 }
 

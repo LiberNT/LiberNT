@@ -40,6 +40,10 @@ BOOL WINAPI DllMain( HINSTANCE instance, DWORD reason, void *reserved )
         DisableThreadLibraryCalls( instance );
         RosCsprngProcessAttach();
     }
+    else if (reason == DLL_PROCESS_DETACH && !reserved)
+    {
+        RosCsprngProcessDetach();
+    }
     return TRUE;
 }
 #endif

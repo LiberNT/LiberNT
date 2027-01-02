@@ -23,4 +23,7 @@
 @ stdcall BCryptSecretAgreement(ptr ptr ptr long) ksecdd.BCryptSecretAgreement
 @ stdcall BCryptDeriveKey(ptr wstr ptr ptr long ptr long) ksecdd.BCryptDeriveKey
 @ stdcall BCryptDestroySecret(ptr) ksecdd.BCryptDestroySecret
+@ stdcall EntropyProvideData(ptr ptr long long) ksecdd.EntropyProvideData
+@ stdcall EntropyRegisterSource(ptr long wstr) ksecdd.EntropyRegisterSource
+@ stdcall EntropyUnregisterSource(ptr) ksecdd.EntropyUnregisterSource
 @ cdecl SystemPrng(ptr long) ksecdd.SystemPrng

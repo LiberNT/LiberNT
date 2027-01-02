@@ -21,6 +21,10 @@ VOID
 NTAPI
 RosCsprngProcessAttach(VOID);
 
+VOID
+NTAPI
+RosCsprngProcessDetach(VOID);
+
 #ifdef __cplusplus
 }
 #endif

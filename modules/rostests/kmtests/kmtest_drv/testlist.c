@@ -470,6 +470,7 @@ KMT_TESTFUNC Test_KdUsbNetRules;
 KMT_TESTFUNC Test_KsecBcrypt;
 KMT_TESTFUNC Test_KsecBcryptKeyPair;
 KMT_TESTFUNC Test_KsecBcryptSign;
+KMT_TESTFUNC Test_KsecEntropySource;
 KMT_TESTFUNC Test_KeWddmExports;
 KMT_TESTFUNC Test_KeWin32kImports;
 KMT_TESTFUNC Test_KeApc;
@@ -1234,6 +1235,7 @@ const KMT_TEST TestList[] =
     { "KsecBcrypt",                         Test_KsecBcrypt },
     { "KsecBcryptKeyPair",                  Test_KsecBcryptKeyPair },
     { "KsecBcryptSign",                     Test_KsecBcryptSign },
+    { "KsecEntropySource",                  Test_KsecEntropySource },
     { "KeWddmExports",                      Test_KeWddmExports },
     { "KeWin32kImports",                    Test_KeWin32kImports },
     { "KeApc",                              Test_KeApc },
