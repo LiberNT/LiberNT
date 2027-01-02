@@ -75,6 +75,7 @@ extern void func_TrayContextMenu(void);
 extern void func_TrayPanelFullScreen(void);
 extern void func_TraySizing(void);
 extern void func_UninstallMatch(void);
+extern void func_VolumeFlyout(void);
 extern void func_VolumeOsd(void);
 extern void func_ZoomedWorkArea(void);
 
@@ -153,6 +154,7 @@ const struct test winetest_testlist[] =
     { "TrayPanelFullScreen", func_TrayPanelFullScreen },
     { "TraySizing", func_TraySizing },
     { "UninstallMatch", func_UninstallMatch },
+    { "VolumeFlyout", func_VolumeFlyout },
     { "VolumeOsd", func_VolumeOsd },
     { "ZoomedWorkArea", func_ZoomedWorkArea },
     { "AutostartUser", func_AutostartUser },

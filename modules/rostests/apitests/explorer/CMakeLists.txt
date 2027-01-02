@@ -37,6 +37,7 @@ list(APPEND SOURCE
     TrayNotify.c
     TrayPanelFullScreen.c
     UninstallLink.c
+    VolumeFlyout.c
     VolumeOsd.c
     ZoomedWorkArea.c
     testlist.c)
