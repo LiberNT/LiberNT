@@ -24,6 +24,10 @@ target_include_directories(dwmcore PRIVATE
     ${LIBERNT_SOURCE_DIR}/base/system/dwm)
 
 set_module_type(dwmcore win32dll UNICODE)
+if(CMAKE_C_COMPILER_ID STREQUAL "GNU" OR CMAKE_C_COMPILER_ID STREQUAL "Clang")
+    # Every composed frame runs its pixel loops over the changed parts of the display
+    set_property(SOURCE ../../../base/system/dwm/dwm.c APPEND PROPERTY COMPILE_OPTIONS -O2)
+endif()
 if(CMAKE_C_COMPILER_ID MATCHES "Clang")
     target_link_options(dwmcore PRIVATE
         -Wl,-Xlink=/version:10.0

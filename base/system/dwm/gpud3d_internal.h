@@ -114,6 +114,7 @@ BOOL DwmGpuInternalDraw(DwmGpuTexture &Target, DwmGpuShader Program, const RECT 
                         ID3D11BlendState *BlendOverride = NULL);
 BOOL DwmGpuInternalFilterCapture(const RECT &Bounds, ULONG Radius, const RECT *Shown, ULONG ShownCount,
                                  DwmGpuBlurResult *Out);
+const DwmGpuBlurResult *DwmBackdropPanelCapture(const DWM_WIN *Window);
 BOOL DwmBackdropKeyMaterial(const DWM_WIN *Window, LONG OriginX, LONG OriginY, DwmGpuConstants &Data,
                             DwmGpuBlurResult *Blur);
 BOOL DwmBackdropRenderSolidBands(DwmGpuTexture &Canvas,
