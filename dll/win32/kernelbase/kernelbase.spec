@@ -522,6 +522,7 @@
 @ stdcall GetPackagePathByFullName(wstr ptr ptr)
 @ stdcall GetPackagesByPackageFamily(wstr ptr ptr ptr ptr)
 @ stdcall -thunk -version=0x601+ GetPerformanceInfo(ptr long) kernel32.K32GetPerformanceInfo
+@ stdcall GetPersistedRegistryLocationW(wstr wstr ptr long ptr)
 @ stdcall -thunk -version=0x600+ GetPhysicallyInstalledSystemMemory(ptr) kernel32.GetPhysicallyInstalledSystemMemory
 @ stdcall -thunk GetPriorityClass(long) kernel32.GetPriorityClass
 @ stdcall GetPrivateObjectSecurity(ptr long ptr long ptr)
@@ -1419,6 +1420,7 @@
 @ stdcall VirtualQuery(ptr ptr long)
 @ stdcall VirtualQueryEx(long ptr ptr long)
 @ stdcall VirtualUnlock(ptr long)
+@ stdcall WTSGetServiceSessionId()
 @ stdcall -thunk WaitCommEvent(long ptr ptr) kernel32.WaitCommEvent
 @ stdcall -thunk WaitForDebugEvent(ptr long) kernel32.WaitForDebugEvent
 @ stdcall -thunk -version=0xA00+ WaitForDebugEventEx(ptr long) kernel32.WaitForDebugEventEx

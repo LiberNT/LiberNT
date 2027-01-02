@@ -1,0 +1,74 @@
+/*
+ * PROJECT:     LiberNT user32
+ * LICENSE:     LGPL-2.1-or-later (https://spdx.org/licenses/LGPL-2.1-or-later)
+ * PURPOSE:     bg-BG resources, from the translations of Wine
+ * COPYRIGHT:   Copyright the authors of the Wine bg.po translation
+ */
+
+LANGUAGE LANG_BULGARIAN, SUBLANG_DEFAULT
+
+SYSMENU MENU
+{
+    MENUITEM "&Restore", 61728
+    MENUITEM "&Премести", 61456
+    MENUITEM "&Размер", 61440
+    MENUITEM "&Намали", 61472
+    MENUITEM "&Увеличи", 61488
+    MENUITEM SEPARATOR
+    MENUITEM "&Затвори\tAlt+F4", 61536
+}
+
+SYSMENUMDI MENU
+{
+    MENUITEM "&Restore", 61728
+    MENUITEM "&Премести", 61456
+    MENUITEM "&Размер", 61440
+    MENUITEM "&Намали", 61472
+    MENUITEM "&Увеличи", 61488
+    MENUITEM SEPARATOR
+    MENUITEM "&Затвори\tCtrl+F4", 61536
+    MENUITEM SEPARATOR
+    MENUITEM "Nex&t\tCtrl+F6", 61504
+}
+
+EDITMENU MENU
+{
+    POPUP ""
+    BEGIN
+        MENUITEM "&Отмени", EM_UNDO
+        MENUITEM SEPARATOR
+        MENUITEM "&Изрежи", WM_CUT
+        MENUITEM "&Копирай", WM_COPY
+        MENUITEM "&Вмъкни", WM_PASTE
+        MENUITEM "Из&трий", WM_CLEAR
+        MENUITEM SEPARATOR
+        MENUITEM "Select &All", EM_SETSEL
+    END
+}
+
+STRINGTABLE
+{
+    IDS_ERROR "Грешка"
+    IDS_MDI_MOREWINDOWS "&Още прозорци..."
+    IDS_STRING_OK, "OK"
+    IDS_STRING_CANCEL, "Отмени"
+    IDS_STRING_ABORT, "Пре&крати"
+    IDS_STRING_RETRY, "От&ново"
+    IDS_STRING_IGNORE, "&Пропусни"
+    IDS_STRING_YES, "&Да"
+    IDS_STRING_NO, "&Не"
+    IDS_STRING_CLOSE, "&Затвори"
+    IDS_STRING_HELP, "Помощ"
+    IDS_STRING_TRYAGAIN, "&Try Again"
+    IDS_STRING_CONTINUE, "&Continue"
+}
+
+MDI_MOREWINDOWS DIALOG 20, 20, 232, 122
+STYLE DS_MODALFRAME | WS_POPUP | WS_CAPTION | WS_SYSMENU
+CAPTION "Select Window"
+FONT 8, "MS Shell Dlg"
+BEGIN
+    LISTBOX         MDI_IDC_LISTBOX, 5, 7, 222, 90, WS_VSCROLL | WS_HSCROLL /* defined in mdi.h */
+    DEFPUSHBUTTON   "OK", IDOK, 75, 100, 35, 14
+    PUSHBUTTON      "Отмени", IDCANCEL, 120, 100, 35, 14
+END

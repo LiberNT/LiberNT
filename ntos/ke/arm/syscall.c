@@ -6,6 +6,7 @@
  */
 
 #include <ntoskrnl.h>
+#include <internal/psw32.h>
 #include "kiarm.h"
 #define NDEBUG
 #include <debug.h>
@@ -29,7 +30,7 @@ KiArmNeedsGuiConversion(
 {
     return !Thread->Header.Minimal && ((TrapFrame->R12 >> TABLE_OFFSET_BITS) == WIN32K_SERVICE_INDEX) &&
            !Thread->GuiThread && KeServiceDescriptorTableShadow[WIN32K_SERVICE_INDEX].Base &&
-           PspW32ProcessCallout && PspW32ThreadCallout;
+           PsWin32CalloutsEstablished();
 }
 
 static

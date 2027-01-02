@@ -256,6 +256,7 @@ void d2d_device_context_draw_command_list(struct d2d_device_context *context, st
     const D2D1_DRAWING_STATE_DESCRIPTION1 state = context->drawing_state;
     IDWriteRenderingParams *params = context->text_rendering_params;
     struct d2d_image_sink sink = { { &d2d_image_sink_vtbl }, iface };
+    ID3D11BlendState *image_blend = context->image_blend;
     D2D1_LAYER_PARAMETERS1 layer;
     HRESULT hr;
 
@@ -277,7 +278,8 @@ void d2d_device_context_draw_command_list(struct d2d_device_context *context, st
         sink.transform._32 -= image_rect->top;
     }
     d2d_matrix_multiply(&sink.transform, &state.transform);
-    sink.isolated = list->isolated || state.primitiveBlend != D2D1_PRIMITIVE_BLEND_SOURCE_OVER;
+    sink.isolated = list->isolated || state.primitiveBlend != D2D1_PRIMITIVE_BLEND_SOURCE_OVER || image_blend;
+    context->image_blend = NULL;
 
     if (params)
         IDWriteRenderingParams_AddRef(params);
@@ -300,8 +302,10 @@ void d2d_device_context_draw_command_list(struct d2d_device_context *context, st
         d2d_device_context_set_error(context, hr);
 
     ID2D1DeviceContext_SetPrimitiveBlend(iface, state.primitiveBlend);
+    context->image_blend = image_blend;
     if (sink.isolated)
         ID2D1DeviceContext_PopLayer(iface);
+    context->image_blend = NULL;
     if (image_rect)
         ID2D1DeviceContext_PopAxisAlignedClip(iface);
     ID2D1DeviceContext_SetTextRenderingParams(iface, params);

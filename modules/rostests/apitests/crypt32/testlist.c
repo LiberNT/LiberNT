@@ -28,10 +28,14 @@ extern void func_EncryptionOids(void);
 extern void func_FileStoreOpen(void);
 extern void func_FindOIDInfo(void);
 extern void func_GeneralizedTime(void);
+extern void func_KeyIdentifier(void);
+extern void func_NameStrings(void);
+extern void func_OidTable(void);
 extern void func_NameToStr(void);
 extern void func_ObjectIdentifier(void);
 extern void func_OtherName(void);
 extern void func_PfxKeySpec(void);
+extern void func_PssSignature(void);
 extern void func_RevocationDate(void);
 extern void func_RevocationTimeout(void);
 extern void func_RootProgram(void);
@@ -39,6 +43,7 @@ extern void func_StoredKeySign(void);
 extern void func_StrToName(void);
 extern void func_SystemStoreCa(void);
 extern void func_SerializedStore(void);
+extern void func_SmimeCapabilities(void);
 extern void func_SystemStoreService(void);
 extern void func_SystemStoreLowIntegrity(void);
 extern void func_SystemStoreLowIntegrityChild(void);
@@ -74,10 +79,14 @@ const struct test winetest_testlist[] =
     { "FileStoreOpen", func_FileStoreOpen },
     { "FindOIDInfo", func_FindOIDInfo },
     { "GeneralizedTime", func_GeneralizedTime },
+    { "KeyIdentifier", func_KeyIdentifier },
+    { "NameStrings", func_NameStrings },
+    { "OidTable", func_OidTable },
     { "NameToStr", func_NameToStr },
     { "ObjectIdentifier", func_ObjectIdentifier },
     { "OtherName", func_OtherName },
     { "PfxKeySpec", func_PfxKeySpec },
+    { "PssSignature", func_PssSignature },
     { "RevocationDate", func_RevocationDate },
     { "RevocationTimeout", func_RevocationTimeout },
     { "RootProgram", func_RootProgram },
@@ -85,6 +94,7 @@ const struct test winetest_testlist[] =
     { "StrToName", func_StrToName },
     { "SystemStoreCa", func_SystemStoreCa },
     { "SerializedStore", func_SerializedStore },
+    { "SmimeCapabilities", func_SmimeCapabilities },
     { "SystemStoreService", func_SystemStoreService },
     { "SystemStoreLowIntegrity", func_SystemStoreLowIntegrity },
     { "SystemStoreLowIntegrityChild", func_SystemStoreLowIntegrityChild },

@@ -1641,9 +1641,15 @@ static BOOL CRYPT_AsnDecodeNameValueInternal(const BYTE *pbEncoded,
                 bytesNeeded += dataLen;
             break;
         case ASN_UNIVERSALSTRING:
+#ifdef __LIBERNT__
+            valueType = CERT_RDN_UNIVERSAL_STRING;
+            bytesNeeded += dataLen;
+            break;
+#else
             FIXME("ASN_UNIVERSALSTRING: unimplemented\n");
             SetLastError(CRYPT_E_ASN1_BADTAG);
             return FALSE;
+#endif
         case ASN_BMPSTRING:
             valueType = CERT_RDN_BMP_STRING;
             bytesNeeded += dataLen;
@@ -1654,8 +1660,15 @@ static BOOL CRYPT_AsnDecodeNameValueInternal(const BYTE *pbEncoded,
              (LPCSTR)pbEncoded + 1 + lenBytes, dataLen, NULL, 0) * sizeof(WCHAR);
             break;
         default:
+#ifdef __LIBERNT__
+            valueType = CERT_RDN_ENCODED_BLOB;
+            if (!(dwFlags & CRYPT_DECODE_NOCOPY_FLAG))
+                bytesNeeded += 1 + lenBytes + dataLen;
+            break;
+#else
             SetLastError(CRYPT_E_ASN1_BADTAG);
             return FALSE;
+#endif
         }
 
         if (pcbDecoded)
@@ -1672,6 +1685,17 @@ static BOOL CRYPT_AsnDecodeNameValueInternal(const BYTE *pbEncoded,
         {
             *pcbStructInfo = bytesNeeded;
             value->dwValueType = valueType;
+#ifdef __LIBERNT__
+            if (valueType == CERT_RDN_ENCODED_BLOB)
+            {
+                value->Value.cbData = 1 + lenBytes + dataLen;
+                if (!(dwFlags & CRYPT_DECODE_NOCOPY_FLAG))
+                    memcpy(value->Value.pbData, pbEncoded, value->Value.cbData);
+                else
+                    value->Value.pbData = (LPBYTE)pbEncoded;
+            }
+            else
+#endif
             if (dataLen)
             {
                 DWORD i;
@@ -1700,12 +1724,28 @@ static BOOL CRYPT_AsnDecodeNameValueInternal(const BYTE *pbEncoded,
                 {
                     LPWSTR str = (LPWSTR)value->Value.pbData;
 
+#ifdef __LIBERNT__
+                    value->Value.cbData = dataLen / 2 * 2;
+#else
                     value->Value.cbData = dataLen;
+#endif
                     for (i = 0; i < dataLen / 2; i++)
                         str[i] = (pbEncoded[1 + lenBytes + 2 * i] << 8) |
                          pbEncoded[1 + lenBytes + 2 * i + 1];
                     break;
                 }
+#ifdef __LIBERNT__
+                case ASN_UNIVERSALSTRING:
+                    value->Value.cbData = dataLen / 4 * 4;
+                    for (i = 0; i < dataLen / 4; i++)
+                    {
+                        const BYTE *from = pbEncoded + 1 + lenBytes + 4 * i;
+                        DWORD ch = ((DWORD)from[0] << 24) | (from[1] << 16) | (from[2] << 8) | from[3];
+
+                        memcpy(value->Value.pbData + 4 * i, &ch, sizeof(ch));
+                    }
+                    break;
+#endif
                 case ASN_UTF8STRING:
                 {
                     LPWSTR str = (LPWSTR)value->Value.pbData;
@@ -1713,6 +1753,10 @@ static BOOL CRYPT_AsnDecodeNameValueInternal(const BYTE *pbEncoded,
                     value->Value.cbData = MultiByteToWideChar(CP_UTF8, 0,
                      (LPCSTR)pbEncoded + 1 + lenBytes, dataLen, 
                      str, bytesNeeded - sizeof(CERT_NAME_VALUE)) * 2;
+#ifdef __LIBERNT__
+                    while (value->Value.cbData && !str[value->Value.cbData / 2 - 1])
+                        value->Value.cbData -= 2;
+#endif
                     break;
                 }
                 }
@@ -1726,6 +1770,65 @@ static BOOL CRYPT_AsnDecodeNameValueInternal(const BYTE *pbEncoded,
     }
     return ret;
 }
+
+#ifdef __LIBERNT__
+static BOOL CRYPT_HasZeroInside(BYTE tag, const BYTE *data, DWORD size)
+{
+    DWORD width, i, j;
+    BOOL zero = FALSE;
+    BYTE any;
+
+    switch (tag)
+    {
+    case ASN_NUMERICSTRING:
+    case ASN_PRINTABLESTRING:
+    case ASN_T61STRING:
+    case ASN_VIDEOTEXSTRING:
+    case ASN_IA5STRING:
+    case ASN_GRAPHICSTRING:
+    case ASN_VISIBLESTRING:
+    case ASN_GENERALSTRING:
+    case ASN_UTF8STRING:
+        width = 1;
+        break;
+    case ASN_BMPSTRING:
+        width = 2;
+        break;
+    case ASN_UNIVERSALSTRING:
+        width = 4;
+        break;
+    default:
+        return FALSE;
+    }
+    for (i = 0; i + width <= size; i += width)
+    {
+        for (any = 0, j = 0; j < width; j++)
+            any |= data[i + j];
+        if (any && zero)
+            return TRUE;
+        if (!any)
+            zero = TRUE;
+    }
+    return FALSE;
+}
+
+static BOOL CRYPT_AsnDecodeRdnValue(const BYTE *pbEncoded, DWORD cbEncoded,
+ DWORD dwFlags, void *pvStructInfo, DWORD *pcbStructInfo, DWORD *pcbDecoded)
+{
+    DWORD dataLen;
+
+    if (!CRYPT_GetLen(pbEncoded, cbEncoded, &dataLen))
+        return FALSE;
+    if (CRYPT_HasZeroInside(pbEncoded[0],
+     pbEncoded + 1 + GET_LEN_BYTES(pbEncoded[1]), dataLen))
+    {
+        SetLastError(ERROR_SUCCESS);
+        return FALSE;
+    }
+    return CRYPT_AsnDecodeNameValueInternal(pbEncoded, cbEncoded, dwFlags,
+     pvStructInfo, pcbStructInfo, pcbDecoded);
+}
+#endif
 
 static BOOL WINAPI CRYPT_AsnDecodeNameValue(DWORD dwCertEncodingType,
  LPCSTR lpszStructType, const BYTE *pbEncoded, DWORD cbEncoded, DWORD dwFlags,
@@ -1949,16 +2052,50 @@ static BOOL WINAPI CRYPT_AsnDecodeUnicodeNameValue(DWORD dwCertEncodingType,
     return ret;
 }
 
+#ifdef __LIBERNT__
+static BOOL CRYPT_AsnDecodeNameOid(const BYTE *pbEncoded, DWORD cbEncoded,
+ DWORD dwFlags, void *pvStructInfo, DWORD *pcbStructInfo, DWORD *pcbDecoded)
+{
+    DWORD dataLen, bytesNeeded, space = *pcbStructInfo;
+    const BYTE *data;
+
+    if (!CRYPT_GetLen(pbEncoded, cbEncoded, &dataLen))
+        return FALSE;
+    data = pbEncoded + 1 + GET_LEN_BYTES(pbEncoded[1]);
+    if (pcbDecoded)
+        *pcbDecoded = data - pbEncoded + dataLen;
+    bytesNeeded = sizeof(LPSTR) + CRYPT_FormatNameOid(data, dataLen, NULL) + 1;
+    *pcbStructInfo = bytesNeeded;
+    if (!pvStructInfo)
+        return TRUE;
+    if (space < bytesNeeded)
+    {
+        SetLastError(ERROR_MORE_DATA);
+        return FALSE;
+    }
+    CRYPT_FormatNameOid(data, dataLen, *(LPSTR *)pvStructInfo);
+    return TRUE;
+}
+#endif
+
 static BOOL CRYPT_AsnDecodeRdnAttr(const BYTE *pbEncoded, DWORD cbEncoded,
  DWORD dwFlags, void *pvStructInfo, DWORD *pcbStructInfo, DWORD *pcbDecoded)
 {
     BOOL ret;
     struct AsnDecodeSequenceItem items[] = {
      { ASN_OBJECTIDENTIFIER, offsetof(CERT_RDN_ATTR, pszObjId),
+#ifdef __LIBERNT__
+       CRYPT_AsnDecodeNameOid, sizeof(LPSTR), FALSE, TRUE,
+#else
        CRYPT_AsnDecodeOidIgnoreTag, sizeof(LPSTR), FALSE, TRUE,
+#endif
        offsetof(CERT_RDN_ATTR, pszObjId), 0 },
      { 0, offsetof(CERT_RDN_ATTR, dwValueType),
+#ifdef __LIBERNT__
+       CRYPT_AsnDecodeRdnValue, sizeof(CERT_NAME_VALUE),
+#else
        CRYPT_AsnDecodeNameValueInternal, sizeof(CERT_NAME_VALUE),
+#endif
        FALSE, TRUE, offsetof(CERT_RDN_ATTR, Value.pbData), 0 },
     };
     CERT_RDN_ATTR *attr = pvStructInfo;
@@ -1971,6 +2108,10 @@ static BOOL CRYPT_AsnDecodeRdnAttr(const BYTE *pbEncoded, DWORD cbEncoded,
     ret = CRYPT_AsnDecodeSequence(items, ARRAY_SIZE(items),
      pbEncoded, cbEncoded, dwFlags, NULL, attr, pcbStructInfo, pcbDecoded,
      attr ? attr->pszObjId : NULL);
+#ifdef __LIBERNT__
+    if (ret && attr && !attr->pszObjId)
+        attr->pszObjId = (LPSTR)"";
+#endif
     if (attr)
     {
         TRACE("attr->pszObjId is %p (%s)\n", attr->pszObjId,
@@ -3190,6 +3331,17 @@ static BOOL CRYPT_AsnDecodeAltNameEntry(const BYTE *pbEncoded, DWORD cbEncoded,
             bytesNeeded += dataLen;
             break;
         case 8: /* registeredID */
+#ifdef __LIBERNT__
+        {
+            DWORD oidSize = 0;
+
+            ret = CRYPT_AsnDecodeOidIgnoreTag(pbEncoded, cbEncoded, 0, NULL,
+             &oidSize, NULL);
+            if (ret)
+                bytesNeeded += oidSize - sizeof(LPSTR);
+            break;
+        }
+#else
             ret = CRYPT_AsnDecodeOidIgnoreTag(pbEncoded, cbEncoded, 0, NULL,
              &dataLen, NULL);
             if (ret)
@@ -3200,6 +3352,7 @@ static BOOL CRYPT_AsnDecodeAltNameEntry(const BYTE *pbEncoded, DWORD cbEncoded,
                 bytesNeeded += dataLen - sizeof(LPSTR);
             }
             break;
+#endif
         case 0: /* otherName */
         {
             const BYTE *content = pbEncoded + 1 + lenBytes;
@@ -3295,8 +3448,14 @@ static BOOL CRYPT_AsnDecodeAltNameEntry(const BYTE *pbEncoded, DWORD cbEncoded,
                      dataLen);
                     break;
                 case 8: /* registeredID */
+#ifdef __LIBERNT__
+                    bytesNeeded -= sizeof(CERT_ALT_NAME_ENTRY) - sizeof(LPSTR);
+                    ret = CRYPT_AsnDecodeOidIgnoreTag(pbEncoded, cbEncoded, 0,
+                     &entry->pszRegisteredID, &bytesNeeded, NULL);
+#else
                     ret = CRYPT_AsnDecodeOidIgnoreTag(pbEncoded, cbEncoded, 0,
                      &entry->pszRegisteredID, &dataLen, NULL);
+#endif
                     break;
                 case 0: /* otherName */
                 {
@@ -3343,6 +3502,180 @@ static BOOL CRYPT_AsnDecodeAltNameInternal(const BYTE *pbEncoded,
      NULL, pvStructInfo, pcbStructInfo, pcbDecoded);
     return ret;
 }
+
+#ifdef __LIBERNT__
+struct AsnValue
+{
+    const BYTE *data;
+    DWORD       size;
+};
+
+struct AsnAlgorithm
+{
+    struct AsnValue oid;
+    struct AsnValue parameters;
+};
+
+/* Takes the element with the given tag from the start of the data */
+static BOOL CRYPT_TakeValue(struct AsnValue *from, BYTE tag, struct AsnValue *value)
+{
+    DWORD len, header;
+
+    if (!from->size)
+    {
+        SetLastError(CRYPT_E_ASN1_EOD);
+        return FALSE;
+    }
+    if (from->data[0] != tag)
+    {
+        SetLastError(CRYPT_E_ASN1_BADTAG);
+        return FALSE;
+    }
+    if (!CRYPT_GetLengthIndefinite(from->data, from->size, &len))
+        return FALSE;
+    if (len == CMSG_INDEFINITE_LENGTH)
+    {
+        SetLastError(CRYPT_E_ASN1_CORRUPT);
+        return FALSE;
+    }
+    header = 1 + GET_LEN_BYTES(from->data[1]);
+    value->data = from->data + header;
+    value->size = len;
+    from->data += header + len;
+    from->size -= header + len;
+    return TRUE;
+}
+
+static BOOL CRYPT_CheckNoMoreData(const struct AsnValue *value)
+{
+    if (!value->size)
+        return TRUE;
+    SetLastError(CRYPT_E_ASN1_CORRUPT);
+    return FALSE;
+}
+
+static BOOL CRYPT_TakeAlgorithm(struct AsnValue *from, struct AsnAlgorithm *algorithm)
+{
+    struct AsnValue content;
+
+    if (!CRYPT_TakeValue(from, ASN_SEQUENCE, &content) ||
+     !CRYPT_TakeValue(&content, ASN_OBJECTIDENTIFIER, &algorithm->oid))
+        return FALSE;
+    algorithm->parameters = content;
+    return TRUE;
+}
+
+static BOOL CRYPT_TakeDword(struct AsnValue *from, DWORD *number)
+{
+    struct AsnValue value;
+
+    if (!CRYPT_TakeValue(from, ASN_INTEGER, &value))
+        return FALSE;
+    if (!value.size)
+    {
+        SetLastError(CRYPT_E_ASN1_CORRUPT);
+        return FALSE;
+    }
+    for (; value.size > sizeof(DWORD) && !value.data[0]; value.size--)
+        value.data++;
+    if (value.size > sizeof(DWORD))
+    {
+        SetLastError(CRYPT_E_ASN1_LARGE);
+        return FALSE;
+    }
+    for (*number = 0; value.size; value.size--)
+        *number = (*number << 8) | *value.data++;
+    return TRUE;
+}
+
+static DWORD CRYPT_AlgorithmSpace(const struct AsnAlgorithm *algorithm)
+{
+    return CRYPT_FormatOid(algorithm->oid.data, algorithm->oid.size, NULL) + 1 +
+     algorithm->parameters.size;
+}
+
+static BYTE *CRYPT_StoreAlgorithm(const struct AsnAlgorithm *algorithm,
+ CRYPT_ALGORITHM_IDENTIFIER *out, BYTE *next)
+{
+    out->pszObjId = (LPSTR)next;
+    next[CRYPT_FormatOid(algorithm->oid.data, algorithm->oid.size, (char *)next)] = 0;
+    next += strlen((char *)next) + 1;
+    out->Parameters.cbData = algorithm->parameters.size;
+    out->Parameters.pbData = algorithm->parameters.size ? next : NULL;
+    memcpy(next, algorithm->parameters.data, algorithm->parameters.size);
+    return next + algorithm->parameters.size;
+}
+
+static BOOL WINAPI CRYPT_AsnDecodeRsaPssParameters(DWORD dwCertEncodingType,
+ LPCSTR lpszStructType, const BYTE *pbEncoded, DWORD cbEncoded, DWORD dwFlags,
+ PCRYPT_DECODE_PARA pDecodePara, void *pvStructInfo, DWORD *pcbStructInfo)
+{
+    static const BYTE sha1[] = { 0x2b, 0x0e, 0x03, 0x02, 0x1a };
+    static const BYTE mgf1[] = { 0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x01, 0x08 };
+    BOOL ret = FALSE;
+
+    __TRY
+    {
+        struct AsnValue data = { pbEncoded, cbEncoded }, content, field, mask;
+        struct AsnAlgorithm hash = { { sha1, sizeof(sha1) } }, maskHash = hash;
+        struct AsnValue maskOid = { mgf1, sizeof(mgf1) };
+        DWORD salt = 20, trailer = PKCS_RSA_SSA_PSS_TRAILER_FIELD_BC, bytesNeeded;
+        const BYTE tag = ASN_CONTEXT | ASN_CONSTRUCTOR;
+
+        ret = CRYPT_TakeValue(&data, ASN_SEQUENCE, &content);
+        if (ret && content.size && content.data[0] == tag)
+            ret = CRYPT_TakeValue(&content, tag, &field) &&
+             CRYPT_TakeAlgorithm(&field, &hash) && CRYPT_CheckNoMoreData(&field);
+        if (ret && content.size && content.data[0] == (tag | 1))
+            ret = CRYPT_TakeValue(&content, tag | 1, &field) &&
+             CRYPT_TakeValue(&field, ASN_SEQUENCE, &mask) &&
+             CRYPT_TakeValue(&mask, ASN_OBJECTIDENTIFIER, &maskOid) &&
+             CRYPT_TakeAlgorithm(&mask, &maskHash) &&
+             CRYPT_CheckNoMoreData(&mask) && CRYPT_CheckNoMoreData(&field);
+        if (ret && content.size && content.data[0] == (tag | 2))
+            ret = CRYPT_TakeValue(&content, tag | 2, &field) &&
+             CRYPT_TakeDword(&field, &salt) && CRYPT_CheckNoMoreData(&field);
+        if (ret && content.size && content.data[0] == (tag | 3))
+            ret = CRYPT_TakeValue(&content, tag | 3, &field) &&
+             CRYPT_TakeDword(&field, &trailer) && CRYPT_CheckNoMoreData(&field);
+        if (ret)
+            ret = CRYPT_CheckNoMoreData(&content);
+        if (ret)
+        {
+            bytesNeeded = sizeof(CRYPT_RSA_SSA_PSS_PARAMETERS) +
+             CRYPT_AlgorithmSpace(&hash) + CRYPT_AlgorithmSpace(&maskHash) +
+             CRYPT_FormatOid(maskOid.data, maskOid.size, NULL) + 1;
+            if (!pvStructInfo)
+                *pcbStructInfo = bytesNeeded;
+            else if ((ret = CRYPT_DecodeEnsureSpace(dwFlags, pDecodePara,
+             pvStructInfo, pcbStructInfo, bytesNeeded)))
+            {
+                CRYPT_RSA_SSA_PSS_PARAMETERS *info;
+                BYTE *next;
+
+                if (dwFlags & CRYPT_DECODE_ALLOC_FLAG)
+                    pvStructInfo = *(BYTE **)pvStructInfo;
+                info = pvStructInfo;
+                next = CRYPT_StoreAlgorithm(&hash, &info->HashAlgorithm,
+                 (BYTE *)(info + 1));
+                next = CRYPT_StoreAlgorithm(&maskHash,
+                 &info->MaskGenAlgorithm.HashAlgorithm, next);
+                info->MaskGenAlgorithm.pszObjId = (LPSTR)next;
+                next[CRYPT_FormatOid(maskOid.data, maskOid.size, (char *)next)] = 0;
+                info->dwSaltLength = salt;
+                info->dwTrailerField = trailer;
+            }
+        }
+    }
+    __EXCEPT_PAGE_FAULT
+    {
+        SetLastError(STATUS_ACCESS_VIOLATION);
+        ret = FALSE;
+    }
+    __ENDTRY
+    return ret;
+}
+#endif
 
 static BOOL WINAPI CRYPT_AsnDecodeAuthorityKeyId(DWORD dwCertEncodingType,
  LPCSTR lpszStructType, const BYTE *pbEncoded, DWORD cbEncoded, DWORD dwFlags,
@@ -7383,6 +7716,9 @@ static CryptDecodeObjectExFunc CRYPT_GetBuiltinDecoder(DWORD dwCertEncodingType,
         case LOWORD(X509_ALGORITHM_IDENTIFIER):
             decodeFunc = CRYPT_AsnDecodeAlgorithmIdentifier;
             break;
+        case LOWORD(PKCS_RSA_SSA_PSS_PARAMETERS):
+            decodeFunc = CRYPT_AsnDecodeRsaPssParameters;
+            break;
 #endif
         case LOWORD(CNG_RSA_PUBLIC_KEY_BLOB):
             decodeFunc = CRYPT_AsnDecodeRsaPubKey_Bcrypt;
@@ -7406,6 +7742,10 @@ static CryptDecodeObjectExFunc CRYPT_GetBuiltinDecoder(DWORD dwCertEncodingType,
         decodeFunc = CRYPT_AsnDecodeUtcTime;
     else if (!strcmp(lpszStructType, szOID_RSA_SMIMECapabilities))
         decodeFunc = CRYPT_AsnDecodeSMIMECapabilities;
+#ifdef __LIBERNT__
+    else if (!strcmp(lpszStructType, szOID_RSA_SSA_PSS))
+        decodeFunc = CRYPT_AsnDecodeRsaPssParameters;
+#endif
     else if (!strcmp(lpszStructType, szOID_AUTHORITY_KEY_IDENTIFIER))
         decodeFunc = CRYPT_AsnDecodeAuthorityKeyId;
     else if (!strcmp(lpszStructType, szOID_LEGACY_POLICY_MAPPINGS))

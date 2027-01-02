@@ -55,6 +55,21 @@ static size_t HostSpan(const wchar_t *Text, const wchar_t *Set, int In)
 #define wcsspn(Text, Set) HostSpan(Text, Set, 1)
 #define wcscspn(Text, Set) HostSpan(Text, Set, 0)
 
+static wchar_t *wcstok_s(wchar_t *Text, const wchar_t *Separators, wchar_t **Context)
+{
+    if (!Text)
+        Text = *Context;
+    if (!Text)
+        return NULL;
+
+    Text += wcsspn(Text, Separators);
+    wchar_t *End = Text + wcscspn(Text, Separators);
+    if (*End)
+        *End++ = 0;
+    *Context = End;
+    return *Text ? Text : NULL;
+}
+
 static int HostNumber(const wchar_t *Text)
 {
     int Value = 0;

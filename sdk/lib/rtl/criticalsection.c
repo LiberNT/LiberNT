@@ -108,7 +108,7 @@ RtlpAllocateDebugInfo(
     }
 
     RtlZeroMemory(DebugInfo, sizeof(*DebugInfo));
-    if (CriticalSection->SpinCount & RTL_CRITICAL_SECTION_FLAG_RESOURCE_TYPE)
+    if (ReadULongPtrNoFence(&CriticalSection->SpinCount) & RTL_CRITICAL_SECTION_FLAG_RESOURCE_TYPE)
         DebugInfo->Type = RTL_RESOURCE_TYPE;
     else
         DebugInfo->Type = RTL_CRITSECT_TYPE;

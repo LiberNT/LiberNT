@@ -63,3 +63,4 @@ NTSTATUS AfdApplyQosMarking(PAFD_FCB FCB);
 
 /* owedsends.c */
 BOOLEAN AfdKeepWaitingSends(PAFD_FCB FCB);
+VOID AfdFreeSendRest(PAFD_FCB FCB);

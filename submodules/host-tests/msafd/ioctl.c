@@ -424,6 +424,16 @@ static VOID Completion(VOID)
     RunApcs();
     HOST_CHECK(RoutineCalls == 1 && !RoutineError);
     HOST_CHECK_MSG(!Sim.Packets && !Sim.EventsSet, "with a routine: %u events, %u packets", Sim.EventsSet, Sim.Packets);
+    HOST_CHECK_MSG(!RoutineBytes && !Overlapped.InternalHigh, "completes with %u bytes", RoutineBytes);
+    HOST_CHECK(!Find(IOCTL_AFD_SET_INFO));
+
+    HOST_CHECK(Queue(Socket, SIO_GET_INTERFACE_LIST, NULL, 0, &Data, 4, USER_EVENT, FALSE) == NO_ERROR && Sim.Packets == 1);
+    HOST_CHECK_MSG(Overlapped.InternalHigh == 12, "interfaces: %u bytes", (UINT)Overlapped.InternalHigh);
+    HOST_CHECK(Queue(Socket, SIO_GET_INTERFACE_LIST, NULL, 0, &Data, 4, NULL, TRUE) == NO_ERROR);
+    RunApcs();
+    HOST_CHECK(RoutineCalls == 1 && !RoutineError && RoutineBytes == 12);
+    Refuse(IOCTL_AFD_END_REQUEST, STATUS_INSUFFICIENT_RESOURCES, 1);
+    HOST_CHECK(Queue(Socket, SIO_GET_INTERFACE_LIST, NULL, 0, &Data, 4, USER_EVENT, FALSE) == WSAENOBUFS);
 
     /* An error is reported at once and completes nothing */
     Sim.HelperResult = WSAEOPNOTSUPP;

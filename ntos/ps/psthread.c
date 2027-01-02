@@ -24,8 +24,7 @@ static
 NTSTATUS
 PspInsertThread(
     _In_ PETHREAD Thread,
-    _In_ PEPROCESS Process,
-    _In_ BOOLEAN FirstThread)
+    _In_ PEPROCESS Process)
 {
 
     PAGED_CODE();
@@ -33,8 +32,7 @@ PspInsertThread(
     KeEnterCriticalRegion();
     ExAcquirePushLockExclusive(&Process->ProcessLock);
 
-    if (Process->ProcessDelete ||
-        (!FirstThread && Process->ProcessExiting))
+    if (Process->ProcessDelete || Process->ProcessExiting)
     {
         ExReleasePushLockExclusive(&Process->ProcessLock);
         KeLeaveCriticalRegion();
@@ -297,7 +295,6 @@ PspCreateThread(
     /* A thread given a routine is the kernel's own, whoever the calling thread last served */
     KPROCESSOR_MODE PreviousMode = (StartRoutine != NULL) ? KernelMode
                                                           : ExGetPreviousMode();
-    BOOLEAN FirstThread = FALSE;
     PEPROCESS Process = NULL;
     PETHREAD Thread = NULL;
     PVOID KernelStack = NULL;
@@ -455,14 +452,7 @@ PspCreateThread(
      */
     ObReferenceObject(Process);
 
-    /*
-     * Whoever brings the active thread count up from nothing is the first
-     * thread, and only the first thread may enter a process that is new.
-     */
-    FirstThread = ((CreateFlags & THREAD_CREATE_FLAGS_INITIAL_THREAD) != 0 ||
-                   Process->ActiveThreads == 0);
-
-    Status = PspInsertThread(Thread, Process, FirstThread);
+    Status = PspInsertThread(Thread, Process);
     if (!NT_SUCCESS(Status))
     {
         if (Teb != NULL) MmDeleteTeb(Process, Teb);

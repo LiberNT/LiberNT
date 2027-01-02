@@ -16,12 +16,8 @@ START_TEST(NtUserUpdatePerUserSystemParameters)
 {
     BOOL bScrRd;
 
-    TEST(NtUserUpdatePerUserSystemParameters(0, 0) == 0);
-    TEST(NtUserUpdatePerUserSystemParameters(0, 1) == 0);
-    TEST(NtUserUpdatePerUserSystemParameters(1, 0) == 0);
-    TEST(NtUserUpdatePerUserSystemParameters(1, 1) == 0);
-    TEST(NtUserUpdatePerUserSystemParameters(0, 2) == 0);
-    TEST(NtUserUpdatePerUserSystemParameters(0, -1) == 0);
+    TEST(NtUserUpdatePerUserSystemParameters(FALSE) == 0);
+    TEST(NtUserUpdatePerUserSystemParameters(TRUE) == 0);
 
 //    NtUserSystemParametersInfo(SPI_SETSCREENREADER, 1, 0, 0);
     NtUserSystemParametersInfo(SPI_GETSCREENREADER, 0, &bScrRd, 0);

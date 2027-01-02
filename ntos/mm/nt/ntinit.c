@@ -707,7 +707,8 @@ MiInitializePhase0(
     MmAvailablePages = (PFN_NUMBER)MiPfnAvailablePages(&MiSystem.Pfn);
     MmResidentAvailablePages = MmAvailablePages;
     MiSystem.CommitLimit = (LONG64)MmAvailablePages + MI_ATOMIC_READ64(&MiSystem.CommittedPages);
-    MiSystem.UnusedSegmentLimit = MI_NT_UNUSED_SEGMENT_LIMIT;
+    MiSystem.UnusedSegmentLimit =
+        (ULONG)(min(PhysicalBytes, min(NonPagedBytes, PagedBytes)) / MI_NT_BYTES_PER_UNUSED_SEGMENT);
     MiSystem.ChargeOwnerCommit = MiChargeProcessCommit;
     MiSystem.ReturnOwnerCommit = MiReturnProcessCommit;
     MiSystem.OwnerProcessors = MiProcessTlbProcessors;

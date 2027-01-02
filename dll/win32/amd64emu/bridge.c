@@ -532,9 +532,9 @@ static const struct
 
 static const UCHAR EmuWin32kServiceCounts[] =
 {
-#define SVC_(Name, Count) Count,
-#include <w32ksvc64.h>
-#undef SVC_
+#define W32KSVC(Name, Count, Where, Failure, Error) Count,
+#include <w32ksvc.h>
+#undef W32KSVC
 };
 
 #undef SVC_WRAP_
