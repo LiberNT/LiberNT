@@ -1553,12 +1553,28 @@ BOOL WINAPI CloseColorProfile( HPROFILE handle )
 /******************************************************************************
  * WcsGetUsePerUserProfiles               [MSCMS.@]
  */
+#ifdef __LIBERNT__
+BOOL WINAPI WcsGetUsePerUserProfiles( const WCHAR* name, DWORD class, BOOL* use_per_user_profile )
+{
+    TRACE( "%s %s %p\n", debugstr_w(name), debugstr_fourcc(class), use_per_user_profile );
+
+    if (!name || !use_per_user_profile || (class != CLASS_MONITOR && class != CLASS_PRINTER && class != CLASS_SCANNER))
+    {
+        SetLastError( ERROR_INVALID_PARAMETER );
+        return FALSE;
+    }
+
+    *use_per_user_profile = FALSE;
+    return TRUE;
+}
+#else
 BOOL WINAPI WcsGetUsePerUserProfiles( const WCHAR* name, DWORD class, BOOL* use_per_user_profile )
 {
     FIXME( "%s %s %p\n", debugstr_w(name), debugstr_fourcc(class), use_per_user_profile );
     SetLastError( ERROR_CALL_NOT_IMPLEMENTED );
     return FALSE;
 }
+#endif
 
 /******************************************************************************
  * WcsEnumColorProfilesSize               [MSCMS.@]
