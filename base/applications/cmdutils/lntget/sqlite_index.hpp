@@ -39,6 +39,7 @@ public:
     Status FindExactId(const std::string &id, PackageRecord &package) const;
     Status LoadCatalog(Catalog &catalog) const;
     Status LoadArpCorrelation(std::map<std::string, PackageRecord> &productCodes,
+                              std::map<std::string, PackageRecord> &packageFamilies,
                               std::map<std::string, PackageRecord> &packages) const;
     void Swap(SQLiteIndex &other);
 

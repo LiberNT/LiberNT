@@ -504,11 +504,12 @@ Status SourceManager::Resolve(const PackageQuery &query, PackageRecord &package)
 }
 
 Status SourceManager::LoadArpCorrelation(std::map<std::string, PackageRecord> &productCodes,
+                                         std::map<std::string, PackageRecord> &packageFamilies,
                                          std::map<std::string, PackageRecord> &packages)
 {
     Guard guard(lock_);
     Status status = EnsureReady();
-    return status ? index_.LoadArpCorrelation(productCodes, packages) : status;
+    return status ? index_.LoadArpCorrelation(productCodes, packageFamilies, packages) : status;
 }
 
 Status SourceManager::LoadCatalog(Catalog &catalog)

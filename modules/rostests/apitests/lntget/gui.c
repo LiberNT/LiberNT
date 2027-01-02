@@ -12,6 +12,8 @@
 #include <strsafe.h>
 #include <string.h>
 
+#include "package.h"
+
 #define GUI_TIMEOUT (5 * 60 * 1000)
 #define ID_INSTALL 1006
 #define ID_LIST 1002
@@ -1071,4 +1073,86 @@ START_TEST(guiunregistered)
     ok(WaitForSingleObject(Process.hProcess, 30000) == WAIT_OBJECT_0, "lntget did not exit after its window closed\n");
     TerminateProcess(Process.hProcess, ERROR_TIMEOUT);
     CloseHandle(Process.hProcess);
+}
+
+START_TEST(guimsix)
+{
+    static const WCHAR FullName[] = L"LntGet.Window_1.0.0.0_neutral__3m4fkjhr2ab88";
+    WCHAR CommandLine[1024], Directory[MAX_PATH], Text[256];
+    STARTUPINFOW Startup = { sizeof(Startup) };
+    PROCESS_INFORMATION Process;
+    HWND Catalog, Notice, Installed, List, Uninstall, Box;
+    BOOL Registered;
+    HRESULT hr;
+
+    if (wcsstr(GetTool(), L"winget"))
+    {
+        skip("winget has no catalog window\n");
+        return;
+    }
+    hr = CoInitializeEx(NULL, COINIT_MULTITHREADED);
+    ok(hr == S_OK, "CoInitializeEx returned 0x%08lx\n", hr);
+    ExpandEnvironmentStringsW(L"%ProgramData%", Text, _countof(Text));
+    StringCchPrintfW(Directory, _countof(Directory), L"%s\\lntget-guimsix-%lu", Text, GetCurrentProcessId());
+    hr = RegisterTestPackage(Directory, "LntGet.Window", "1.0.0.0", "LntGet Window Test");
+    ok(SUCCEEDED(hr), "registering the package returned 0x%08lx\n", hr);
+    if (hr != S_OK)
+    {
+        CoUninitialize();
+        return;
+    }
+
+    StringCchPrintfW(CommandLine, _countof(CommandLine), L"\"%s\" gui", GetTool());
+    if (!CreateProcessW(NULL, CommandLine, NULL, NULL, FALSE, CREATE_NO_WINDOW, NULL, NULL, &Startup, &Process))
+    {
+        ok(0, "CreateProcess(%ls) failed with %lu\n", CommandLine, GetLastError());
+        goto Cleanup;
+    }
+    CloseHandle(Process.hThread);
+    Catalog = WaitForWindow(Process.hProcess, L"LntGetCatalog", NULL, 60000);
+    ok(Catalog != NULL, "the catalog window did not open\n");
+    if (!Catalog)
+        goto Exit;
+    Notice = WaitForWindow(Process.hProcess, L"#32770", Catalog, 30000);
+    ok(Notice != NULL, "the compatibility notice did not open\n");
+    if (Notice)
+        PostMessageW(Notice, WM_COMMAND, IDOK, 0);
+    PostMessageW(Catalog, WM_COMMAND, ID_INSTALLED, 0);
+    Installed = WaitForWindow(Process.hProcess, L"LntGetInstalledApps", Catalog, 30000);
+    ok(Installed != NULL, "the installed apps window did not open\n");
+    if (!Installed)
+        goto Close;
+    List = GetDlgItem(Installed, ID_INSTALLED_LIST);
+    Uninstall = GetDlgItem(Installed, ID_UNINSTALL);
+    ok(SelectInstalledRow(Process.hProcess, List, L"LntGet Window Test", TRUE) >= 0, "the package is not in the installed apps list\n");
+    if (!WaitForEnabled(Uninstall, 5000))
+    {
+        ok(0, "Uninstall stays disabled for the package\n");
+        goto CloseInstalled;
+    }
+    PostMessageW(Uninstall, BM_CLICK, 0, 0);
+    Box = WaitForWindow(Process.hProcess, L"#32770", Installed, 30000);
+    ok(Box != NULL, "no confirmation owned by the installed apps window\n");
+    if (Box)
+        PostMessageW(Box, WM_COMMAND, IDOK, 0);
+    ok(WaitForText(GetDlgItem(Installed, ID_INSTALLED_STATUS), L"LntGet Window Test was uninstalled.", Text, _countof(Text), 60000),
+       "installed apps status is '%ls'\n", Text);
+
+CloseInstalled:
+    PostMessageW(Installed, WM_CLOSE, 0, 0);
+
+Close:
+    PostMessageW(Catalog, WM_CLOSE, 0, 0);
+
+Exit:
+    ok(WaitForSingleObject(Process.hProcess, GUI_TIMEOUT) == WAIT_OBJECT_0, "lntget did not exit after its window closed\n");
+    TerminateProcess(Process.hProcess, ERROR_TIMEOUT);
+    CloseHandle(Process.hProcess);
+    hr = QueryRegisteredPackage(FullName, &Registered);
+    ok(hr == S_OK && !Registered, "the package is still registered after the window uninstalled it, 0x%08lx\n", hr);
+
+Cleanup:
+    RemoveRegisteredPackage(FullName);
+    DeleteTestPackage(Directory);
+    CoUninitialize();
 }
