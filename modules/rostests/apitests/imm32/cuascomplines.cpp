@@ -42,8 +42,19 @@ static HWND s_hwnd;
 static HFONT s_hFont;
 static COMPOSITIONFORM s_Form;
 static INT s_cxChar, s_cyChar;
-static UINT s_cUpdates;
+static UINT s_cUpdates, s_cEnds, s_cTimers;
+static BOOL s_bHoldTimers;
+static MSG s_Timer;
 static const WCHAR s_szText[] = L"aaaaaaaaaaaaaaaaaaaa";
+
+static BOOL
+IsCompositionWindow(HWND hwnd)
+{
+    static const WCHAR szPrefix[] = L"MSCTFIME Composition";
+    WCHAR szClass[64];
+
+    return GetClassNameW(hwnd, szClass, _countof(szClass)) && !wcsncmp(szClass, szPrefix, _countof(szPrefix) - 1);
+}
 
 static VOID
 PumpMessages(VOID)
@@ -52,20 +63,39 @@ PumpMessages(VOID)
 
     while (PeekMessageW(&msg, NULL, 0, 0, PM_REMOVE))
     {
+        if (s_bHoldTimers && msg.message == WM_TIMER && IsCompositionWindow(msg.hwnd))
+        {
+            s_Timer = msg;
+            ++s_cTimers;
+            return;
+        }
         TranslateMessage(&msg);
         DispatchMessageW(&msg);
+    }
+}
+
+static BOOL
+WaitForChange(const UINT *pcEvents, UINT cBefore)
+{
+    DWORD dwStart = GetTickCount();
+
+    for (;;)
+    {
+        PumpMessages();
+        if (*pcEvents != cBefore)
+            return TRUE;
+        if (GetTickCount() - dwStart > WAIT_TIME)
+            return FALSE;
+        MsgWaitForMultipleObjects(0, NULL, FALSE, 10, QS_ALLINPUT);
     }
 }
 
 static BOOL CALLBACK
 CollectWindow(HWND hwnd, LPARAM lParam)
 {
-    static const WCHAR szPrefix[] = L"MSCTFIME Composition";
     WINDOW_LIST *pList = (WINDOW_LIST *)lParam;
-    WCHAR szClass[64];
 
-    GetClassNameW(hwnd, szClass, _countof(szClass));
-    if (!IsWindowVisible(hwnd) || wcsncmp(szClass, szPrefix, _countof(szPrefix) - 1) || pList->Count == MAX_WINDOWS)
+    if (!IsWindowVisible(hwnd) || !IsCompositionWindow(hwnd) || pList->Count == MAX_WINDOWS)
         return TRUE;
     pList->ahwnd[pList->Count] = hwnd;
     GetWindowRect(hwnd, &pList->arc[pList->Count]);
@@ -91,22 +121,20 @@ HasRects(const WINDOW_LIST *pList, const RECT *prcExpected, UINT cExpected)
     return TRUE;
 }
 
-static BOOL
-WaitForWindows(WINDOW_LIST *pList, const RECT *prcExpected, UINT cExpected)
+static VOID
+CheckWindows(WINDOW_LIST *pList, const RECT *prcExpected, UINT cExpected)
 {
-    DWORD dwStart = GetTickCount();
+    UINT i;
 
-    for (;;)
-    {
-        PumpMessages();
-        ZeroMemory(pList, sizeof(*pList));
-        EnumThreadWindows(GetCurrentThreadId(), CollectWindow, (LPARAM)pList);
-        if (HasRects(pList, prcExpected, cExpected))
-            return TRUE;
-        if (GetTickCount() - dwStart > WAIT_TIME)
-            return FALSE;
-        MsgWaitForMultipleObjects(0, NULL, FALSE, 10, QS_ALLINPUT);
-    }
+    ZeroMemory(pList, sizeof(*pList));
+    EnumThreadWindows(GetCurrentThreadId(), CollectWindow, (LPARAM)pList);
+    ok(HasRects(pList, prcExpected, cExpected), "Wrong composition windows\n");
+    if (HasRects(pList, prcExpected, cExpected))
+        return;
+    for (i = 0; i < cExpected; ++i)
+        trace("expected %s\n", wine_dbgstr_rect(&prcExpected[i]));
+    for (i = 0; i < pList->Count; ++i)
+        trace("found %s\n", wine_dbgstr_rect(&pList->arc[i]));
 }
 
 static LRESULT CALLBACK
@@ -127,18 +155,33 @@ WndProc(HWND hwnd, UINT uMsg, WPARAM wParam, LPARAM lParam)
     lResult = DefWindowProcW(hwnd, uMsg, wParam, lParam);
     if (uMsg == WM_IME_COMPOSITION)
         ++s_cUpdates;
+    else if (uMsg == WM_IME_ENDCOMPOSITION)
+        ++s_cEnds;
     return lResult;
 }
 
-static HRESULT
-Compose(UINT cchText, UINT ichCaret)
+static VOID
+Compose(LPCWSTR pszText, UINT cchText, UINT ichCaret)
 {
+    UINT cUpdates = s_cUpdates;
     WCHAR szText[_countof(s_szText)];
 
-    lstrcpynW(szText, s_szText, cchText + 1);
+    lstrcpynW(szText, pszText, cchText + 1);
     g_pTip->fSetCaret = TRUE;
     g_pTip->cchCaret = ichCaret;
-    return g_pfnCompose(szText, TESTTIP_START);
+    ok_hr(g_pfnCompose(szText, TESTTIP_START), S_OK);
+    ok(WaitForChange(&s_cUpdates, cUpdates), "No composition message\n");
+}
+
+static VOID
+EndComposition(VOID)
+{
+    UINT cEnds = s_cEnds;
+    WINDOW_LIST List;
+
+    ok_hr(g_pfnCompose(NULL, TESTTIP_END), S_OK);
+    ok(WaitForChange(&s_cEnds, cEnds), "No message for the end\n");
+    CheckWindows(&List, NULL, 0);
 }
 
 static POINT
@@ -184,6 +227,11 @@ CheckExtent(UINT ichStart, UINT ichEnd, const POINT *pLines, const LINES_CASE *p
     {
         iEnd = iStart;
         xEnd = xStart;
+        if (iStart >= 2 && iStart < pCase->cLines - 1 && xStart == pLines[iStart].x)
+        {
+            --iStart;
+            xStart = pLines[iStart].x + pCase->acch[iStart] * s_cxChar;
+        }
     }
     SetRect(&rcExpected, min(xStart, xEnd), pLines[iStart].y, max(xStart, xEnd), pLines[iEnd].y + s_cyChar + 2);
 
@@ -199,20 +247,6 @@ CheckExtent(UINT ichStart, UINT ichEnd, const POINT *pLines, const LINES_CASE *p
        wine_dbgstr_rect(&rc), wine_dbgstr_rect(&rcExpected));
 }
 
-static BOOL
-IsBreakInsideWindow(UINT ich, const LINES_CASE *pCase)
-{
-    UINT i, ichLine = pCase->acch[0];
-
-    for (i = 1; i + 2 < pCase->cLines; ++i)
-    {
-        ichLine += pCase->acch[i];
-        if (ich == ichLine)
-            return TRUE;
-    }
-    return FALSE;
-}
-
 static VOID
 TestLines(const LINES_CASE *pCase, UINT ichCaret)
 {
@@ -220,7 +254,6 @@ TestLines(const LINES_CASE *pCase, UINT ichCaret)
     RECT arcExpected[3];
     UINT i, cWindows = 0, ichLine = 0;
     WINDOW_LIST List;
-    HRESULT hr;
     INT y;
 
     ptArea = SetForm(pCase);
@@ -247,21 +280,12 @@ TestLines(const LINES_CASE *pCase, UINT ichCaret)
             arcExpected[cWindows++] = rc;
     }
 
-    hr = Compose(pCase->cchText, ichCaret);
-    ok_hr(hr, S_OK);
-    ok(WaitForWindows(&List, arcExpected, cWindows), "Wrong composition windows\n");
-    if (!HasRects(&List, arcExpected, cWindows))
-    {
-        for (i = 0; i < cWindows; ++i)
-            trace("expected %s\n", wine_dbgstr_rect(&arcExpected[i]));
-        for (i = 0; i < List.Count; ++i)
-            trace("found %s\n", wine_dbgstr_rect(&List.arc[i]));
-    }
+    Compose(s_szText, pCase->cchText, ichCaret);
+    CheckWindows(&List, arcExpected, cWindows);
 
     for (i = 0; i <= pCase->cchText; ++i)
     {
-        if (!IsBreakInsideWindow(i, pCase))
-            CheckExtent(i, i, aptLines, pCase);
+        CheckExtent(i, i, aptLines, pCase);
         if (i < pCase->cchText)
             CheckExtent(i, i + 1, aptLines, pCase);
     }
@@ -269,9 +293,7 @@ TestLines(const LINES_CASE *pCase, UINT ichCaret)
         CheckExtent(1, 4, aptLines, pCase);
     CheckExtent(0, pCase->cchText, aptLines, pCase);
 
-    hr = g_pfnCompose(NULL, TESTTIP_END);
-    ok_hr(hr, S_OK);
-    ok(WaitForWindows(&List, NULL, 0), "%u composition windows stay after the end\n", List.Count);
+    EndComposition();
 }
 
 static VOID
@@ -280,7 +302,6 @@ TestOutsideArea(VOID)
     static const LINES_CASE Case = { CFS_RECT, 0, 5, 1, 3, 0 };
     WINDOW_LIST List;
     POINT apt[4];
-    DWORD dwStart;
     UINT i;
 
     SetForm(&Case);
@@ -296,55 +317,107 @@ TestOutsideArea(VOID)
     {
         winetest_push_context("point %u", i);
         s_Form.ptCurrentPos = apt[i];
-        s_cUpdates = 0;
-        ok_hr(Compose(3, 3), S_OK);
-        dwStart = GetTickCount();
-        while (!s_cUpdates && GetTickCount() - dwStart <= WAIT_TIME)
-        {
-            MsgWaitForMultipleObjects(0, NULL, FALSE, 10, QS_ALLINPUT);
-            PumpMessages();
-        }
-        ok(s_cUpdates != 0, "No composition message\n");
-        ZeroMemory(&List, sizeof(List));
-        EnumThreadWindows(GetCurrentThreadId(), CollectWindow, (LPARAM)&List);
-        ok(List.Count == 0, "%u composition windows are visible\n", List.Count);
-        ok_hr(g_pfnCompose(NULL, TESTTIP_END), S_OK);
-        PumpMessages();
+        Compose(s_szText, 3, 3);
+        CheckWindows(&List, NULL, 0);
+        EndComposition();
         winetest_pop_context();
     }
 }
 
 static BOOL
-IsCaretShown(HDC hdcMemory, const DWORD *pBits, const RECT *prc, INT xCaret, INT cxCaret)
+IsCaretShown(HWND hwnd, INT xCaret, INT cxCaret)
 {
-    INT cx = prc->right - prc->left, cy = prc->bottom - prc->top, x, y;
-    HDC hdcScreen = GetDC(NULL);
-    POINT pt = { prc->left, prc->top };
+    COLORREF crCaret = ~GetSysColor(COLOR_WINDOW) & 0xFFFFFF;
     BOOL bShown = TRUE;
+    HDC hdc = GetDC(hwnd);
+    RECT rc;
+    INT x, y;
 
-    ClientToScreen(s_hwnd, &pt);
-    BitBlt(hdcMemory, 0, 0, cx, cy, hdcScreen, pt.x, pt.y, SRCCOPY);
-    GdiFlush();
-    ReleaseDC(NULL, hdcScreen);
-    for (y = 0; y < cy; ++y)
+    GetClientRect(hwnd, &rc);
+    for (y = 0; y < rc.bottom && bShown; ++y)
     {
-        for (x = 0; x < cx; ++x)
-        {
-            BOOL bCaret = (x >= xCaret && x < xCaret + cxCaret);
-
-            if (bCaret && (pBits[y * cx + x] & 0xFFFFFF) != (~GetSysColor(COLOR_WINDOW) & 0xFFFFFF))
-                bShown = FALSE;
-        }
+        for (x = xCaret; x < xCaret + cxCaret && bShown; ++x)
+            bShown = (GetPixel(hdc, x, y) == crCaret);
     }
+    ReleaseDC(hwnd, hdc);
     return bShown;
 }
 
+static HWND
+ComposeSpaces(UINT ichCaret, INT *pxCaret, INT *pcxCaret)
+{
+    static const LINES_CASE Case = { CFS_RECT, 0, 10, 1, 3, 1, { 3 } };
+    static const WCHAR szSpaces[] = L"   ";
+    WINDOW_LIST List;
+    HGDIOBJ hOldFont;
+    SIZE Size;
+    RECT rc;
+    HDC hdc;
+
+    SetForm(&Case);
+    hdc = GetDC(s_hwnd);
+    hOldFont = SelectObject(hdc, s_hFont);
+    GetTextExtentPoint32W(hdc, szSpaces, 1, &Size);
+    SelectObject(hdc, hOldFont);
+    ReleaseDC(s_hwnd, hdc);
+    *pxCaret = (ichCaret == 3) ? 3 * Size.cx : max((INT)ichCaret * Size.cx - 1, 0);
+    *pcxCaret = ichCaret ? 2 : 1;
+    SetRect(&rc, s_Form.ptCurrentPos.x, s_Form.ptCurrentPos.y,
+            s_Form.ptCurrentPos.x + 3 * Size.cx + (ichCaret == 3 ? 2 : 0), s_Form.ptCurrentPos.y + s_cyChar + 2);
+
+    Compose(szSpaces, 3, ichCaret);
+    CheckWindows(&List, &rc, 1);
+    return List.ahwnd[0];
+}
+
+static VOID
+TestCaret(VOID)
+{
+    UINT uBlinkTime = GetCaretBlinkTime(), i, iStep;
+    INT xCaret, cxCaret;
+    HWND hwnd;
+
+    ok(SetCaretBlinkTime(200), "Cannot set the blink time\n");
+    for (i = 0; i <= 3; ++i)
+    {
+        UINT cTimers = s_cTimers;
+
+        winetest_push_context("caret %u", i);
+        s_bHoldTimers = TRUE;
+        hwnd = ComposeSpaces(i, &xCaret, &cxCaret);
+        ok(!IsCaretShown(hwnd, xCaret, cxCaret), "The caret is there from the start\n");
+        ok(WaitForChange(&s_cTimers, cTimers), "No timer\n");
+        for (iStep = 1; iStep <= 4 && s_cTimers != cTimers; ++iStep)
+        {
+            DispatchMessageW(&s_Timer);
+            UpdateWindow(hwnd);
+            ok(IsCaretShown(hwnd, xCaret, cxCaret) == (BOOL)(iStep % 2), "Wrong caret at %d after %u timers\n",
+               xCaret, iStep);
+        }
+        s_bHoldTimers = FALSE;
+        EndComposition();
+        winetest_pop_context();
+    }
+
+    ok(SetCaretBlinkTime(INFINITE), "Cannot turn off blinking\n");
+    for (i = 0; i <= 3; ++i)
+    {
+        winetest_push_context("no blinking, caret %u", i);
+        hwnd = ComposeSpaces(i, &xCaret, &cxCaret);
+        UpdateWindow(hwnd);
+        ok(!IsCaretShown(hwnd, xCaret, cxCaret), "There is a caret at %d\n", xCaret);
+        EndComposition();
+        winetest_pop_context();
+    }
+    ok(SetCaretBlinkTime(uBlinkTime), "Cannot restore the blink time\n");
+}
+
 static BOOL
-WaitForCaret(HDC hdcMemory, const DWORD *pBits, const RECT *prc, INT xCaret, INT cxCaret, BOOL bShown)
+WaitForCaret(HWND hwnd, INT xCaret, INT cxCaret, BOOL bShown)
 {
     DWORD dwStart = GetTickCount();
 
-    while (IsCaretShown(hdcMemory, pBits, prc, xCaret, cxCaret) != bShown)
+    while (IsCaretShown(hwnd, xCaret, cxCaret) != bShown)
     {
         if (GetTickCount() - dwStart > WAIT_TIME)
             return FALSE;
@@ -355,63 +428,21 @@ WaitForCaret(HDC hdcMemory, const DWORD *pBits, const RECT *prc, INT xCaret, INT
 }
 
 static VOID
-TestCaret(VOID)
+RunBlinkTest(VOID)
 {
-    static const LINES_CASE Case = { CFS_RECT, 0, 10, 1, 3, 1, { 3 } };
-    static const WCHAR szSpaces[] = L"   ";
-    INT cxSpace, i;
-    SIZE Size;
-    HDC hdc;
+    INT xCaret, cxCaret;
+    HWND hwnd;
 
     if (GetCaretBlinkTime() == INFINITE)
     {
         skip("The caret does not blink\n");
         return;
     }
-    SetForm(&Case);
-    hdc = GetDC(s_hwnd);
-    SelectObject(hdc, s_hFont);
-    GetTextExtentPoint32W(hdc, szSpaces, 1, &Size);
-    ReleaseDC(s_hwnd, hdc);
-    cxSpace = Size.cx;
-
-    for (i = 0; i <= 3; ++i)
-    {
-        BITMAPINFO bmi = { { sizeof(BITMAPINFOHEADER) } };
-        INT xCaret = (i == 3) ? 3 * cxSpace : max(i * cxSpace - 1, 0), cxCaret = i ? 2 : 1;
-        WINDOW_LIST List;
-        HGDIOBJ hOldBitmap;
-        HBITMAP hBitmap;
-        DWORD *pBits;
-        HDC hdcMemory;
-        RECT rc;
-
-        winetest_push_context("caret %d", i);
-        SetRect(&rc, s_Form.ptCurrentPos.x, s_Form.ptCurrentPos.y,
-                s_Form.ptCurrentPos.x + 3 * cxSpace + (i == 3 ? 2 : 0), s_Form.ptCurrentPos.y + s_cyChar + 2);
-        bmi.bmiHeader.biWidth = rc.right - rc.left;
-        bmi.bmiHeader.biHeight = rc.top - rc.bottom;
-        bmi.bmiHeader.biPlanes = 1;
-        bmi.bmiHeader.biBitCount = 32;
-        hdcMemory = CreateCompatibleDC(NULL);
-        hBitmap = CreateDIBSection(hdcMemory, &bmi, DIB_RGB_COLORS, (void **)&pBits, NULL, 0);
-        hOldBitmap = SelectObject(hdcMemory, hBitmap);
-
-        g_pTip->fSetCaret = TRUE;
-        g_pTip->cchCaret = i;
-        ok_hr(g_pfnCompose(szSpaces, TESTTIP_START), S_OK);
-        ok(WaitForWindows(&List, &rc, 1), "Wrong composition windows\n");
-        ok(WaitForCaret(hdcMemory, pBits, &rc, xCaret, cxCaret, TRUE), "No caret at %d\n", xCaret);
-        ok(WaitForCaret(hdcMemory, pBits, &rc, xCaret, cxCaret, FALSE), "The caret at %d stays\n", xCaret);
-        ok(WaitForCaret(hdcMemory, pBits, &rc, xCaret, cxCaret, TRUE), "No caret at %d again\n", xCaret);
-        ok_hr(g_pfnCompose(NULL, TESTTIP_END), S_OK);
-        ok(WaitForWindows(&List, NULL, 0), "%u composition windows stay after the end\n", List.Count);
-
-        SelectObject(hdcMemory, hOldBitmap);
-        DeleteObject(hBitmap);
-        DeleteDC(hdcMemory);
-        winetest_pop_context();
-    }
+    hwnd = ComposeSpaces(3, &xCaret, &cxCaret);
+    ok(WaitForCaret(hwnd, xCaret, cxCaret, TRUE), "No caret\n");
+    ok(WaitForCaret(hwnd, xCaret, cxCaret, FALSE), "The caret stays\n");
+    ok(WaitForCaret(hwnd, xCaret, cxCaret, TRUE), "No caret again\n");
+    EndComposition();
 }
 
 static VOID
@@ -424,7 +455,9 @@ RunTests(VOID)
         { CFS_RECT, 2, 5, 0, 3, 2, { 2, 1 } },
         { CFS_RECT, 2, 5, 1, 8, 2, { 3, 5 } },
         { CFS_RECT, 2, 5, 1, 14, 4, { 3, 5, 5, 1 } },
+        { CFS_RECT, 2, 5, 1, 19, 5, { 3, 5, 5, 5, 1 } },
         { CFS_RECT, 4, 5, 0, 3, 2, { 0, 3 } },
+        { CFS_RECT, 4, 5, 0, 11, 4, { 0, 4, 4, 3 } },
         { CFS_POINT, 2, 12, 1, 3, 1, { 3 } },
         { CFS_POINT, 9, 12, 1, 15, 2, { 3, 12 } },
         { CFS_POINT, 9, 12, 0, 15, 3, { 2, 11, 2 } },
@@ -447,7 +480,8 @@ RunTests(VOID)
     TestCaret();
 }
 
-START_TEST(cuascomplines)
+static VOID
+RunWithTextService(VOID (*pfnRun)(VOID))
 {
     WNDCLASSW wc = { 0 };
     ITfThreadMgr *pThreadMgr = NULL;
@@ -493,7 +527,7 @@ START_TEST(cuascomplines)
     PumpMessages();
 
     if (g_pTip->tid && g_pfnCompose)
-        RunTests();
+        pfnRun();
     else
         skip("The test text service did not activate\n");
 
@@ -508,4 +542,14 @@ START_TEST(cuascomplines)
     }
     TestTip_Unregister();
     CoUninitialize();
+}
+
+START_TEST(cuascomplines)
+{
+    RunWithTextService(RunTests);
+}
+
+START_TEST(cuascaretblink)
+{
+    RunWithTextService(RunBlinkTest);
 }

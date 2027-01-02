@@ -115,6 +115,10 @@ BOOL CCompositionWindow::GetTextExtent(_In_ LONG ichStart, _In_ LONG ichEnd, _Ou
     while (pEnd < pLast && end > pEnd->ichEnd)
         ++pEnd;
 
+    UINT iFirst, cLines = pThis->GetWindowLines(MIDDLE_LINES, &iFirst), iStart = (UINT)(pStart - pThis->m_pLines);
+    if (start == end && start == pStart->ichStart && iStart > iFirst && iStart < iFirst + cLines)
+        --pStart;
+
     INT xStart = pStart->pt.x + pThis->GetTextWidth(pStart->ichStart, start);
     INT xEnd = pEnd->pt.x + pThis->GetTextWidth(pEnd->ichStart, end);
     ::SetRect(prc, min(xStart, xEnd), pStart->pt.y, max(xStart, xEnd), pEnd->pt.y + pThis->m_cyText + 2);
@@ -362,9 +366,7 @@ void CCompositionWindow::SetCaretWindow(_In_opt_ HWND hWnd)
         return;
 
     UINT uBlinkTime = ::GetCaretBlinkTime();
-    if (uBlinkTime == INFINITE)
-        m_bCaretOn = TRUE;
-    else
+    if (uBlinkTime != INFINITE)
         ::SetTimer(hWnd, CARET_TIMER_ID, uBlinkTime, NULL);
 }
 
