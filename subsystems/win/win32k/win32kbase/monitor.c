@@ -2650,7 +2650,6 @@ W32kUseStoredPlaces(
     _In_reads_(Layout->Count) const POINTL *Places)
 {
     PW32K_LAYOUT_DISPLAY Display;
-    BOOLEAN Attached;
     BOOLEAN Origin;
     ULONG Main = 0;
     BOOLEAN Found = FALSE;
@@ -2664,7 +2663,7 @@ W32kUseStoredPlaces(
         Display = &Layout->Displays[Index];
         ASSERT(Display->Place);
         Origin = Places[Index].x == 0 && Places[Index].y == 0;
-        if (Origin && !Found && (!W32kStoredDisplayAttach(Display->Number, &Attached) || Attached))
+        if (Origin && !Found && !Display->Detached)
         {
             Found = TRUE;
             Main = Index;
@@ -2687,6 +2686,7 @@ W32kRestoreDisplayPlaces(VOID)
     POINTL Places[W32K_MAX_MONITORS];
     PW32K_DISPLAY_LAYOUT Layout;
     W32K_LAYOUT_CHANGE Change;
+    BOOLEAN Attached;
     DEVMODEW Mode;
     ULONG Index;
 
@@ -2705,6 +2705,7 @@ W32kRestoreDisplayPlaces(VOID)
     for (Index = 0; Index < Layout->Count; Index++)
     {
         ASSERT(Pdevs[Index]->DeviceNumber == Layout->Displays[Index].Number);
+        Layout->Displays[Index].Detached = W32kStoredDisplayAttach(Layout->Displays[Index].Number, &Attached) && !Attached;
         if (W32kRegistryDisplaySettings(Pdevs[Index], &Mode))
             Places[Index] = Mode.dmPosition;
     }

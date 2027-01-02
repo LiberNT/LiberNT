@@ -26,6 +26,7 @@ static W32K_DRIVER Driver;
 static FILE_OBJECT DeviceFile;
 static PW32K_PDEV Primary;
 static LONG UserDepth, TopologyDepth;
+static ULONG AttachReads[DISPLAYS], OtherAttach;
 static struct { WCHAR Name[40]; ULONG Data; } Stored[DISPLAYS][STORED_VALUES];
 
 VOID NTAPI W32kEnterUserExclusive(VOID) { UserDepth++; }
@@ -157,6 +158,12 @@ NTSTATUS NTAPI ZwQueryValueKey(HANDLE Key, PUNICODE_STRING Name, KEY_VALUE_INFOR
         Info->Type = REG_DWORD;
         Data = &Stored[Display][Index].Data;
         Size = sizeof(ULONG);
+        /* A second read gets the other answer, which changes nothing when each display is asked for once */
+        if (wcscmp(Name->Buffer, L"Attach.ToDesktop") == 0 && AttachReads[Display]++ != 0)
+        {
+            OtherAttach = !Stored[Display][Index].Data;
+            Data = &OtherAttach;
+        }
     }
     Info->DataLength = Size;
     *Returned = FIELD_OFFSET(KEY_VALUE_PARTIAL_INFORMATION, Data) + Size;
@@ -201,11 +208,26 @@ static LONG Place(ULONG Display, LONG x, LONG y, DWORD Flags)
     return W32kChangeDisplayMode(&Name, &Mode, Flags);
 }
 
+static VOID CheckReads(PCSTR Step)
+{
+    ULONG Display;
+
+    for (Display = 0; Display < DISPLAYS; Display++)
+    {
+        HOST_CHECK_MSG(AttachReads[Display] <= 1, "%s: display %lu was asked for %lu times", Step, (unsigned long)Display + 1,
+                       (unsigned long)AttachReads[Display]);
+    }
+}
+
 static LONG Apply(VOID)
 {
     UNICODE_STRING Name = { 0 };
+    LONG Result;
 
-    return W32kChangeDisplayMode(&Name, NULL, 0);
+    memset(AttachReads, 0, sizeof(AttachReads));
+    Result = W32kChangeDisplayMode(&Name, NULL, 0);
+    CheckReads("applied");
+    return Result;
 }
 
 static VOID Check(PCSTR Step, ULONG Case, ULONG Main, LONG x, LONG y)
@@ -271,7 +293,9 @@ static VOID StartSession(VOID)
     W32kMonitorCount = 0;
     Primary = &Pdevs[0];
     HOST_CHECK(NT_SUCCESS(W32kCreateMonitors()));
+    memset(AttachReads, 0, sizeof(AttachReads));
     W32kRestoreDisplayPlaces();
+    CheckReads("a session");
 }
 
 static VOID TestSessionStart(ULONG Case)
