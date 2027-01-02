@@ -75,7 +75,7 @@ USBH_WaitForPortReattach(
         }
 
         USBH_Wait(USBH_REATTACH_POLL_MS);
-    } while (KeQueryInterruptTime() < Deadline);
+    } while (KeQueryInterruptTime() < Deadline && !USBH_IsHubLeaving(HubExtension));
 
     /* TODO: the machine turns off when its system device stays away; the device is removed instead */
     return FALSE;

@@ -28,6 +28,8 @@ _Dispatch_type_(IRP_MJ_POWER)
 static DRIVER_DISPATCH i8042Power;
 DRIVER_INITIALIZE DriverEntry;
 
+static KDEFERRED_ROUTINE i8042RetryDpcRoutine;
+
 NTSTATUS NTAPI
 i8042AddDevice(
 	IN PDRIVER_OBJECT DriverObject,
@@ -81,6 +83,21 @@ i8042AddDevice(
 		goto cleanup;
 	}
 
+	IoInitializeRemoveLock(&DeviceExtension->RemoveLock, I8042PRT_TAG, 0, 0);
+	KeInitializeSemaphore(&DeviceExtension->ResumeSemaphore, 1, 1);
+	KeInitializeSpinLock(&DeviceExtension->RetryLock);
+	KeInitializeTimer(&DeviceExtension->RetryTimer);
+	KeInitializeDpc(&DeviceExtension->RetryDpc, i8042RetryDpcRoutine, DeviceExtension);
+	DeviceExtension->ResumeWorkItem = IoAllocateWorkItem(Fdo);
+	DeviceExtension->RetryWorkItem = IoAllocateWorkItem(Fdo);
+	DeviceExtension->SettingsIrp = IoAllocateIrp(Fdo->StackSize, FALSE);
+	if (!DeviceExtension->ResumeWorkItem || !DeviceExtension->RetryWorkItem || !DeviceExtension->SettingsIrp)
+	{
+		WARN_(I8042PRT, "No memory to wake the device later\n");
+		Status = STATUS_INSUFFICIENT_RESOURCES;
+		goto cleanup;
+	}
+
 	ExInterlockedInsertTailList(
 		&DriverExtension->DeviceListHead,
 		&DeviceExtension->ListEntry,
@@ -90,6 +107,12 @@ i8042AddDevice(
 	return STATUS_SUCCESS;
 
 cleanup:
+	if (DeviceExtension && DeviceExtension->SettingsIrp)
+		IoFreeIrp(DeviceExtension->SettingsIrp);
+	if (DeviceExtension && DeviceExtension->RetryWorkItem)
+		IoFreeWorkItem(DeviceExtension->RetryWorkItem);
+	if (DeviceExtension && DeviceExtension->ResumeWorkItem)
+		IoFreeWorkItem(DeviceExtension->ResumeWorkItem);
 	if (DeviceExtension && DeviceExtension->LowerDevice)
 		IoDetachDevice(DeviceExtension->LowerDevice);
 	if (Fdo)
@@ -508,6 +531,226 @@ i8042InternalDeviceControl(
 	return Status;
 }
 
+/* Growing pauses, 102.3 s in all */
+#define RESUME_RETRIES        10
+#define RESUME_RETRY_FIRST_MS 100
+
+/* RetryLock is held */
+static VOID
+i8042SetResumeTimer(
+	IN PFDO_DEVICE_EXTENSION DeviceExtension)
+{
+	LARGE_INTEGER DueTime;
+
+	ASSERT(!DeviceExtension->ResumeBlocks);
+	ASSERT(!DeviceExtension->RetryActive);
+	ASSERT(DeviceExtension->Retries < RESUME_RETRIES);
+
+	if (!NT_SUCCESS(IoAcquireRemoveLock(&DeviceExtension->RemoveLock, &DeviceExtension->RetryTimer)))
+		return;
+
+	DeviceExtension->RetryActive = TRUE;
+	DueTime.QuadPart = -10000LL * ((LONGLONG)RESUME_RETRY_FIRST_MS << DeviceExtension->Retries);
+	KeSetTimer(&DeviceExtension->RetryTimer, DueTime, &DeviceExtension->RetryDpc);
+}
+
+static VOID
+i8042StartResumeRetry(
+	IN PFDO_DEVICE_EXTENSION DeviceExtension)
+{
+	KIRQL Irql;
+
+	KeAcquireSpinLock(&DeviceExtension->RetryLock, &Irql);
+	if (!DeviceExtension->ResumeBlocks && !DeviceExtension->RetryActive)
+	{
+		DeviceExtension->Retries = 0;
+		i8042SetResumeTimer(DeviceExtension);
+	}
+	KeReleaseSpinLock(&DeviceExtension->RetryLock, Irql);
+}
+
+static BOOLEAN
+i8042IsResumeBlocked(
+	IN PFDO_DEVICE_EXTENSION DeviceExtension,
+	IN ULONG Reasons)
+{
+	BOOLEAN IsBlocked;
+	KIRQL Irql;
+
+	KeAcquireSpinLock(&DeviceExtension->RetryLock, &Irql);
+	IsBlocked = (DeviceExtension->ResumeBlocks & Reasons) != 0;
+	KeReleaseSpinLock(&DeviceExtension->RetryLock, Irql);
+	return IsBlocked;
+}
+
+/* A worker that is queued does nothing any more. A removal also waits for the one that uses the controller, and is never undone */
+VOID
+i8042BlockResume(
+	IN PFDO_DEVICE_EXTENSION DeviceExtension,
+	IN ULONG Reason)
+{
+	BOOLEAN IsCancelled;
+	KIRQL Irql;
+
+	KeAcquireSpinLock(&DeviceExtension->RetryLock, &Irql);
+	DeviceExtension->ResumeBlocks |= Reason;
+	IsCancelled = KeCancelTimer(&DeviceExtension->RetryTimer);
+	ASSERT(!IsCancelled || DeviceExtension->RetryActive);
+	if (IsCancelled)
+		DeviceExtension->RetryActive = FALSE;
+	KeReleaseSpinLock(&DeviceExtension->RetryLock, Irql);
+
+	if (IsCancelled)
+		IoReleaseRemoveLock(&DeviceExtension->RemoveLock, &DeviceExtension->RetryTimer);
+
+	if (Reason == RESUME_REMOVED)
+	{
+		ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
+		KeWaitForSingleObject(&DeviceExtension->ResumeSemaphore, Executive, KernelMode, FALSE, NULL);
+		KeReleaseSemaphore(&DeviceExtension->ResumeSemaphore, IO_NO_INCREMENT, 1, FALSE);
+	}
+}
+
+/* Returns FALSE when the controller or the device did not answer. ResumeSemaphore is held */
+static BOOLEAN
+i8042ResumeDevice(
+	IN PFDO_DEVICE_EXTENSION DeviceExtension)
+{
+	PPORT_DEVICE_EXTENSION PortDeviceExtension = DeviceExtension->PortDeviceExtension;
+	PFDO_DEVICE_EXTENSION KeyboardExtension;
+	BOOLEAN IsMouse = DeviceExtension->Type == Mouse;
+	BOOLEAN IsRestored = FALSE, IsFailed, IsSettings = FALSE;
+
+	KeWaitForSingleObject(&PortDeviceExtension->PnpMutex, Executive, KernelMode, FALSE, NULL);
+	if (PortDeviceExtension->ControllerSleeping || PortDeviceExtension->ControllerFailed || (IsMouse && PortDeviceExtension->MouseFailed))
+	{
+		i8042RestoreController(PortDeviceExtension);
+		/* A sleep that began meanwhile takes the setup again */
+		if (i8042IsResumeBlocked(DeviceExtension, RESUME_SLEEPING))
+			InterlockedExchange(&PortDeviceExtension->ControllerSleeping, TRUE);
+		IsRestored = TRUE;
+	}
+	IsFailed = PortDeviceExtension->ControllerFailed || (IsMouse && PortDeviceExtension->MouseFailed);
+	if (!PortDeviceExtension->ControllerFailed && (PortDeviceExtension->Flags & KEYBOARD_INITIALIZED))
+	{
+		KeyboardExtension = &PortDeviceExtension->KeyboardExtension->Common;
+		if (KeyboardExtension == DeviceExtension)
+		{
+			IsSettings = DeviceExtension->SettingsLost;
+			DeviceExtension->SettingsLost = FALSE;
+		}
+		else if (IsRestored && KeyboardExtension->SettingsLost)
+		{
+			/* The keyboard may have used up its own retries */
+			i8042StartResumeRetry(KeyboardExtension);
+		}
+	}
+	if (!IsMouse && IsRestored && !PortDeviceExtension->ControllerFailed && PortDeviceExtension->MouseFailed)
+		i8042StartResumeRetry(&PortDeviceExtension->MouseExtension->Common);
+	KeReleaseMutex(&PortDeviceExtension->PnpMutex, FALSE);
+
+	if (IsSettings && !i8042KbdRestoreSettings((PI8042_KEYBOARD_EXTENSION)DeviceExtension))
+	{
+		KeWaitForSingleObject(&PortDeviceExtension->PnpMutex, Executive, KernelMode, FALSE, NULL);
+		DeviceExtension->SettingsLost = TRUE;
+		KeReleaseMutex(&PortDeviceExtension->PnpMutex, FALSE);
+		IsFailed = TRUE;
+	}
+	return !IsFailed;
+}
+
+static VOID NTAPI
+i8042RetryWorkItem(
+	IN PDEVICE_OBJECT DeviceObject,
+	IN PVOID Context)
+{
+	PFDO_DEVICE_EXTENSION DeviceExtension = DeviceObject->DeviceExtension;
+	BOOLEAN IsDone = TRUE;
+	KIRQL Irql;
+
+	UNREFERENCED_PARAMETER(Context);
+	ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
+	ASSERT(DeviceExtension->RetryActive);
+
+	KeWaitForSingleObject(&DeviceExtension->ResumeSemaphore, Executive, KernelMode, FALSE, NULL);
+	if (!i8042IsResumeBlocked(DeviceExtension, MAXULONG))
+		IsDone = i8042ResumeDevice(DeviceExtension);
+
+	KeAcquireSpinLock(&DeviceExtension->RetryLock, &Irql);
+	DeviceExtension->RetryActive = FALSE;
+	if (!IsDone && !DeviceExtension->ResumeBlocks)
+	{
+		if (++DeviceExtension->Retries < RESUME_RETRIES)
+			i8042SetResumeTimer(DeviceExtension);
+		else
+			WARN_(I8042PRT, "The device did not come back, the next sleep tries again\n");
+	}
+	KeReleaseSpinLock(&DeviceExtension->RetryLock, Irql);
+	KeReleaseSemaphore(&DeviceExtension->ResumeSemaphore, IO_NO_INCREMENT, 1, FALSE);
+	IoReleaseRemoveLock(&DeviceExtension->RemoveLock, &DeviceExtension->RetryTimer);
+}
+
+static VOID NTAPI
+i8042RetryDpcRoutine(
+	IN PKDPC Dpc,
+	IN PVOID Context,
+	IN PVOID SystemArgument1,
+	IN PVOID SystemArgument2)
+{
+	PFDO_DEVICE_EXTENSION DeviceExtension = Context;
+
+	UNREFERENCED_PARAMETER(Dpc);
+	UNREFERENCED_PARAMETER(SystemArgument1);
+	UNREFERENCED_PARAMETER(SystemArgument2);
+	ASSERT(DeviceExtension->RetryActive);
+	IoQueueWorkItem(DeviceExtension->RetryWorkItem, i8042RetryWorkItem, DelayedWorkQueue, NULL);
+}
+
+static VOID NTAPI
+i8042ResumeWorkItem(
+	IN PDEVICE_OBJECT DeviceObject,
+	IN PVOID Context)
+{
+	PFDO_DEVICE_EXTENSION DeviceExtension = DeviceObject->DeviceExtension;
+	PIRP Irp = Context;
+
+	ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
+	ASSERT(DeviceExtension->WakeIrp == Irp);
+
+	KeWaitForSingleObject(&DeviceExtension->ResumeSemaphore, Executive, KernelMode, FALSE, NULL);
+	DeviceExtension->SettingsLost = DeviceExtension->Type == Keyboard;
+	if (!i8042IsResumeBlocked(DeviceExtension, MAXULONG) && !i8042ResumeDevice(DeviceExtension))
+		i8042StartResumeRetry(DeviceExtension);
+	KeReleaseSemaphore(&DeviceExtension->ResumeSemaphore, IO_NO_INCREMENT, 1, FALSE);
+
+	/* The next wake may use the work item again as soon as this one is completed */
+	DeviceExtension->WakeIrp = NULL;
+	PoStartNextPowerIrp(Irp);
+	IoCompleteRequest(Irp, IO_NO_INCREMENT);
+	IoReleaseRemoveLock(&DeviceExtension->RemoveLock, Irp);
+}
+
+static NTSTATUS NTAPI
+i8042ResumeCompletion(
+	IN PDEVICE_OBJECT DeviceObject,
+	IN PIRP Irp,
+	IN PVOID Context)
+{
+	PFDO_DEVICE_EXTENSION DeviceExtension = Context;
+	KIRQL Irql;
+
+	UNREFERENCED_PARAMETER(DeviceObject);
+
+	ASSERT(DeviceExtension->WakeIrp == Irp);
+
+	KeAcquireSpinLock(&DeviceExtension->RetryLock, &Irql);
+	DeviceExtension->ResumeBlocks &= ~RESUME_SLEEPING;
+	KeReleaseSpinLock(&DeviceExtension->RetryLock, Irql);
+
+	IoQueueWorkItem(DeviceExtension->ResumeWorkItem, i8042ResumeWorkItem, DelayedWorkQueue, Irp);
+	return STATUS_MORE_PROCESSING_REQUIRED;
+}
+
 static NTSTATUS NTAPI
 i8042Power(
 	IN PDEVICE_OBJECT DeviceObject,
@@ -515,6 +758,27 @@ i8042Power(
 {
 	PFDO_DEVICE_EXTENSION DeviceExtension = DeviceObject->DeviceExtension;
 	PDEVICE_OBJECT LowerDevice = DeviceExtension->LowerDevice;
+	PIO_STACK_LOCATION Stack = IoGetCurrentIrpStackLocation(Irp);
+
+	if (Stack->MinorFunction == IRP_MN_SET_POWER && Stack->Parameters.Power.Type == SystemPowerState)
+	{
+		if (Stack->Parameters.Power.State.SystemState != PowerSystemWorking)
+		{
+			i8042BlockResume(DeviceExtension, RESUME_SLEEPING);
+			InterlockedExchange(&DeviceExtension->PortDeviceExtension->ControllerSleeping, TRUE);
+		}
+		else if (NT_SUCCESS(IoAcquireRemoveLock(&DeviceExtension->RemoveLock, Irp)))
+		{
+			ASSERT(DeviceExtension->WakeIrp == NULL);
+			DeviceExtension->WakeIrp = Irp;
+
+			IoMarkIrpPending(Irp);
+			IoCopyCurrentIrpStackLocationToNext(Irp);
+			IoSetCompletionRoutine(Irp, i8042ResumeCompletion, DeviceExtension, TRUE, TRUE, TRUE);
+			PoCallDriver(LowerDevice, Irp);
+			return STATUS_PENDING;
+		}
+	}
 
 	PoStartNextPowerIrp(Irp);
 	IoSkipCurrentIrpStackLocation(Irp);

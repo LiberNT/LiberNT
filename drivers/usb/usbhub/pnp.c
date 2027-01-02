@@ -1238,6 +1238,7 @@ USBH_FdoStartDevice(IN PUSBHUB_FDO_EXTENSION HubExtension,
             {
                 HubExtension->HubFlags |= USBHUB_FDO_FLAG_DO_ENUMERATION;
                 IoInvalidateDeviceRelations(HubExtension->LowerPDO, BusRelations);
+                USBH_AllowPortRestore(HubExtension);
             }
         }
         else
@@ -2149,6 +2150,8 @@ USBH_FdoStopDevice(IN PUSBHUB_FDO_EXTENSION HubExtension,
 {
     NTSTATUS Status;
 
+    ASSERT(HubExtension->RestoreBlocks & USBH_RESTORE_STOPPED);
+
     HubExtension->HubFlags |= USBHUB_FDO_FLAG_DEVICE_STOPPING;
 
     USBH_HubCompletePortWakeIrps(HubExtension, STATUS_CANCELLED);
@@ -2190,6 +2193,15 @@ USBH_FdoRemoveDevice(IN PUSBHUB_FDO_EXTENSION HubExtension,
     NTSTATUS Status;
 
     DPRINT("USBH_FdoRemoveDevice: HubExtension - %p\n", HubExtension);
+
+    ASSERT(HubExtension->RestoreBlocks & USBH_RESTORE_REMOVED);
+
+    /* A worker that was queued still uses the hub and passes its wake on */
+    Status = IoAcquireRemoveLock(&HubExtension->RestoreLock, Irp);
+    ASSERT(NT_SUCCESS(Status));
+    IoReleaseRemoveLockAndWait(&HubExtension->RestoreLock, Irp);
+    KeFlushQueuedDpcs();
+    ASSERT(!HubExtension->RestoreRetryActive);
 
     HubDescriptor = HubExtension->HubDescriptor;
 
@@ -2239,6 +2251,8 @@ USBH_FdoRemoveDevice(IN PUSBHUB_FDO_EXTENSION HubExtension,
     Status = USBH_PassIrp(HubExtension->LowerDevice, Irp);
 
     IoDetachDevice(HubExtension->LowerDevice);
+    IoFreeWorkItem(HubExtension->RestoreWorkItem);
+    IoFreeWorkItem(HubExtension->RestoreRetryWorkItem);
     IoDeleteDevice(HubExtension->Common.SelfDevice);
 
     return Status;
@@ -2257,6 +2271,8 @@ USBH_FdoSurpriseRemoveDevice(IN PUSBHUB_FDO_EXTENSION HubExtension,
     DPRINT("USBH_FdoSurpriseRemoveDevice: HubExtension - %p, Irp - %p\n",
            HubExtension,
            Irp);
+
+    ASSERT(HubExtension->RestoreBlocks & USBH_RESTORE_REMOVED);
 
     if (!HubExtension->PortData ||
         !HubExtension->HubDescriptor)
@@ -3307,6 +3323,12 @@ USBH_FdoPnP(IN PUSBHUB_FDO_EXTENSION HubExtension,
                HubExtension,
                Irp,
                Minor);
+
+    /* This waits for a worker, which may need the idle state itself */
+    if (Minor == IRP_MN_STOP_DEVICE)
+        USBH_BlockPortRestore(HubExtension, USBH_RESTORE_STOPPED);
+    else if (Minor == IRP_MN_SURPRISE_REMOVAL || Minor == IRP_MN_REMOVE_DEVICE)
+        USBH_BlockPortRestore(HubExtension, USBH_RESTORE_REMOVED);
 
     if (HubExtension->HubFlags & USBHUB_FDO_FLAG_WAIT_IDLE_REQUEST &&
         (Minor == IRP_MN_REMOVE_DEVICE || Minor == IRP_MN_STOP_DEVICE))

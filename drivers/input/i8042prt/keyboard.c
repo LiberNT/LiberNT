@@ -195,6 +195,63 @@ i8042KbdStartIo(
 	}
 }
 
+static NTSTATUS NTAPI
+i8042KbdSettingCompletion(
+	IN PDEVICE_OBJECT DeviceObject,
+	IN PIRP Irp,
+	IN PVOID Context)
+{
+	UNREFERENCED_PARAMETER(DeviceObject);
+	UNREFERENCED_PARAMETER(Irp);
+
+	KeSetEvent(Context, IO_NO_INCREMENT, FALSE);
+	return STATUS_MORE_PROCESSING_REQUIRED;
+}
+
+/* The keyboard loses its lights and its repeat rate with its power */
+BOOLEAN
+i8042KbdRestoreSettings(
+	IN PI8042_KEYBOARD_EXTENSION DeviceExtension)
+{
+	KEYBOARD_INDICATOR_PARAMETERS Indicators = DeviceExtension->KeyboardIndicators;
+	KEYBOARD_TYPEMATIC_PARAMETERS Typematic = DeviceExtension->KeyboardTypematic;
+	const struct { ULONG IoControlCode; PVOID Buffer; ULONG Length; } Requests[] =
+	{
+		{ IOCTL_KEYBOARD_SET_INDICATORS, &Indicators, sizeof(Indicators) },
+		{ IOCTL_KEYBOARD_SET_TYPEMATIC, &Typematic, sizeof(Typematic) },
+	};
+	PDEVICE_OBJECT Fdo = DeviceExtension->Common.Fdo;
+	PIRP Irp = DeviceExtension->Common.SettingsIrp;
+	BOOLEAN IsSet = TRUE;
+	PIO_STACK_LOCATION Stack;
+	KEVENT Event;
+	ULONG i;
+
+	ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
+	ASSERT(Irp != NULL);
+
+	for (i = 0; i < sizeof(Requests) / sizeof(Requests[0]); i++)
+	{
+		KeInitializeEvent(&Event, NotificationEvent, FALSE);
+		IoReuseIrp(Irp, STATUS_NOT_SUPPORTED);
+		Irp->AssociatedIrp.SystemBuffer = Requests[i].Buffer;
+		Stack = IoGetNextIrpStackLocation(Irp);
+		Stack->MajorFunction = IRP_MJ_INTERNAL_DEVICE_CONTROL;
+		Stack->Parameters.DeviceIoControl.IoControlCode = Requests[i].IoControlCode;
+		Stack->Parameters.DeviceIoControl.InputBufferLength = Requests[i].Length;
+		IoSetCompletionRoutine(Irp, i8042KbdSettingCompletion, &Event, TRUE, TRUE, TRUE);
+
+		IoCallDriver(Fdo, Irp);
+		KeWaitForSingleObject(&Event, Executive, KernelMode, FALSE, NULL);
+		if (!NT_SUCCESS(Irp->IoStatus.Status))
+		{
+			WARN_(I8042PRT, "Keyboard request 0x%lx failed with status 0x%08lx\n", Requests[i].IoControlCode, Irp->IoStatus.Status);
+			IsSet = FALSE;
+		}
+	}
+	return IsSet;
+}
+
 static VOID
 i8042PacketDpc(
 	IN PPORT_DEVICE_EXTENSION DeviceExtension)
@@ -989,6 +1046,12 @@ i8042KbdInterruptService(
 			KeInsertQueueDpc(&DeviceExtension->DpcKeyboard, NULL, NULL);
 		}
 		TRACE_(I8042PRT, "Irq eaten by packet\n");
+		return TRUE;
+	}
+
+	if (PortDeviceExtension->ControllerSleeping)
+	{
+		TRACE_(I8042PRT, "Irq before the controller is set up, byte dropped\n");
 		return TRUE;
 	}
 

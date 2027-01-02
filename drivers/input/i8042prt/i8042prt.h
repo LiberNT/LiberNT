@@ -93,6 +93,9 @@ typedef struct _PORT_DEVICE_EXTENSION
 	KSPIN_LOCK SpinLock;
 	KIRQL HighestDirql;
 	KMUTEX PnpMutex;
+	volatile LONG ControllerSleeping; /* The system slept since the controller was last set up */
+	BOOLEAN ControllerFailed; /* The controller did not answer after the sleep; PnpMutex */
+	BOOLEAN MouseFailed; /* The controller answers, but the mouse could not be set up; PnpMutex */
 
 	OUTPUT_PACKET Packet;
 	ULONG PacketResends;
@@ -125,6 +128,10 @@ typedef enum _I8042_DEVICE_TYPE
 	PhysicalDeviceObject
 } I8042_DEVICE_TYPE, *PI8042_DEVICE_TYPE;
 
+/* Reasons why no worker may use the controller for a device */
+#define RESUME_SLEEPING 0x1
+#define RESUME_REMOVED  0x2
+
 typedef struct _FDO_DEVICE_EXTENSION
 {
 	I8042_DEVICE_TYPE Type;
@@ -142,6 +149,23 @@ typedef struct _FDO_DEVICE_EXTENSION
 	PPORT_DEVICE_EXTENSION PortDeviceExtension;
 	KSPIN_LOCK MouseTimerLock;
 	BOOLEAN MouseTimerStopping;
+
+	/* Reserved with the device, as waking must not need memory */
+	IO_REMOVE_LOCK RemoveLock;
+	PIO_WORKITEM ResumeWorkItem;
+	PIRP SettingsIrp;
+	PIRP WakeIrp;
+
+	/* A controller that does not answer in time is set up later */
+	PIO_WORKITEM RetryWorkItem;
+	KSEMAPHORE ResumeSemaphore;
+	KSPIN_LOCK RetryLock;
+	KTIMER RetryTimer;
+	KDPC RetryDpc;
+	ULONG Retries;
+	ULONG ResumeBlocks; /* RESUME_*, RetryLock; the controller is set up only at zero */
+	BOOLEAN RetryActive; /* The timer is set, or its worker has not finished */
+	BOOLEAN SettingsLost; /* PnpMutex */
 } FDO_DEVICE_EXTENSION, *PFDO_DEVICE_EXTENSION;
 
 typedef struct _I8042_KEYBOARD_EXTENSION
@@ -335,6 +359,10 @@ DRIVER_DISPATCH i8042KbdDeviceControl;
 
 DRIVER_DISPATCH i8042KbdInternalDeviceControl;
 
+BOOLEAN
+i8042KbdRestoreSettings(
+	IN PI8042_KEYBOARD_EXTENSION DeviceExtension);
+
 KSERVICE_ROUTINE i8042KbdInterruptService;
 
 /* i8042prt.c */
@@ -421,6 +449,15 @@ i8042ChangeMode(
 	IN PPORT_DEVICE_EXTENSION DeviceExtension,
 	IN UCHAR FlagsToDisable,
 	IN UCHAR FlagsToEnable);
+
+VOID
+i8042RestoreController(
+	IN PPORT_DEVICE_EXTENSION DeviceExtension);
+
+VOID
+i8042BlockResume(
+	IN PFDO_DEVICE_EXTENSION DeviceExtension,
+	IN ULONG Reason);
 
 _Dispatch_type_(IRP_MJ_PNP)
 DRIVER_DISPATCH i8042Pnp;

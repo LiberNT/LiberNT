@@ -190,7 +190,9 @@ typedef struct _USBHUB_PORT_DATA {
   ULONG PortAttributes;
   ULONG LogFlags;
   BOOLEAN SynthConnectPending;
-  UCHAR Reserved[3];
+  BOOLEAN NeedsRestore; /* A wake has not confirmed the port and its device yet */
+  UCHAR RestoreAttempts;
+  UCHAR Reserved[1];
 } USBHUB_PORT_DATA, *PUSBHUB_PORT_DATA;
 
 typedef struct _USBHUB_FDO_EXTENSION *PUSBHUB_FDO_EXTENSION;
@@ -276,6 +278,19 @@ typedef struct _USBHUB_FDO_EXTENSION {
   LONG EnumWorkerQueued;
   LONG EnumWorkerRerun;
   ULONG HubNumber;
+  IO_REMOVE_LOCK RestoreLock;
+  PIO_WORKITEM RestoreWorkItem; /* Reserved with the hub, as waking must not need memory */
+  PIO_WORKITEM RestoreRetryWorkItem;
+  KSEMAPHORE RestoreSemaphore;
+  KSPIN_LOCK RestoreRetryLock;
+  KTIMER RestoreRetryTimer;
+  KDPC RestoreRetryDpc;
+  ULONG RestoreRetries;
+  ULONG RestoreBlocks; /* USBH_RESTORE_*, written with RestoreRetryLock held; the ports are restored only at zero */
+  BOOLEAN RestoreWaking; /* The worker of a wake is queued or has not finished */
+  BOOLEAN RestoreAll; /* A wake lost every port, and no worker has looked at them yet */
+  BOOLEAN RestoreRetryActive; /* The timer is set, or its worker has not finished */
+  BOOLEAN ListensAfterWake; /* The hub waited for changes when it lost its power */
 } USBHUB_FDO_EXTENSION, *PUSBHUB_FDO_EXTENSION;
 
 typedef struct _USBHUB_PORT_PDO_EXTENSION {
@@ -290,6 +305,7 @@ typedef struct _USBHUB_PORT_PDO_EXTENSION {
   USHORT PortNumber;
   USHORT SN_DescriptorLength;
   BOOL IgnoringHwSerial;
+  BOOLEAN ConnectChanged; /* The device attached again since the last sleep, and the change bit is cleared already */
   LPWSTR SerialNumber; // serial number string
   LIST_ENTRY SerialNumberLink;
   USHORT SelectedLanguageId;
@@ -864,6 +880,13 @@ USBH_CreateDevice(
   IN USB_PORT_STATUS UsbPortStatus,
   IN ULONG IsWait);
 
+VOID
+NTAPI
+USBH_ProcessPortStateChange(
+  IN PUSBHUB_FDO_EXTENSION HubExtension,
+  IN USHORT Port,
+  IN PUSB_PORT_STATUS_AND_CHANGE PortStatus);
+
 NTSTATUS
 NTAPI
 USBH_ResetDevice(
@@ -883,6 +906,68 @@ NTAPI
 DriverEntry(
   IN PDRIVER_OBJECT DriverObject,
   IN PUNICODE_STRING RegistryPath);
+
+/* power.c */
+VOID
+USBH_InitializePortRestore(
+    _Inout_ PUSBHUB_FDO_EXTENSION HubExtension);
+
+#define USBH_RESTORE_SLEEPING 0x1
+#define USBH_RESTORE_STOPPED  0x2
+#define USBH_RESTORE_REMOVED  0x4
+
+VOID
+USBH_BlockPortRestore(
+    _Inout_ PUSBHUB_FDO_EXTENSION HubExtension,
+    _In_ ULONG Reason);
+
+VOID
+USBH_AllowPortRestore(
+    _Inout_ PUSBHUB_FDO_EXTENSION HubExtension);
+
+FORCEINLINE
+VOID
+USBH_NoteConnectChange(
+    _In_ PUSBHUB_FDO_EXTENSION HubExtension,
+    _In_ USHORT Port)
+{
+    PDEVICE_OBJECT PortDevice = HubExtension->PortData ? HubExtension->PortData[Port - 1].DeviceObject : NULL;
+
+    if (PortDevice)
+        ((PUSBHUB_PORT_PDO_EXTENSION)PortDevice->DeviceExtension)->ConnectChanged = TRUE;
+}
+
+/* A device that a wake still waits for is not gone yet, although its port reads as empty */
+FORCEINLINE
+BOOLEAN
+USBH_IsPortRestorePending(
+    _In_ PUSBHUB_FDO_EXTENSION HubExtension,
+    _In_ USHORT Port)
+{
+    BOOLEAN IsPending;
+    KIRQL Irql;
+
+    ASSERT(Port >= 1 && Port <= HubExtension->HubDescriptor->bNumberOfPorts);
+
+    KeAcquireSpinLock(&HubExtension->RestoreRetryLock, &Irql);
+    IsPending = HubExtension->RestoreBlocks == USBH_RESTORE_SLEEPING ||
+                (!HubExtension->RestoreBlocks &&
+                 (HubExtension->RestoreAll || HubExtension->PortData[Port - 1].NeedsRestore));
+    KeReleaseSpinLock(&HubExtension->RestoreRetryLock, Irql);
+    return IsPending;
+}
+
+FORCEINLINE
+BOOLEAN
+USBH_IsHubLeaving(
+    _In_ PUSBHUB_FDO_EXTENSION HubExtension)
+{
+    return (ReadULongAcquire(&HubExtension->RestoreBlocks) & (USBH_RESTORE_STOPPED | USBH_RESTORE_REMOVED)) != 0;
+}
+
+VOID
+USBH_ResumePortRestore(
+    _Inout_ PUSBHUB_FDO_EXTENSION HubExtension);
 
 /* reattach.c */
 VOID

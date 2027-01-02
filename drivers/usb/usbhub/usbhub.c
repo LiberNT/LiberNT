@@ -598,7 +598,6 @@ USBH_SyncSubmitDeviceUrb(IN PDEVICE_OBJECT DeviceObject,
     PIRP Irp;
     PIO_STACK_LOCATION IoStack;
     PUSBHUB_URB_TIMEOUT_CONTEXT HubTimeoutContext;
-    BOOLEAN IsWaitTimeout = FALSE;
     LARGE_INTEGER DueTime;
     NTSTATUS Status;
 
@@ -607,6 +606,15 @@ USBH_SyncSubmitDeviceUrb(IN PDEVICE_OBJECT DeviceObject,
     Urb->UrbHeader.UsbdDeviceHandle = DeviceHandle;
 
     KeInitializeEvent(&Event, NotificationEvent, FALSE);
+
+    HubTimeoutContext = ExAllocatePoolWithTag(NonPagedPool,
+                                              sizeof(USBHUB_URB_TIMEOUT_CONTEXT),
+                                              USB_HUB_TAG);
+
+    if (!HubTimeoutContext)
+    {
+        return STATUS_INSUFFICIENT_RESOURCES;
+    }
 
     Irp = IoBuildDeviceIoControlRequest(IOCTL_INTERNAL_USB_SUBMIT_URB,
                                         DeviceObject,
@@ -620,49 +628,41 @@ USBH_SyncSubmitDeviceUrb(IN PDEVICE_OBJECT DeviceObject,
 
     if (!Irp)
     {
+        ExFreePoolWithTag(HubTimeoutContext, USB_HUB_TAG);
         return STATUS_INSUFFICIENT_RESOURCES;
     }
 
     IoStack = IoGetNextIrpStackLocation(Irp);
     IoStack->Parameters.Others.Argument1 = Urb;
 
-    HubTimeoutContext = ExAllocatePoolWithTag(NonPagedPool,
-                                              sizeof(USBHUB_URB_TIMEOUT_CONTEXT),
-                                              USB_HUB_TAG);
+    RtlZeroMemory(HubTimeoutContext, sizeof(USBHUB_URB_TIMEOUT_CONTEXT));
 
-    if (HubTimeoutContext)
-    {
-        RtlZeroMemory(HubTimeoutContext, sizeof(USBHUB_URB_TIMEOUT_CONTEXT));
+    HubTimeoutContext->Irp = Irp;
+    HubTimeoutContext->IsNormalCompleted = FALSE;
 
-        HubTimeoutContext->Irp = Irp;
-        HubTimeoutContext->IsNormalCompleted = FALSE;
+    KeInitializeEvent(&HubTimeoutContext->UrbTimeoutEvent,
+                      NotificationEvent,
+                      FALSE);
 
-        KeInitializeEvent(&HubTimeoutContext->UrbTimeoutEvent,
-                          NotificationEvent,
-                          FALSE);
+    KeInitializeSpinLock(&HubTimeoutContext->UrbTimeoutSpinLock);
+    KeInitializeTimer(&HubTimeoutContext->UrbTimeoutTimer);
 
-        KeInitializeSpinLock(&HubTimeoutContext->UrbTimeoutSpinLock);
-        KeInitializeTimer(&HubTimeoutContext->UrbTimeoutTimer);
+    KeInitializeDpc(&HubTimeoutContext->UrbTimeoutDPC,
+                    USBH_UrbTimeoutDPC,
+                    HubTimeoutContext);
 
-        KeInitializeDpc(&HubTimeoutContext->UrbTimeoutDPC,
-                        USBH_UrbTimeoutDPC,
-                        HubTimeoutContext);
+    DueTime.QuadPart = -5000 * 10000; // Timeout 5 sec.
 
-        DueTime.QuadPart = -5000 * 10000; // Timeout 5 sec.
+    KeSetTimer(&HubTimeoutContext->UrbTimeoutTimer,
+               DueTime,
+               &HubTimeoutContext->UrbTimeoutDPC);
 
-        KeSetTimer(&HubTimeoutContext->UrbTimeoutTimer,
-                   DueTime,
-                   &HubTimeoutContext->UrbTimeoutDPC);
-
-        IoSetCompletionRoutine(Irp,
-                               USBH_SyncIrpComplete,
-                               HubTimeoutContext,
-                               TRUE,
-                               TRUE,
-                               TRUE);
-
-        IsWaitTimeout = TRUE;
-    }
+    IoSetCompletionRoutine(Irp,
+                           USBH_SyncIrpComplete,
+                           HubTimeoutContext,
+                           TRUE,
+                           TRUE,
+                           TRUE);
 
     Status = IoCallDriver(DeviceObject, Irp);
 
@@ -679,16 +679,13 @@ USBH_SyncSubmitDeviceUrb(IN PDEVICE_OBJECT DeviceObject,
         IoStatusBlock.Status = Status;
     }
 
-    if (IsWaitTimeout)
-    {
-        KeWaitForSingleObject(&HubTimeoutContext->UrbTimeoutEvent,
-                              Suspended,
-                              KernelMode,
-                              FALSE,
-                              NULL);
+    KeWaitForSingleObject(&HubTimeoutContext->UrbTimeoutEvent,
+                          Suspended,
+                          KernelMode,
+                          FALSE,
+                          NULL);
 
-        ExFreePoolWithTag(HubTimeoutContext, USB_HUB_TAG);
-    }
+    ExFreePoolWithTag(HubTimeoutContext, USB_HUB_TAG);
 
     return IoStatusBlock.Status;
 }
@@ -1918,6 +1915,7 @@ USBH_SyncGetPortStatus(IN PUSBHUB_FDO_EXTENSION HubExtension,
                        IN ULONG Length)
 {
     BM_REQUEST_TYPE RequestType;
+    NTSTATUS Status;
 
     DPRINT("USBH_SyncGetPortStatus: Port - %x\n", Port);
 
@@ -1926,15 +1924,20 @@ USBH_SyncGetPortStatus(IN PUSBHUB_FDO_EXTENSION HubExtension,
     RequestType.Type = BMREQUEST_CLASS;
     RequestType.Dir = BMREQUEST_DEVICE_TO_HOST;
 
-    return USBH_Transact(HubExtension,
-                         PortStatus,
-                         Length,
-                         BMREQUEST_DEVICE_TO_HOST,
-                         URB_FUNCTION_CLASS_OTHER,
-                         RequestType,
-                         USB_REQUEST_GET_STATUS,
-                         0,
-                         Port);
+    Status = USBH_Transact(HubExtension,
+                           PortStatus,
+                           Length,
+                           BMREQUEST_DEVICE_TO_HOST,
+                           URB_FUNCTION_CLASS_OTHER,
+                           RequestType,
+                           USB_REQUEST_GET_STATUS,
+                           0,
+                           Port);
+
+    if (NT_SUCCESS(Status) && USBH_PortChangeHasConnect(PortStatus))
+        USBH_NoteConnectChange(HubExtension, Port);
+
+    return Status;
 }
 
 
@@ -2499,7 +2502,8 @@ USBH_ProcessPortStateChange(IN PUSBHUB_FDO_EXTENSION HubExtension,
 
             PortExtension = PortDevice->DeviceExtension;
 
-            if (PortExtension->PortPdoFlags & USBHUB_PDO_FLAG_OVERCURRENT_PORT)
+            if ((PortExtension->PortPdoFlags & USBHUB_PDO_FLAG_OVERCURRENT_PORT) ||
+                USBH_IsPortRestorePending(HubExtension, Port))
             {
                 return;
             }
@@ -3252,6 +3256,7 @@ Enum:
 
 SubmitTransfer:
     USBH_SubmitStatusChangeTransfer(HubExtension);
+    USBH_ResumePortRestore(HubExtension);
 
 Exit:
 
@@ -7059,11 +7064,11 @@ USBH_ResetDevice(IN PUSBHUB_FDO_EXTENSION HubExtension,
                                     &PortStatus,
                                     sizeof(USB_PORT_STATUS_AND_CHANGE));
 
-    if (!NT_SUCCESS(Status) ||
-        !USBH_PortStatusIsConnected(&PortStatus))
-    {
+    if (!NT_SUCCESS(Status))
+        return Status;
+
+    if (!USBH_PortStatusIsConnected(&PortStatus))
         return STATUS_UNSUCCESSFUL;
-    }
 
     InterlockedIncrement(&HubExtension->PendingRequestCount);
 
@@ -7375,6 +7380,24 @@ USBH_AddDevice(IN PDRIVER_OBJECT DriverObject,
     }
 
     DPRINT("USBH_AddDevice: LowerDevice  - %p\n", LowerDevice);
+
+    IoInitializeRemoveLock(&HubExtension->RestoreLock, USB_HUB_TAG, 0, 0);
+    HubExtension->RestoreWorkItem = IoAllocateWorkItem(DeviceObject);
+    HubExtension->RestoreRetryWorkItem = IoAllocateWorkItem(DeviceObject);
+
+    if (!HubExtension->RestoreWorkItem || !HubExtension->RestoreRetryWorkItem)
+    {
+        if (HubExtension->RestoreWorkItem)
+            IoFreeWorkItem(HubExtension->RestoreWorkItem);
+        if (HubExtension->RestoreRetryWorkItem)
+            IoFreeWorkItem(HubExtension->RestoreRetryWorkItem);
+        DPRINT1("USBH_AddDevice: IoAllocateWorkItem() fail\n");
+        IoDetachDevice(LowerDevice);
+        IoDeleteDevice(DeviceObject);
+        return STATUS_INSUFFICIENT_RESOURCES;
+    }
+
+    USBH_InitializePortRestore(HubExtension);
 
     HubExtension->Common.SelfDevice = DeviceObject;
 

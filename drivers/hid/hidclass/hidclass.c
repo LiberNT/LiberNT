@@ -569,7 +569,7 @@ static BOOLEAN
 HidClassFDO_WantsRead(
     IN PHIDCLASS_FDO_EXTENSION FDODeviceExtension)
 {
-    if (FDODeviceExtension->ReadStopped)
+    if (FDODeviceExtension->ReadStopped || FDODeviceExtension->ReadSuspended)
         return FALSE;
     if (FDODeviceExtension->WaitingReads)
         return TRUE;
@@ -650,9 +650,13 @@ HidClassFDO_ReadCompletion(
     UNREFERENCED_PARAMETER(DeviceObject);
 
     InitializeListHead(&CompleteList);
-    Final = !NT_SUCCESS(Status) && HidClassFDO_IsReadFailureFinal(Status);
 
     KeAcquireSpinLock(&FDODeviceExtension->ReadLock, &OldLevel);
+    ASSERT(FDODeviceExtension->ReadActive);
+    /* The bus ends the read for a sleep, or when it sets up the device again after it; the readers wait on */
+    Final = !NT_SUCCESS(Status) && HidClassFDO_IsReadFailureFinal(Status) &&
+            !FDODeviceExtension->ReadSuspended && !FDODeviceExtension->ReadRestart;
+    FDODeviceExtension->ReadRestart = FALSE;
     if (NT_SUCCESS(Status))
     {
         HidClassFDO_RouteReport(FDODeviceExtension,
@@ -1076,7 +1080,7 @@ HidClass_Read(
         return STATUS_PENDING;
     }
 
-    if (!FDODeviceExtension->ReadActive && FDODeviceExtension->ReadIrp)
+    if (!FDODeviceExtension->ReadActive && !FDODeviceExtension->ReadSuspended && FDODeviceExtension->ReadIrp)
     {
         FDODeviceExtension->ReadActive = TRUE;
         KeClearEvent(&FDODeviceExtension->ReadIdleEvent);
@@ -2178,6 +2182,64 @@ Complete:
     return Status;
 }
 
+static
+VOID
+HidClassFDO_SuspendRead(
+    IN PHIDCLASS_FDO_EXTENSION FDODeviceExtension)
+{
+    KIRQL OldLevel;
+
+    KeAcquireSpinLock(&FDODeviceExtension->ReadLock, &OldLevel);
+    FDODeviceExtension->ReadSuspended = TRUE;
+    KeReleaseSpinLock(&FDODeviceExtension->ReadLock, OldLevel);
+}
+
+static
+VOID
+HidClassFDO_ResumeRead(
+    IN PHIDCLASS_FDO_EXTENSION FDODeviceExtension)
+{
+    BOOLEAN Start = FALSE;
+    KIRQL OldLevel;
+
+    KeAcquireSpinLock(&FDODeviceExtension->ReadLock, &OldLevel);
+    if (FDODeviceExtension->ReadSuspended)
+    {
+        FDODeviceExtension->ReadSuspended = FALSE;
+        if (FDODeviceExtension->ReadActive)
+        {
+            FDODeviceExtension->ReadRestart = TRUE;
+        }
+        else if (FDODeviceExtension->ReadIrp && HidClassFDO_WantsRead(FDODeviceExtension))
+        {
+            FDODeviceExtension->ReadActive = TRUE;
+            KeClearEvent(&FDODeviceExtension->ReadIdleEvent);
+            Start = TRUE;
+        }
+    }
+    KeReleaseSpinLock(&FDODeviceExtension->ReadLock, OldLevel);
+
+    if (Start)
+        KeInsertQueueDpc(&FDODeviceExtension->ReadDpc, NULL, NULL);
+}
+
+static
+NTSTATUS
+NTAPI
+HidClassFDO_ResumeCompletion(
+    IN PDEVICE_OBJECT DeviceObject,
+    IN PIRP Irp,
+    IN PVOID Context)
+{
+    UNREFERENCED_PARAMETER(DeviceObject);
+
+    if (Irp->PendingReturned)
+        IoMarkIrpPending(Irp);
+
+    HidClassFDO_ResumeRead(Context);
+    return STATUS_CONTINUE_COMPLETION;
+}
+
 NTSTATUS
 NTAPI
 HidClass_Power(
@@ -2185,14 +2247,22 @@ HidClass_Power(
     IN PIRP Irp)
 {
     PHIDCLASS_COMMON_DEVICE_EXTENSION CommonDeviceExtension;
+    PIO_STACK_LOCATION IoStack = IoGetCurrentIrpStackLocation(Irp);
     CommonDeviceExtension = DeviceObject->DeviceExtension;
 
     if (CommonDeviceExtension->IsFDO)
     {
-        if (IoGetCurrentIrpStackLocation(Irp)->MinorFunction == IRP_MN_WAIT_WAKE)
+        if (IoStack->MinorFunction == IRP_MN_WAIT_WAKE)
             return HidClassFDO_PassWake(DeviceObject, Irp);
 
         IoCopyCurrentIrpStackLocationToNext(Irp);
+        if (IoStack->MinorFunction == IRP_MN_SET_POWER && IoStack->Parameters.Power.Type == SystemPowerState)
+        {
+            if (IoStack->Parameters.Power.State.SystemState != PowerSystemWorking)
+                HidClassFDO_SuspendRead(DeviceObject->DeviceExtension);
+            else
+                IoSetCompletionRoutine(Irp, HidClassFDO_ResumeCompletion, DeviceObject->DeviceExtension, TRUE, TRUE, TRUE);
+        }
         return HidClassFDO_DispatchRequest(DeviceObject, Irp);
     }
     else if (IoGetCurrentIrpStackLocation(Irp)->MinorFunction == IRP_MN_WAIT_WAKE)
