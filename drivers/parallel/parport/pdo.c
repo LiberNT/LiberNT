@@ -132,7 +132,7 @@ PdoWrite(IN PDEVICE_OBJECT DeviceObject,
         {
             DPRINT("Timed out\n");
 
-            Irp->IoStatus.Information = 0;
+            Irp->IoStatus.Information = i;
             Irp->IoStatus.Status = STATUS_TIMEOUT;
             IoCompleteRequest(Irp, IO_NO_INCREMENT);
 
@@ -151,7 +151,7 @@ PdoWrite(IN PDEVICE_OBJECT DeviceObject,
         WRITE_PORT_UCHAR(UlongToPtr(FdoDeviceExtension->BaseAddress + 2), (LP_PSELECP | LP_PINITP));
     }
 
-    Irp->IoStatus.Information = 0;
+    Irp->IoStatus.Information = IoStack->Parameters.Write.Length;
     Irp->IoStatus.Status = STATUS_SUCCESS;
     IoCompleteRequest(Irp, IO_NO_INCREMENT);
     return STATUS_SUCCESS;
