@@ -475,7 +475,10 @@ W32kLeavePdev(
     if (MovePointer != NULL && Pdev->PrimarySurface != NULL)
         MovePointer(&Pdev->PrimarySurface->SurfObj, -1, -1, NULL);
     W32kStopPdev(Pdev);
+    ASSERT(Pdev->Pointer.Users == 0);
     Pdev->Pointer.Visible = FALSE;
+    Pdev->Pointer.Placed = FALSE;
+    RtlZeroMemory(&Pdev->Pointer.Unsent, sizeof(Pdev->Pointer.Unsent));
     Pdev->Enabled = FALSE;
     Pdev->ModeGeneration++;
     EngReleaseSemaphore(Pdev->Lock);
@@ -621,8 +624,11 @@ W32kEngChangePdevMode(
     Pdev->DevInfo = DevInfo;
     Pdev->DevMode = DevMode;
     Pdev->Palette = DevInfo.hpalDefault;
+    ASSERT(Pdev->Pointer.Users == 0);
     Pdev->Pointer.Visible = FALSE;
+    Pdev->Pointer.Placed = FALSE;
     RtlZeroMemory(&Pdev->Pointer.Saved, sizeof(Pdev->Pointer.Saved));
+    RtlZeroMemory(&Pdev->Pointer.Unsent, sizeof(Pdev->Pointer.Unsent));
     Pdev->ModeGeneration++;
     EngUnlockSurface(&OldSurface->SurfObj);
     ((PFN_DrvDisableSurface)W32K_PDEV_FUNCTION(Pdev, INDEX_DrvDisableSurface))(OldDriverPdev);

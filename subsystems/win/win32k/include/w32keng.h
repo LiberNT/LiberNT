@@ -191,9 +191,12 @@ typedef struct _W32K_STRING
 
 #define W32K_STRING_OF(pstro) CONTAINING_RECORD((pstro), W32K_STRING, StrObj)
 
+/* The pointer the engine draws into the primary surface, guarded by the lock of the device: while Users drawings and
+ * readers have the surface open none of them meets its pixels, and Unsent is the area the display does not show yet */
 typedef struct _W32K_POINTER
 {
     BOOLEAN Visible;
+    BOOLEAN Placed;
     BOOLEAN Alpha;
     LONG X;
     LONG Y;
@@ -205,6 +208,8 @@ typedef struct _W32K_POINTER
     HSURF SaveSurface;
     HSURF ComposeSurface;
     RECTL Saved;
+    RECTL Unsent;
+    ULONG Users;
 } W32K_POINTER, *PW32K_POINTER;
 
 typedef struct _W32K_DRIVER
@@ -287,6 +292,8 @@ W32KBASEAPI VOID NTAPI W32kDereferencePdev(_Inout_ PW32K_PDEV Pdev);
 W32KBASEAPI VOID NTAPI W32kAcquireDynamicModeChangeLockShared(VOID);
 W32KBASEAPI VOID NTAPI W32kReleaseDynamicModeChangeLockShared(VOID);
 W32KBASEAPI PW32K_PDEV NTAPI W32kReferenceDisplayPdev(_In_opt_ PCUNICODE_STRING Name, _Out_opt_ PBOOLEAN FollowsPrimary);
+BOOLEAN W32kOpenScreenSurface(_In_ SURFOBJ *Surface, _In_opt_ const RECTL *Bounds);
+VOID W32kCloseScreenSurface(_In_ SURFOBJ *Surface, _In_opt_ const RECTL *Drawn);
 W32KBASEAPI VOID NTAPI W32kEngFlushSurface(_In_ SURFOBJ *Surface, _In_opt_ RECTL *Bounds);
 W32KBASEAPI BOOL NTAPI W32kEngSurfaceBitBlt(_Inout_ SURFOBJ *Target, _In_opt_ SURFOBJ *Source, _In_opt_ SURFOBJ *Mask, _In_opt_ CLIPOBJ *Clip, _In_opt_ XLATEOBJ *Xlate, _In_ RECTL *TargetRect, _In_opt_ POINTL *SourcePoint, _In_opt_ POINTL *MaskPoint, _In_opt_ BRUSHOBJ *Brush, _In_opt_ POINTL *BrushOrigin, _In_ ROP4 Rop4);
 W32KBASEAPI ULONG NTAPI W32kEngRop2ToRop3(_In_ ULONG Rop2);

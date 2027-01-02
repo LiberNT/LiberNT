@@ -474,6 +474,12 @@ share: the USER handle table, object references and the thread lock chain.
   change (`W32kDcFollowMode`). Without a window it covers the new screen, larger
   or smaller. The region of a window's DC is only cut to the new screen there,
   and the window manager computes it again.
+- The pointer that the engine draws is part of the primary surface. A drawing or
+  a reader opens the surface (`W32kOpenScreenSurface`), which takes the pointer
+  off the area it uses, and closes it again. While the surface is open the
+  pointer only remembers its new place, and the last one to close it draws the
+  pointer there. Each change of the pointer is sent to the display at once,
+  since a device with its own copy of the screen shows nothing before that.
 - A mode change reaches the desktops of every window station of the session, and
   only the input desktop tells its windows (`WM_DISPLAYCHANGE`) at once. Another
   desktop remembers the last change and tells them when it gets the input. A
