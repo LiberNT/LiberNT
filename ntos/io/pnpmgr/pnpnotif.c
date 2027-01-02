@@ -650,6 +650,18 @@ IoRegisterPlugPlayNotification(
     return STATUS_SUCCESS;
 }
 
+/* The lock of the list that holds the entries of a category, or NULL when there is no such category */
+static
+PKGUARDED_MUTEX
+PiNotifyCategoryLock(
+    _In_ IO_NOTIFICATION_EVENT_CATEGORY Category)
+{
+    if (Category == EventCategoryTargetDeviceChange) return &PiNotifyTargetDeviceLock;
+    if (Category == EventCategoryDeviceInterfaceChange) return &PiNotifyDeviceInterfaceLock;
+
+    return (Category == EventCategoryHardwareProfileChange) ? &PiNotifyHwProfileLock : NULL;
+}
+
 static
 NTSTATUS
 PiUnregisterNotifyEntry(
@@ -661,23 +673,8 @@ PiUnregisterNotifyEntry(
 
     PAGED_CODE();
 
-    switch (Entry->EventCategory)
-    {
-        case EventCategoryDeviceInterfaceChange:
-            Lock = &PiNotifyDeviceInterfaceLock;
-            break;
-
-        case EventCategoryHardwareProfileChange:
-            Lock = &PiNotifyHwProfileLock;
-            break;
-
-        case EventCategoryTargetDeviceChange:
-            Lock = &PiNotifyTargetDeviceLock;
-            break;
-
-        default:
-            return STATUS_INVALID_PARAMETER;
-    }
+    Lock = PiNotifyCategoryLock(Entry->EventCategory);
+    if (Lock == NULL) return STATUS_INVALID_PARAMETER;
 
     KeAcquireGuardedMutex(Lock);
 

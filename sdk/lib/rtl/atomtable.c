@@ -82,20 +82,20 @@ RtlCreateAtomTableEx(ULONG Count, ULONG Flags, PRTL_ATOM_TABLE *Result)
     Table->NumberOfBuckets = Count;
     Table->Flags = Flags;
     Status = RtlpInitAtomTableLock(Table);
-    if (!NT_SUCCESS(Status))
+    if (NT_SUCCESS(Status))
     {
-        RtlpFreeAtomTable(Table);
-        return Status;
-    }
-    if (!RtlpCreateAtomHandleTable(Table))
-    {
+        if (RtlpCreateAtomHandleTable(Table))
+        {
+            *Result = Table;
+            return STATUS_SUCCESS;
+        }
+
         RtlpDestroyAtomTableLock(Table);
-        RtlpFreeAtomTable(Table);
-        return STATUS_NO_MEMORY;
+        Status = STATUS_NO_MEMORY;
     }
 
-    *Result = Table;
-    return STATUS_SUCCESS;
+    RtlpFreeAtomTable(Table);
+    return Status;
 }
 
 NTSTATUS

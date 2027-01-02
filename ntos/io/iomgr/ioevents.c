@@ -51,32 +51,26 @@ IopResolveNamedEvent(
     _Out_ PHANDLE EventHandle,
     _In_ BOOLEAN ManualReset)
 {
-    PKEVENT Event;
-    NTSTATUS Status;
+    PVOID Named = NULL;
     HANDLE Handle;
 
     PAGED_CODE();
 
-    Status = IopCreateEvent(EventName, &Handle, ManualReset);
-    if (!NT_SUCCESS(Status)) return NULL;
+    if (!NT_SUCCESS(IopCreateEvent(EventName, &Handle, ManualReset))) return NULL;
 
-    Status = ObReferenceObjectByHandle(Handle,
-                                       0,
-                                       ExEventObjectType,
-                                       KernelMode,
-                                       (PVOID *)&Event,
-                                       NULL);
-    if (!NT_SUCCESS(Status))
+    /* The handle the driver gets keeps the event alive, so the driver has no reference to give back */
+    if (NT_SUCCESS(ObReferenceObjectByHandle(Handle, 0, ExEventObjectType, KernelMode, &Named, NULL)))
+    {
+        *EventHandle = Handle;
+        ObDereferenceObject(Named);
+    }
+    else
     {
         ZwClose(Handle);
-        return NULL;
+        Named = NULL;
     }
 
-    ObDereferenceObject(Event);
-
-    *EventHandle = Handle;
-
-    return Event;
+    return Named;
 }
 
 /* PUBLIC FUNCTIONS ***********************************************************/

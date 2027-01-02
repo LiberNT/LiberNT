@@ -592,4 +592,21 @@ NTSTATUS IopCreateArcName(_In_ PUNICODE_STRING ArcName,
 VOID IopMarkBootPartition(_In_ PLOADER_PARAMETER_BLOCK LoaderBlock);
 NTSTATUS IopAnnounceBootDevice(_In_ PDEVICE_OBJECT DeviceObject);
 
+/* Sends a request whose packet names the event and the status block, and answers with its final status */
+FORCEINLINE
+NTSTATUS
+IopCallDriverAndWait(
+    _In_ PDEVICE_OBJECT DeviceObject,
+    _In_ PIRP Irp,
+    _In_ PKEVENT Finished,
+    _In_ PIO_STATUS_BLOCK Answer)
+{
+    NTSTATUS Status = IoCallDriver(DeviceObject, Irp);
+
+    if (Status != STATUS_PENDING) return Status;
+
+    KeWaitForSingleObject(Finished, Executive, KernelMode, FALSE, NULL);
+    return Answer->Status;
+}
+
 #endif /* _IOINT_H */

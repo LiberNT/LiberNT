@@ -209,7 +209,7 @@ static enum { WakeNever, WakeAtQuery, WakeAtSet, WakeAtFreeze, WakeAsleep, WakeA
 static SYSTEM_POWER_STATE ReportState;
 static ULONG ExpectedSeconds;
 static ULONGLONG AlarmTime;
-static ETIMER First, Second;
+static EXP_TIMER First, Second;
 static DEVICE_OBJECT AlarmDevice;
 static FILE_OBJECT AlarmFile;
 static union { IRP Irp; UCHAR Bytes[sizeof(IRP) + 2 * sizeof(IO_STACK_LOCATION)]; } WaitRequest;
@@ -487,7 +487,7 @@ BOOLEAN NTAPI IoCancelIrp(PIRP Irp)
     return TRUE;
 }
 
-static VOID SetWake(PETIMER Timer, ULONGLONG Due)
+static VOID SetWake(PEXP_TIMER Timer, ULONGLONG Due)
 {
     KIRQL Irql;
     KeAcquireSpinLock(&Timer->Lock, &Irql);

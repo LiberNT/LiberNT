@@ -80,8 +80,8 @@ static ULONG SerialStarts, Saved, Restored;
 static BOOLEAN Refused;
 
 KDP_DEBUG_MODE KdpDebugMode;
-CPPORT SerialPortInfo;
-ULONG SerialPortNumber;
+CPPORT KdpSerialPort;
+ULONG KdpSerialPortNumber;
 BOOLEAN KdTermSerial, KdTermReportsSize;
 
 BOOLEAN NTAPI KdPortInitializeEx(PCPPORT PortInformation, ULONG ComPortNumber)

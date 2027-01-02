@@ -392,7 +392,7 @@ KdpTerminalPollBreakIn(VOID)
         return FALSE;
 
     /* Only a stopped system reads the network terminal, which tells the host so */
-    if (!KdpDebugMode.Serial || !KdPortGetByteEx(&SerialPortInfo, &Byte))
+    if (!KdpDebugMode.Serial || !KdPortGetByteEx(&KdpSerialPort, &Byte))
         return FALSE;
 
     KdpTerminalAnswered = TRUE;

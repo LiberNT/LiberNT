@@ -234,7 +234,7 @@ static void CheckTimerFailure(void)
     ZeroMemory(Timers, sizeof(Timers));
     InterruptMs = 0;
     WallStartMs = 12 * 3600000ULL;
-    g_TaskbarSettings.bShowSeconds = FALSE;
+    g_TaskbarSettings.ClockSeconds = FALSE;
     Clock.m_hWnd = (HWND)1;
 
     /* An early periodic tick must survive a failed switch to the minute boundary. */
@@ -278,15 +278,15 @@ static void CheckQueuedTickWhileHidden(void)
     ZeroMemory(Timers, sizeof(Timers));
     InterruptMs = 0;
     WallStartMs = 12 * 3600000ULL;
-    g_TaskbarSettings.bShowSeconds = FALSE;
-    g_TaskbarSettings.sr.HideClock = FALSE;
+    g_TaskbarSettings.ClockSeconds = FALSE;
+    g_TaskbarSettings.Placement.NoClock = FALSE;
     Clock.m_hWnd = (HWND)1;
     Clock.IsTimerEnabled = SetTimer(Clock.m_hWnd, ID_TRAYCLOCK_TIMER, 60000, NULL) != 0;
     CHECK(Clock.IsTimerEnabled);
 
     WindowVisible = TRUE;
     Settings = g_TaskbarSettings;
-    Settings.sr.HideClock = TRUE;
+    Settings.Placement.NoClock = TRUE;
     Clock.OnTaskbarSettingsChanged(0, 0, (LPARAM)&Settings, Handled);
     CHECK(!WindowVisible);
     CHECK(!Clock.IsTimerEnabled);
@@ -301,7 +301,7 @@ static void CheckQueuedTickWhileHidden(void)
     CHECK(!Clock.IsTimerEnabled);
     CHECK(!Clock.IsInitTimerEnabled);
 
-    g_TaskbarSettings.sr.HideClock = FALSE;
+    g_TaskbarSettings.Placement.NoClock = FALSE;
     WindowVisible = FALSE;
 }
 
@@ -314,7 +314,7 @@ static void RunMinutes(BOOL ShowSeconds)
     ZeroMemory(Timers, sizeof(Timers));
     InterruptMs = 0;
     WallStartMs = (12 * 60 + 0) * 60000ULL + 30000;
-    g_TaskbarSettings.bShowSeconds = ShowSeconds;
+    g_TaskbarSettings.ClockSeconds = ShowSeconds;
     Clock.m_hWnd = (HWND)1;
 
     CHECK(Clock.ResetTime());

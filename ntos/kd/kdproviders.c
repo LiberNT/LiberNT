@@ -21,15 +21,15 @@
 KDP_DEBUG_MODE KdpDebugMode;
 
 /* The serial line the serial provider speaks over */
-ULONG SerialPortNumber = 0;
-CPPORT SerialPortInfo = {NULL, 0, 0};
+ULONG KdpSerialPortNumber = 0;
+CPPORT KdpSerialPort = {NULL, 0, 0};
 
 /* Everyone who has somewhere to put the output */
 LIST_ENTRY KdProviders = {&KdProviders, &KdProviders};
 
-KD_DISPATCH_TABLE DispatchTable[KdMax];
+KDP_PROVIDER KdpProviderTable[KdMax];
 
-PKDP_INIT_ROUTINE InitRoutines[KdMax] =
+static KDP_PROVIDER_START *const KdpProviderStarts[KdMax] =
 {
     KdpScreenInit,
     KdpSerialInit,
@@ -169,8 +169,8 @@ KdpSelectDebugMode(
             if (Address != 0)
             {
                 KdpDebugMode.Serial = TRUE;
-                SerialPortNumber = 0;
-                SerialPortInfo.Address = UlongToPtr(Address);
+                KdpSerialPortNumber = 0;
+                KdpSerialPort.Address = UlongToPtr(Address);
             }
         }
         else if (_strnicmp(Value, "COM", 3) == 0)
@@ -184,7 +184,7 @@ KdpSelectDebugMode(
             if (KdPortIsComPortNumberValid(Number))
             {
                 KdpDebugMode.Serial = TRUE;
-                SerialPortNumber = Number;
+                KdpSerialPortNumber = Number;
             }
         }
 
@@ -200,7 +200,7 @@ KdpSelectDebugMode(
 
     Value = KdpOptionValue(Options, "BAUDRATE");
     if (Value != NULL)
-        SerialPortInfo.BaudRate = KdpReadDecimal(Value);
+        KdpSerialPort.BaudRate = KdpReadDecimal(Value);
 }
 
 /*
@@ -219,27 +219,27 @@ KdpInitializeProviders(
 
     for (Index = 0; Index < KdMax; Index++)
     {
-        PKD_DISPATCH_TABLE Table = &DispatchTable[Index];
+        PKDP_PROVIDER Table = &KdpProviderTable[Index];
 
         if (BootPhase == 0)
         {
-            InitializeListHead(&Table->KdProvidersList);
-            Table->KdpInitRoutine = InitRoutines[Index];
-            Table->KdpPrintRoutine = NULL;
-            Table->InitStatus = STATUS_SUCCESS;
+            InitializeListHead(&Table->Link);
+            Table->Start = KdpProviderStarts[Index];
+            Table->Print = NULL;
+            Table->StartStatus = STATUS_SUCCESS;
         }
 
-        if (Table->KdpInitRoutine == NULL)
+        if (Table->Start == NULL)
             continue;
 
         /*
          * A provider that failed once is not asked again: whatever it needed
          * is not going to appear in a later phase.
          */
-        if (!NT_SUCCESS(Table->InitStatus))
+        if (!NT_SUCCESS(Table->StartStatus))
             continue;
 
-        Table->InitStatus = Table->KdpInitRoutine(Table, BootPhase);
+        Table->StartStatus = Table->Start(Table, BootPhase);
     }
 
     /* One provider refusing is not a reason for the boot to stop */
@@ -261,12 +261,12 @@ KdpProvidersPrint(
          Entry != &KdProviders;
          Entry = Entry->Flink)
     {
-        PKD_DISPATCH_TABLE Table;
+        PKDP_PROVIDER Table;
 
-        Table = CONTAINING_RECORD(Entry, KD_DISPATCH_TABLE, KdProvidersList);
+        Table = CONTAINING_RECORD(Entry, KDP_PROVIDER, Link);
 
-        if (Table->KdpPrintRoutine != NULL)
-            Table->KdpPrintRoutine(String, Length);
+        if (Table->Print != NULL)
+            Table->Print(String, Length);
     }
 }
 

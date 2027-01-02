@@ -172,6 +172,7 @@ list(APPEND SOURCE
     ${LIBERNT_SOURCE_DIR}/ntos/ex/exintrinsics.c
     ${LIBERNT_SOURCE_DIR}/ntos/ex/exlocale.c
     ${LIBERNT_SOURCE_DIR}/ntos/ex/exlookaside.c
+    ${LIBERNT_SOURCE_DIR}/ntos/ex/exprobe.c
     ${LIBERNT_SOURCE_DIR}/ntos/ex/exprofile.c
     ${LIBERNT_SOURCE_DIR}/ntos/ex/expushauto.c
     ${LIBERNT_SOURCE_DIR}/ntos/ex/expushcache.c
@@ -500,15 +501,16 @@ list(APPEND ASM_SOURCE ${LIBERNT_SOURCE_DIR}/ntos/ex/zw.S)
 
 if(ARCH STREQUAL "i386")
     list(APPEND ASM_SOURCE
-        ${LIBERNT_SOURCE_DIR}/ntos/ex/i386/fastinterlck_asm.S
-        ${LIBERNT_SOURCE_DIR}/ntos/ex/i386/ioport.S
-        ${LIBERNT_SOURCE_DIR}/ntos/ke/i386/ctxswitch.S
+        ${LIBERNT_SOURCE_DIR}/ntos/ex/i386/seqpop.S
+        ${LIBERNT_SOURCE_DIR}/ntos/ke/i386/switch.S
         ${LIBERNT_SOURCE_DIR}/ntos/ke/i386/trap.s
-        ${LIBERNT_SOURCE_DIR}/ntos/ke/i386/usercall_asm.S
+        ${LIBERNT_SOURCE_DIR}/ntos/ke/i386/usermodecall.S
         ${LIBERNT_SOURCE_DIR}/ntos/rtl/i386/prefetch.S)
     list(APPEND SOURCE
         ${LIBERNT_SOURCE_DIR}/ntos/ke/i386/zeropage.c
         ${LIBERNT_SOURCE_DIR}/ntos/ex/i386/interlck.c
+        ${LIBERNT_SOURCE_DIR}/ntos/ex/i386/registerio.c
+        ${LIBERNT_SOURCE_DIR}/ntos/ex/i386/seqlist.c
         ${LIBERNT_SOURCE_DIR}/ntos/kd64/i386/kdx86.c
         ${LIBERNT_SOURCE_DIR}/ntos/ke/i386/abios.c
         ${LIBERNT_SOURCE_DIR}/ntos/ke/i386/cpu.c
@@ -521,6 +523,7 @@ if(ARCH STREQUAL "i386")
         ${LIBERNT_SOURCE_DIR}/ntos/ke/i386/ldt.c
         ${LIBERNT_SOURCE_DIR}/ntos/ke/i386/mtrr.c
         ${LIBERNT_SOURCE_DIR}/ntos/ke/i386/patpge.c
+        ${LIBERNT_SOURCE_DIR}/ntos/ke/i386/stackmove.c
         ${LIBERNT_SOURCE_DIR}/ntos/ke/i386/stackwalk.c
         ${LIBERNT_SOURCE_DIR}/ntos/ke/i386/thrdini.c
         ${LIBERNT_SOURCE_DIR}/ntos/ke/i386/traphdlr.c

@@ -536,18 +536,8 @@ NtCreateDebugObject(
 
     if (Flags & ~DBGK_ALL_FLAGS) return STATUS_INVALID_PARAMETER;
 
-    if (PreviousMode != KernelMode)
-    {
-        _SEH2_TRY
-        {
-            ProbeForWriteHandle(DebugHandle);
-        }
-        _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
-        {
-            _SEH2_YIELD(return _SEH2_GetExceptionCode());
-        }
-        _SEH2_END;
-    }
+    Status = ExProbeOutput(PreviousMode, DebugHandle);
+    if (!NT_SUCCESS(Status)) return Status;
 
     Status = ObCreateObject(PreviousMode,
                             DbgkDebugObjectType,

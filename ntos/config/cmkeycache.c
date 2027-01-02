@@ -354,11 +354,11 @@ CmpUpdateKcbFromNode(
     _Inout_ PCM_KEY_CONTROL_BLOCK Kcb,
     _In_ PCM_KEY_NODE Node)
 {
-    Kcb->KcbLastWriteTime = Node->LastWriteTime;
-    Kcb->KcbMaxNameLen = (USHORT)Node->MaxNameLen;
-    Kcb->KcbMaxValueNameLen = (USHORT)Node->MaxValueNameLen;
-    Kcb->KcbMaxValueDataLen = Node->MaxValueDataLen;
     Kcb->Flags = Node->Flags;
+    Kcb->KcbMaxValueDataLen = Node->MaxValueDataLen;
+    Kcb->KcbMaxValueNameLen = (USHORT)Node->MaxValueNameLen;
+    Kcb->KcbMaxNameLen = (USHORT)Node->MaxNameLen;
+    Kcb->KcbLastWriteTime = Node->LastWriteTime;
 
     if (!CMP_IS_CELL_CACHED(Kcb->ValueCache.ValueList))
     {

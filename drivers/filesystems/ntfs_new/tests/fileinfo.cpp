@@ -905,6 +905,14 @@ static BOOLEAN FsRtlCopyRead(PFILE_OBJECT, PLARGE_INTEGER, ULONG Length, BOOLEAN
     IoStatus->Information = Length;
     return TRUE;
 }
+struct FAST_IO_DISPATCH
+{
+    ULONG SizeOfFastIoDispatch;
+    BOOLEAN (*FastIoRead)(PFILE_OBJECT, PLARGE_INTEGER, ULONG, BOOLEAN, ULONG, void*, PIO_STATUS_BLOCK, PDEVICE_OBJECT);
+    VOID (*AcquireFileForNtCreateSection)(PFILE_OBJECT);
+    VOID (*ReleaseFileForNtCreateSection)(PFILE_OBJECT);
+    BOOLEAN (*FastIoQueryOpen)(PIRP, PFILE_NETWORK_OPEN_INFORMATION, PDEVICE_OBJECT);
+};
 #include "../fastio.c"
 
 // Each process injects one failure. Keep the same open object and cache across it.

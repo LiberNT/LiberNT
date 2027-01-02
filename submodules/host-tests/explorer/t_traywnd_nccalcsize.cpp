@@ -17,7 +17,7 @@ static void RunNcCalcSizeChild(BOOL UseParams)
 
     Tray->m_Theme = (HTHEME)1;
     Tray->m_Position = ABE_BOTTOM;
-    g_TaskbarSettings.bLock = FALSE;
+    g_TaskbarSettings.Locked = FALSE;
 
     if (!UseParams)
     {

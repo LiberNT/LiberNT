@@ -13,6 +13,28 @@
 
 /* PRIVATE FUNCTIONS **********************************************************/
 
+/* A thread that runs only in the kernel has no user state, so a handle to one is of no use here */
+static
+NTSTATUS
+PspReferenceUserThread(
+    _In_ HANDLE ThreadHandle,
+    _In_ ACCESS_MASK Access,
+    _In_ KPROCESSOR_MODE AccessMode,
+    _Outptr_ PETHREAD *Thread)
+{
+    PETHREAD Found;
+    NTSTATUS Status = PspReferenceThreadHandle(ThreadHandle, Access, AccessMode, &Found);
+
+    if (NT_SUCCESS(Status) && Found->SystemThread)
+    {
+        ObDereferenceObject(Found);
+        Status = STATUS_INVALID_HANDLE;
+    }
+
+    if (NT_SUCCESS(Status)) *Thread = Found;
+    return Status;
+}
+
 /*
  * The register state of a thread lives on its kernel stack, and only the
  * thread itself stands on that stack at a point where the state is whole.
@@ -209,20 +231,8 @@ NtGetContextThread(
         ContextFlags = ThreadContext->ContextFlags;
     }
 
-    Status = ObReferenceObjectByHandle(ThreadHandle,
-                                       THREAD_GET_CONTEXT,
-                                       PsThreadType,
-                                       PreviousMode,
-                                       (PVOID*)&Thread,
-                                       NULL);
+    Status = PspReferenceUserThread(ThreadHandle, THREAD_GET_CONTEXT, PreviousMode, &Thread);
     if (!NT_SUCCESS(Status)) return Status;
-
-    /* A thread that runs only in the kernel has no user state to report */
-    if (Thread->SystemThread)
-    {
-        ObDereferenceObject(Thread);
-        return STATUS_INVALID_HANDLE;
-    }
 
     RtlZeroMemory(&Context, sizeof(Context));
     Context.ContextFlags = ContextFlags;
@@ -301,19 +311,8 @@ NtSetContextThread(
         Context = *ThreadContext;
     }
 
-    Status = ObReferenceObjectByHandle(ThreadHandle,
-                                       THREAD_SET_CONTEXT,
-                                       PsThreadType,
-                                       PreviousMode,
-                                       (PVOID*)&Thread,
-                                       NULL);
+    Status = PspReferenceUserThread(ThreadHandle, THREAD_SET_CONTEXT, PreviousMode, &Thread);
     if (!NT_SUCCESS(Status)) return Status;
-
-    if (Thread->SystemThread)
-    {
-        ObDereferenceObject(Thread);
-        return STATUS_INVALID_HANDLE;
-    }
 
     if (THREAD_TO_PROCESS(Thread)->RestrictSetThreadContext &&
         Thread != PsGetCurrentThread())

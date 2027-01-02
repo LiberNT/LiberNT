@@ -16,60 +16,39 @@ FreeInitializedSids(VOID);
 
 /* GLOBALS ********************************************************************/
 
-SID_IDENTIFIER_AUTHORITY SeNullSidAuthority = {SECURITY_NULL_SID_AUTHORITY};
-SID_IDENTIFIER_AUTHORITY SeWorldSidAuthority = {SECURITY_WORLD_SID_AUTHORITY};
-SID_IDENTIFIER_AUTHORITY SeLocalSidAuthority = {SECURITY_LOCAL_SID_AUTHORITY};
-SID_IDENTIFIER_AUTHORITY SeCreatorSidAuthority = {SECURITY_CREATOR_SID_AUTHORITY};
-SID_IDENTIFIER_AUTHORITY SeNtSidAuthority = {SECURITY_NT_AUTHORITY};
-SID_IDENTIFIER_AUTHORITY SeMandatoryLabelAuthority = {SECURITY_MANDATORY_LABEL_AUTHORITY};
-SID_IDENTIFIER_AUTHORITY SeAppPackageAuthority = {SECURITY_APP_PACKAGE_AUTHORITY};
-SID_IDENTIFIER_AUTHORITY SeProcessTrustAuthority = {SECURITY_PROCESS_TRUST_AUTHORITY};
+SID_IDENTIFIER_AUTHORITY
+    SeNullSidAuthority        = { .Value = SECURITY_NULL_SID_AUTHORITY },
+    SeWorldSidAuthority       = { .Value = SECURITY_WORLD_SID_AUTHORITY },
+    SeLocalSidAuthority       = { .Value = SECURITY_LOCAL_SID_AUTHORITY },
+    SeCreatorSidAuthority     = { .Value = SECURITY_CREATOR_SID_AUTHORITY },
+    SeNtSidAuthority          = { .Value = SECURITY_NT_AUTHORITY },
+    SeMandatoryLabelAuthority = { .Value = SECURITY_MANDATORY_LABEL_AUTHORITY },
+    SeAppPackageAuthority     = { .Value = SECURITY_APP_PACKAGE_AUTHORITY },
+    SeProcessTrustAuthority   = { .Value = SECURITY_PROCESS_TRUST_AUTHORITY };
 
-PSID SeNullSid = NULL;
-PSID SeWorldSid = NULL;
-PSID SeLocalSid = NULL;
-PSID SeCreatorOwnerSid = NULL;
-PSID SeCreatorGroupSid = NULL;
-PSID SeCreatorOwnerServerSid = NULL;
-PSID SeCreatorGroupServerSid = NULL;
-PSID SeOwnerRightsSid = NULL;
-PSID SeNtAuthoritySid = NULL;
-PSID SeDialupSid = NULL;
-PSID SeNetworkSid = NULL;
-PSID SeBatchSid = NULL;
-PSID SeInteractiveSid = NULL;
-PSID SeServiceSid = NULL;
-PSID SeAnonymousLogonSid = NULL;
-PSID SePrincipalSelfSid = NULL;
-PSID SeAuthenticatedUserSid = NULL;
-PSID SeRestrictedCodeSid = NULL;
-PSID SeLocalSystemSid = NULL;
-PSID SeLocalServiceSid = NULL;
-PSID SeNetworkServiceSid = NULL;
-PSID SeIUserSid = NULL;
-PSID SeAliasAdminsSid = NULL;
-PSID SeAliasUsersSid = NULL;
-PSID SeAliasGuestsSid = NULL;
-PSID SeAliasPowerUsersSid = NULL;
-PSID SeAliasAccountOpsSid = NULL;
-PSID SeAliasSystemOpsSid = NULL;
-PSID SeAliasPrintOpsSid = NULL;
-PSID SeAliasBackupOpsSid = NULL;
-PSID SeUntrustedMandatorySid = NULL;
-PSID SeLowMandatorySid = NULL;
-PSID SeMediumMandatorySid = NULL;
-PSID SeHighMandatorySid = NULL;
-PSID SeSystemMandatorySid = NULL;
-PSID SeAllAppPackagesSid = NULL;
-PSID SeAllRestrictedAppPackagesSid = NULL;
-PSID SeUserModeDriversSid = NULL;
-PSID SeProcTrustWinTcbSid = NULL;
-PSID SeTrustedInstallerSid = NULL;
+/* Everyone, and the owners an object is created with */
+PSID SeCreatorGroupServerSid, SeCreatorGroupSid, SeCreatorOwnerServerSid, SeCreatorOwnerSid, SeLocalSid,
+     SeNullSid, SeOwnerRightsSid, SeWorldSid;
+
+/* How a logon came about, and the accounts of the system */
+PSID SeAnonymousLogonSid, SeAuthenticatedUserSid, SeBatchSid, SeDialupSid, SeIUserSid, SeInteractiveSid,
+     SeLocalServiceSid, SeLocalSystemSid, SeNetworkServiceSid, SeNetworkSid, SeNtAuthoritySid,
+     SePrincipalSelfSid, SeRestrictedCodeSid, SeServiceSid;
+
+/* The built-in local groups */
+PSID SeAliasAccountOpsSid, SeAliasAdminsSid, SeAliasBackupOpsSid, SeAliasGuestsSid,
+     SeAliasPowerUsersSid, SeAliasPrintOpsSid, SeAliasSystemOpsSid, SeAliasUsersSid;
+
+/* Integrity levels */
+PSID SeUntrustedMandatorySid, SeLowMandatorySid, SeMediumMandatorySid, SeHighMandatorySid,
+     SeSystemMandatorySid;
+
+/* Packages, protected processes and services */
+PSID SeAllAppPackagesSid, SeAllRestrictedAppPackagesSid, SeProcTrustWinTcbSid, SeTrustedInstallerSid,
+     SeUserModeDriversSid;
 
 /* The two names the exported table uses for identifiers it shares */
-PSID SeAuthenticatedUsersSid = NULL;
-PSID SeRestrictedSid = NULL;
-
+PSID SeAuthenticatedUsersSid, SeRestrictedSid;
 
 /* PRIVATE DATA ***************************************************************/
 

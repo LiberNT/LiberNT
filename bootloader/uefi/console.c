@@ -11,8 +11,6 @@
 
 #define FW_COLOR_DEPTH     32
 #define FW_BACKGROUND_MASK 0x7
-#define FW_CELL_WIDTH      8
-#define FW_CELL_HEIGHT     16
 #define FW_IDLE_STALL_US   1000
 
 static EFI_GUID FwGopGuid = EFI_GRAPHICS_OUTPUT_PROTOCOL_GUID;
@@ -252,37 +250,7 @@ FbConsPutChar(
 }
 
 VOID
-FbConsGetCellSize(
-    _Out_ PULONG CellWidth,
-    _Out_ PULONG CellHeight)
-{
-    EFI_SIMPLE_TEXT_OUTPUT_PROTOCOL* ConOut = GlobalSystemTable->ConOut;
-    EFI_GRAPHICS_OUTPUT_PROTOCOL* Gop = FwGetGop();
-    UINTN Columns, Rows;
-
-    *CellWidth = FW_CELL_WIDTH;
-    *CellHeight = FW_CELL_HEIGHT;
-
-    if (!Gop || !ConOut || !ConOut->Mode ||
-        EFI_ERROR(ConOut->QueryMode(ConOut, ConOut->Mode->Mode, &Columns, &Rows)) ||
-        Columns == 0 || Rows == 0)
-    {
-        return;
-    }
-
-    if (Gop->Mode->Info->HorizontalResolution / Columns != 0)
-        *CellWidth = (ULONG)(Gop->Mode->Info->HorizontalResolution / Columns);
-    if (Gop->Mode->Info->VerticalResolution / Rows != 0)
-        *CellHeight = (ULONG)(Gop->Mode->Info->VerticalResolution / Rows);
-}
-
-VOID
 FwVideoSync(VOID)
-{
-}
-
-VOID
-VideoFreeOffScreenBuffer(VOID)
 {
 }
 

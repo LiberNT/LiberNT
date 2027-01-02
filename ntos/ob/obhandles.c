@@ -1361,75 +1361,84 @@ ObpCloseHandleTableEntry(
     return STATUS_SUCCESS;
 }
 
+/* A handle together with the table it is in. */
+typedef struct _OBP_HANDLE_PLACE
+{
+    PHANDLE_TABLE Table;
+    HANDLE Handle;
+    BOOLEAN InSystemProcess;
+    KAPC_STATE ApcState;
+} OBP_HANDLE_PLACE, *POBP_HANDLE_PLACE;
+
+/*
+ * A kernel handle is found in the table of the system process, so the thread
+ * works there until ObpLeaveHandlePlace. Every other handle belongs to the
+ * process the thread is in.
+ */
+static
+VOID
+ObpEnterHandlePlace(
+    _Out_ POBP_HANDLE_PLACE Place,
+    _In_ HANDLE Handle,
+    _In_ KPROCESSOR_MODE AccessMode)
+{
+    PEPROCESS Current = PsGetCurrentProcess();
+    BOOLEAN KernelHandle = ObpIsKernelHandle(Handle, AccessMode);
+
+    Place->Handle = KernelHandle ? ObKernelHandleToHandle(Handle) : Handle;
+    Place->Table = KernelHandle ? ObpKernelHandleTable : Current->ObjectTable;
+    Place->InSystemProcess = KernelHandle && (Current != PsInitialSystemProcess);
+
+    if (Place->InSystemProcess)
+        KeStackAttachProcess(&PsInitialSystemProcess->Pcb, &Place->ApcState);
+}
+
+static
+VOID
+ObpLeaveHandlePlace(
+    _In_ POBP_HANDLE_PLACE Place)
+{
+    if (Place->InSystemProcess)
+        KeUnstackDetachProcess(&Place->ApcState);
+}
+
 NTSTATUS
 NTAPI
 ObpCloseHandle(
     _In_ HANDLE Handle,
     _In_ KPROCESSOR_MODE AccessMode)
 {
-    PHANDLE_TABLE_ENTRY HandleEntry;
-    BOOLEAN AttachedToProcess = FALSE;
-    PHANDLE_TABLE HandleTable;
-    KAPC_STATE ApcState;
-    NTSTATUS Status;
+    PHANDLE_TABLE_ENTRY Entry;
+    OBP_HANDLE_PLACE Place;
+    NTSTATUS Status = STATUS_INVALID_HANDLE;
+    BOOLEAN Raises;
 
     PAGED_CODE();
 
-    /* Closing a pseudo handle (process, thread, session and the three token ones) does nothing and succeeds */
-    if ((LONG_PTR)Handle >= -6 && (LONG_PTR)Handle < 0) return STATUS_SUCCESS;
+    /* The six pseudo handles name the caller's own objects and are never open, so closing one succeeds */
+    if ((LONG_PTR)Handle < 0 && (LONG_PTR)Handle >= -6) return STATUS_SUCCESS;
 
-    if (ObpIsKernelHandle(Handle, AccessMode))
-    {
-        HandleTable = ObpKernelHandleTable;
-        Handle = ObKernelHandleToHandle(Handle);
-
-        /* The kernel table belongs to the system process */
-        if (PsGetCurrentProcess() != PsInitialSystemProcess)
-        {
-            KeStackAttachProcess(&PsInitialSystemProcess->Pcb, &ApcState);
-            AttachedToProcess = TRUE;
-        }
-    }
-    else
-    {
-        HandleTable = PsGetCurrentProcess()->ObjectTable;
-    }
-
+    ObpEnterHandlePlace(&Place, Handle, AccessMode);
     KeEnterCriticalRegion();
 
-    HandleEntry = ExMapHandleToPointer(HandleTable, Handle);
-    if (HandleEntry != NULL)
-    {
-        Status = ObpCloseHandleTableEntry(HandleTable,
-                                          HandleEntry,
-                                          Handle,
-                                          AccessMode,
-                                          FALSE);
-    }
-    else
-    {
-        Status = STATUS_INVALID_HANDLE;
-    }
+    Entry = ExMapHandleToPointer(Place.Table, Place.Handle);
+    if (Entry != NULL)
+        Status = ObpCloseHandleTableEntry(Place.Table, Entry, Place.Handle, AccessMode, FALSE);
 
     KeLeaveCriticalRegion();
+    ObpLeaveHandlePlace(&Place);
 
-    if (AttachedToProcess) KeUnstackDetachProcess(&ApcState);
+    if (Status != STATUS_INVALID_HANDLE || AccessMode != UserMode || Place.Handle == NULL || KeIsAttachedProcess())
+        return Status;
 
-    if (Status == STATUS_INVALID_HANDLE)
-    {
-        /* A process being debugged is told it closed a bad handle, as CloseHandle documents */
-        if (Handle != NULL && AccessMode == UserMode && !KeIsAttachedProcess() &&
-            PsGetCurrentProcess()->DebugPort != NULL)
-        {
-            KeRaiseUserException(STATUS_INVALID_HANDLE);
-        }
-        else if (Handle != NULL && AccessMode == UserMode && !KeIsAttachedProcess() &&
-                 HandleTable != NULL && HandleTable->RaiseUMExceptionOnInvalidHandleClose)
-        {
-            /* Strict handle checks alone do not raise on a close; this separate table flag does */
-            KeRaiseUserException(STATUS_INVALID_HANDLE);
-        }
-    }
+    /*
+     * A process hears of a bad handle it closed when a debugger watches it, as
+     * CloseHandle documents, or when its table was told to raise on a close.
+     * Strict handle checks alone do not raise here.
+     */
+    Raises = (PsGetCurrentProcess()->DebugPort != NULL) ||
+             (Place.Table != NULL && Place.Table->RaiseUMExceptionOnInvalidHandleClose);
+    if (Raises) KeRaiseUserException(STATUS_INVALID_HANDLE);
 
     return Status;
 }
@@ -1491,41 +1500,17 @@ ObSetHandleAttributes(
     _In_ POBJECT_HANDLE_ATTRIBUTE_INFORMATION HandleFlags,
     _In_ KPROCESSOR_MODE PreviousMode)
 {
-    OBP_SET_HANDLE_ATTRIBUTES_CONTEXT Request;
-    BOOLEAN AttachedToProcess = FALSE;
-    PHANDLE_TABLE HandleTable;
-    KAPC_STATE ApcState;
-    BOOLEAN Result;
+    OBP_SET_HANDLE_ATTRIBUTES_CONTEXT Request = { .PreviousMode = PreviousMode, .Information = *HandleFlags };
+    OBP_HANDLE_PLACE Place;
+    BOOLEAN Changed;
 
     PAGED_CODE();
 
-    if (ObpIsKernelHandle(Handle, PreviousMode))
-    {
-        HandleTable = ObpKernelHandleTable;
-        Handle = ObKernelHandleToHandle(Handle);
+    ObpEnterHandlePlace(&Place, Handle, PreviousMode);
+    Changed = ExChangeHandle(Place.Table, Place.Handle, ObpSetHandleAttributes, (ULONG_PTR)&Request);
+    ObpLeaveHandlePlace(&Place);
 
-        if (PsGetCurrentProcess() != PsInitialSystemProcess)
-        {
-            KeStackAttachProcess(&PsInitialSystemProcess->Pcb, &ApcState);
-            AttachedToProcess = TRUE;
-        }
-    }
-    else
-    {
-        HandleTable = PsGetCurrentProcess()->ObjectTable;
-    }
-
-    Request.PreviousMode = PreviousMode;
-    Request.Information = *HandleFlags;
-
-    Result = ExChangeHandle(HandleTable,
-                            Handle,
-                            ObpSetHandleAttributes,
-                            (ULONG_PTR)&Request);
-
-    if (AttachedToProcess) KeUnstackDetachProcess(&ApcState);
-
-    return Result ? STATUS_SUCCESS : STATUS_ACCESS_DENIED;
+    return Changed ? STATUS_SUCCESS : STATUS_ACCESS_DENIED;
 }
 
 /* PROCESS HANDLE TABLE LIFETIME **********************************************/
@@ -1917,6 +1902,45 @@ ObOpenObjectByPointer(
     return Status;
 }
 
+/*
+ * The part of an open by name that runs once the attributes are captured: finds
+ * the object and gives the caller a handle to it.
+ */
+static
+NTSTATUS
+ObpOpenCapturedName(
+    _Inout_ POB_TEMP_BUFFER Open,
+    _In_ PUNICODE_STRING Name,
+    _In_opt_ POBJECT_TYPE ObjectType,
+    _In_ KPROCESSOR_MODE AccessMode,
+    _Inout_ PACCESS_STATE AccessState,
+    _Inout_opt_ PVOID ParseContext,
+    _Out_ PHANDLE Handle)
+{
+    POBJECT_CREATE_INFORMATION Wanted = &Open->ObjectCreateInfo;
+    BOOLEAN AccessChecked;
+    PVOID Found;
+    NTSTATUS Status;
+
+    AccessState->SecurityDescriptor = Wanted->SecurityDescriptor;
+    ObpInitializeLookupContext(&Open->LookupContext);
+
+    Status = ObpLookupObjectName(Wanted->RootDirectory, Name, Wanted->Attributes, ObjectType, AccessMode,
+                                 ParseContext, Wanted->SecurityQos, NULL, AccessState, &Open->LookupContext,
+                                 &Found, &AccessChecked);
+    if (NT_SUCCESS(Status))
+    {
+        Status = ObpCreateHandle(ObOpenHandle, Found, ObjectType, AccessState, 0, Wanted->Attributes,
+                                 &Open->LookupContext, AccessChecked, AccessMode, NULL, Handle);
+
+        /* The lookup referenced the object, and only a handle takes that reference over */
+        if (!NT_SUCCESS(Status)) ObDereferenceObject(Found);
+    }
+
+    ObpReleaseLookupContext(&Open->LookupContext);
+    return Status;
+}
+
 NTSTATUS
 NTAPI
 ObOpenObjectByName(
@@ -1928,115 +1952,76 @@ ObOpenObjectByName(
     _Inout_opt_ PVOID ParseContext,
     _Out_ PHANDLE Handle)
 {
-    POB_TEMP_BUFFER TempBuffer;
-    PACCESS_STATE AccessState = PassedAccessState;
-    UNICODE_STRING ObjectName;
-    BOOLEAN AccessChecked;
+    PGENERIC_MAPPING Mapping = (ObjectType == NULL) ? NULL : &ObjectType->TypeInfo.GenericMapping;
+    UNICODE_STRING Name;
+    POB_TEMP_BUFFER Open;
     NTSTATUS Status;
-    PVOID Object;
 
     PAGED_CODE();
 
     *Handle = NULL;
 
     /*
-     * The attributes that name the object are required. The type may be left
-     * out only by a caller that brings its own access state, as the I/O
-     * manager does for a name that may be a device or a file: without a type
-     * there is no mapping to build one from.
+     * The type may only be left out by a caller that brings its own access
+     * state, as the I/O manager does for a name that may be a device or a
+     * file: the generic mapping of an access state made here is the type's.
      */
-    if (ObjectAttributes == NULL ||
-        (ObjectType == NULL && PassedAccessState == NULL))
-    {
+    if (ObjectAttributes == NULL || (PassedAccessState == NULL && ObjectType == NULL))
         return STATUS_INVALID_PARAMETER;
-    }
 
-    /* The lookup needs a context, an access state and the create information
-     * at once, so they travel in one allocation */
-    TempBuffer = ExAllocatePoolWithTag(NonPagedPool,
-                                       sizeof(*TempBuffer),
-                                       TAG_OB_TEMP_STORAGE);
-    if (TempBuffer == NULL) return STATUS_INSUFFICIENT_RESOURCES;
+    /* Too large together for the kernel stack */
+    Open = ExAllocatePoolWithTag(NonPagedPool, sizeof(*Open), TAG_OB_TEMP_STORAGE);
+    if (Open == NULL) return STATUS_INSUFFICIENT_RESOURCES;
 
-    Status = ObpCaptureObjectCreateInformation(ObjectAttributes,
-                                               AccessMode,
-                                               AccessMode,
-                                               TRUE,
-                                               &TempBuffer->ObjectCreateInfo,
-                                               &ObjectName);
-    if (!NT_SUCCESS(Status))
-    {
-        ExFreePoolWithTag(TempBuffer, TAG_OB_TEMP_STORAGE);
-        return Status;
-    }
-
-    if (AccessState == NULL)
-    {
-        AccessState = &TempBuffer->LocalAccessState;
-        Status = SeCreateAccessState(AccessState,
-                                     &TempBuffer->AuxData,
-                                     DesiredAccess,
-                                     (ObjectType != NULL) ?
-                                     &ObjectType->TypeInfo.GenericMapping :
-                                     NULL);
-        if (!NT_SUCCESS(Status))
-        {
-            if (ObjectName.Buffer != NULL)
-                ObpFreeObjectNameBuffer(&ObjectName);
-
-            ObpReleaseObjectCreateInformation(&TempBuffer->ObjectCreateInfo);
-            ExFreePoolWithTag(TempBuffer, TAG_OB_TEMP_STORAGE);
-            return Status;
-        }
-    }
-
-    AccessState->SecurityDescriptor =
-        TempBuffer->ObjectCreateInfo.SecurityDescriptor;
-
-    ObpInitializeLookupContext(&TempBuffer->LookupContext);
-
-    Status = ObpLookupObjectName(TempBuffer->ObjectCreateInfo.RootDirectory,
-                                 &ObjectName,
-                                 TempBuffer->ObjectCreateInfo.Attributes,
-                                 ObjectType,
-                                 AccessMode,
-                                 ParseContext,
-                                 TempBuffer->ObjectCreateInfo.SecurityQos,
-                                 NULL,
-                                 AccessState,
-                                 &TempBuffer->LookupContext,
-                                 &Object,
-                                 &AccessChecked);
+    Status = ObpCaptureObjectCreateInformation(ObjectAttributes, AccessMode, AccessMode, TRUE,
+                                               &Open->ObjectCreateInfo, &Name);
     if (NT_SUCCESS(Status))
     {
-        Status = ObpCreateHandle(ObOpenHandle,
-                                 Object,
-                                 ObjectType,
-                                 AccessState,
-                                 0,
-                                 TempBuffer->ObjectCreateInfo.Attributes,
-                                 &TempBuffer->LookupContext,
-                                 AccessChecked,
-                                 AccessMode,
-                                 NULL,
-                                 Handle);
+        if (PassedAccessState != NULL)
+        {
+            Status = ObpOpenCapturedName(Open, &Name, ObjectType, AccessMode, PassedAccessState, ParseContext,
+                                         Handle);
+        }
+        else
+        {
+            Status = SeCreateAccessState(&Open->LocalAccessState, &Open->AuxData, DesiredAccess, Mapping);
+            if (NT_SUCCESS(Status))
+            {
+                Status = ObpOpenCapturedName(Open, &Name, ObjectType, AccessMode, &Open->LocalAccessState,
+                                             ParseContext, Handle);
+                SeDeleteAccessState(&Open->LocalAccessState);
+            }
+        }
 
-        /* The reference the lookup gave us is the handle's from here on */
-        if (!NT_SUCCESS(Status)) ObDereferenceObject(Object);
-
+        if (Name.Buffer != NULL) ObpFreeObjectNameBuffer(&Name);
+        ObpReleaseObjectCreateInformation(&Open->ObjectCreateInfo);
     }
 
-    ObpReleaseLookupContext(&TempBuffer->LookupContext);
-
-    if (AccessState == &TempBuffer->LocalAccessState)
-        SeDeleteAccessState(AccessState);
-
-    if (ObjectName.Buffer != NULL) ObpFreeObjectNameBuffer(&ObjectName);
-
-    ObpReleaseObjectCreateInformation(&TempBuffer->ObjectCreateInfo);
-    ExFreePoolWithTag(TempBuffer, TAG_OB_TEMP_STORAGE);
-
+    ExFreePoolWithTag(Open, TAG_OB_TEMP_STORAGE);
     return Status;
+}
+
+/*
+ * Ends an insertion that failed. The reference every caller of ObInsertObject
+ * gives away goes back last, because it may be what keeps the rest alive.
+ */
+static
+NTSTATUS
+ObpAbandonInsertion(
+    _In_ PVOID Object,
+    _In_opt_ POBJECT_HEADER_NAME_INFO NameInfo,
+    _In_opt_ PACCESS_STATE OwnAccessState,
+    _Inout_opt_ POBP_LOOKUP_CONTEXT Lookup,
+    _In_ NTSTATUS Reason)
+{
+    ASSERT(!NT_SUCCESS(Reason));
+
+    if (Lookup != NULL) ObpReleaseLookupContext(Lookup);
+    if (OwnAccessState != NULL) SeDeleteAccessState(OwnAccessState);
+    ObpDereferenceNameInfo(NameInfo);
+    ObDereferenceObject(Object);
+
+    return Reason;
 }
 
 NTSTATUS
@@ -2053,7 +2038,7 @@ ObInsertObject(
     POBJECT_TYPE ObjectType = ObpGetObjectTypeFromHeader(Header);
     POBJECT_CREATE_INFORMATION ObjectCreateInfo = Header->ObjectCreateInfo;
     POBJECT_HEADER_NAME_INFO ObjectNameInfo;
-    PACCESS_STATE AccessState = PassedAccessState;
+    PACCESS_STATE AccessState = PassedAccessState, OwnAccessState = NULL;
     PSECURITY_DESCRIPTOR ParentDescriptor = NULL;
     ACCESS_STATE LocalAccessState;
     OB_OPEN_REASON OpenReason = ObCreateHandle;
@@ -2080,9 +2065,7 @@ ObInsertObject(
         !(Header->Flags & OB_FLAG_KERNEL_MODE) &&
         !SeSinglePrivilegeCheck(SeCreatePermanentPrivilege, UserMode))
     {
-        ObpDereferenceNameInfo(ObjectNameInfo);
-        ObDereferenceObject(Object);
-        return STATUS_PRIVILEGE_NOT_HELD;
+        return ObpAbandonInsertion(Object, ObjectNameInfo, NULL, NULL, STATUS_PRIVILEGE_NOT_HELD);
     }
 
     if (AccessState == NULL)
@@ -2092,12 +2075,9 @@ ObInsertObject(
                                      &AuxData,
                                      DesiredAccess,
                                      &ObjectType->TypeInfo.GenericMapping);
-        if (!NT_SUCCESS(Status))
-        {
-            ObpDereferenceNameInfo(ObjectNameInfo);
-            ObDereferenceObject(Object);
-            return Status;
-        }
+        if (!NT_SUCCESS(Status)) return ObpAbandonInsertion(Object, ObjectNameInfo, NULL, NULL, Status);
+
+        OwnAccessState = &LocalAccessState;
     }
 
     if (ObjectCreateInfo != NULL)
@@ -2115,15 +2095,7 @@ ObInsertObject(
                                            (ObjectCreateInfo->Attributes & OBJ_FORCE_ACCESS_CHECK)) ?
                                           UserMode : ExGetPreviousMode());
         if (!NT_SUCCESS(Status))
-        {
-            ObpDereferenceNameInfo(ObjectNameInfo);
-            ObDereferenceObject(Object);
-
-            if (AccessState == &LocalAccessState)
-                SeDeleteAccessState(AccessState);
-
-            return Status;
-        }
+            return ObpAbandonInsertion(Object, ObjectNameInfo, OwnAccessState, NULL, Status);
     }
 
     /* A named object has to take its place in the namespace first, which is
@@ -2170,16 +2142,7 @@ ObInsertObject(
         }
 
         if (!NT_SUCCESS(Status))
-        {
-            ObpReleaseLookupContext(&Context);
-            ObpDereferenceNameInfo(ObjectNameInfo);
-            ObDereferenceObject(Object);
-
-            if (AccessState == &LocalAccessState)
-                SeDeleteAccessState(AccessState);
-
-            return Status;
-        }
+            return ObpAbandonInsertion(Object, ObjectNameInfo, OwnAccessState, &Context, Status);
 
         /* A symbolic link publishes its drive letter once it is named */
         if (ObjectType == ObpSymbolicLinkObjectType && FoundObject == Object)
@@ -2230,14 +2193,7 @@ ObInsertObject(
             {
                 if (Context.DirectoryLocked) ObpDeleteEntryDirectory(&Context);
 
-                ObpReleaseLookupContext(&Context);
-                ObpDereferenceNameInfo(ObjectNameInfo);
-                ObDereferenceObject(Object);
-
-                if (AccessState == &LocalAccessState)
-                    SeDeleteAccessState(AccessState);
-
-                return Status;
+                return ObpAbandonInsertion(Object, ObjectNameInfo, OwnAccessState, &Context, Status);
             }
         }
     }
@@ -2282,14 +2238,9 @@ ObInsertObject(
             else if (Context.DirectoryLocked) ObpDeleteEntryDirectory(&Context);
             else if (ObjectName != NULL) ObpDeleteNameCheck(Object);
 
-            *Handle = NULL;
             RealStatus = Status;
+            *Handle = NULL;
         }
-
-        ObpDereferenceNameInfo(ObjectNameInfo);
-
-        /* The reference that kept the object alive across all of this */
-        ObDereferenceObject(Object);
     }
     else
     {
@@ -2300,11 +2251,12 @@ ObInsertObject(
             RealStatus = ObpValidateAccessMask(ObjectType, AccessState, TRUE, FALSE, KernelMode);
             if (NT_SUCCESS(RealStatus)) ObpGrantCreatorAccess(ObjectType, AccessState);
         }
-
-        if (!NT_SUCCESS(RealStatus)) ObDereferenceObject(Object);
-
-        ObpDereferenceNameInfo(ObjectNameInfo);
     }
+
+    ObpDereferenceNameInfo(ObjectNameInfo);
+
+    /* Without a handle, the caller keeps its reference to an object that is in place */
+    if (Handle != NULL || !NT_SUCCESS(RealStatus)) ObDereferenceObject(Object);
 
     if (ObjectCreateInfo != NULL)
         ObpFreeObjectCreateInformation(ObjectCreateInfo);
@@ -2318,7 +2270,7 @@ ObInsertObject(
         ObDereferenceObject(Object);
     }
 
-    if (AccessState == &LocalAccessState) SeDeleteAccessState(AccessState);
+    if (OwnAccessState != NULL) SeDeleteAccessState(OwnAccessState);
 
     if (NewObject != NULL && NT_SUCCESS(RealStatus)) *NewObject = FoundObject;
 
@@ -2749,17 +2701,10 @@ NtDuplicateObject(
 
     PAGED_CODE();
 
-    if (PreviousMode != KernelMode && TargetHandle != NULL)
+    if (TargetHandle != NULL)
     {
-        _SEH2_TRY
-        {
-            ProbeForWriteHandle(TargetHandle);
-        }
-        _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
-        {
-            _SEH2_YIELD(return _SEH2_GetExceptionCode());
-        }
-        _SEH2_END;
+        Status = ExProbeOutput(PreviousMode, TargetHandle);
+        if (!NT_SUCCESS(Status)) return Status;
     }
 
     Status = ObReferenceObjectByHandle(SourceProcessHandle,

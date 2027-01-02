@@ -533,21 +533,7 @@ FbConsPutChar(
 }
 
 VOID
-FbConsGetCellSize(
-    _Out_ PULONG CellWidth,
-    _Out_ PULONG CellHeight)
-{
-    *CellWidth = BIOS_CELL_WIDTH;
-    *CellHeight = BIOS_CELL_HEIGHT;
-}
-
-VOID
 FwVideoSync(VOID)
-{
-}
-
-VOID
-VideoFreeOffScreenBuffer(VOID)
 {
 }
 
@@ -603,7 +589,7 @@ BOOLEAN
 FwGetPointerState(
     ULONG Width,
     ULONG Height,
-    PMACH_POINTER_STATE State)
+    PGUI_POINTER State)
 {
     UNREFERENCED_PARAMETER(Width);
     UNREFERENCED_PARAMETER(Height);

@@ -22,7 +22,6 @@ PFN_NUMBER MmAllocatedNonPagedPool;
 ULONG MmConsumedPoolPercentage;
 ULONG MmProtectFreedNonPagedPool;
 ULONG MmSpecialPoolTag;
-MM_PAGED_POOL_INFO MmPagedPoolInfo;
 
 BOOLEAN
 NTAPI

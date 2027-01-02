@@ -193,8 +193,13 @@ KdpTrap(
     BOOLEAN Handled = FALSE;
     ULONG ComponentId;
     ULONG Level;
+    ULONG_PTR First, Second;
     NTSTATUS Status;
     USHORT Length;
+
+    /* What the two registers after the service number held: mostly a text and its length */
+    First = ExceptionRecord->ExceptionInformation[1];
+    Second = ExceptionRecord->ExceptionInformation[2];
 
     switch (KdpDebugService(ExceptionRecord))
     {
@@ -204,8 +209,7 @@ KdpTrap(
 
             Status = KdpPrint(ComponentId,
                               Level,
-                              (PCHAR)ExceptionRecord->ExceptionInformation[1],
-                              (USHORT)ExceptionRecord->ExceptionInformation[2],
+                              (PCHAR)First, (USHORT)Second,
                               PreviousMode,
                               TrapFrame,
                               ExceptionFrame,
@@ -219,8 +223,7 @@ KdpTrap(
         case BREAKPOINT_PROMPT:
 
             /* A prompt whose buffers cannot be used is not served: the caller gets the breakpoint */
-            if (!KdpPromptBuffersAccessible((PCHAR)ExceptionRecord->ExceptionInformation[1],
-                                            (USHORT)ExceptionRecord->ExceptionInformation[2],
+            if (!KdpPromptBuffersAccessible((PCHAR)First, (USHORT)Second,
                                             (PCHAR)KeGetContextServiceArgument3(ContextRecord),
                                             (USHORT)KeGetContextServiceArgument4(ContextRecord),
                                             PreviousMode))
@@ -228,8 +231,7 @@ KdpTrap(
                 return FALSE;
             }
 
-            Length = KdpPrompt((PCHAR)ExceptionRecord->ExceptionInformation[1],
-                               (USHORT)ExceptionRecord->ExceptionInformation[2],
+            Length = KdpPrompt((PCHAR)First, (USHORT)Second,
                                (PCHAR)KeGetContextServiceArgument3(ContextRecord),
                                (USHORT)KeGetContextServiceArgument4(ContextRecord),
                                PreviousMode,
@@ -243,8 +245,7 @@ KdpTrap(
         case BREAKPOINT_LOAD_SYMBOLS:
         case BREAKPOINT_UNLOAD_SYMBOLS:
 
-            KdpSymbol((PSTRING)ExceptionRecord->ExceptionInformation[1],
-                      (PKD_SYMBOLS_INFO)ExceptionRecord->ExceptionInformation[2],
+            KdpSymbol((PSTRING)First, (PKD_SYMBOLS_INFO)Second,
                       (KdpDebugService(ExceptionRecord) == BREAKPOINT_UNLOAD_SYMBOLS),
                       PreviousMode,
                       ContextRecord,
@@ -257,8 +258,7 @@ KdpTrap(
 
         case BREAKPOINT_COMMAND_STRING:
 
-            KdpCommandString((PSTRING)ExceptionRecord->ExceptionInformation[1],
-                             (PSTRING)ExceptionRecord->ExceptionInformation[2],
+            KdpCommandString((PSTRING)First, (PSTRING)Second,
                              PreviousMode,
                              ContextRecord,
                              TrapFrame,

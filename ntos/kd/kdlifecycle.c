@@ -84,7 +84,7 @@ NTAPI
 KdD0Transition(VOID)
 {
     if (KdpDebugMode.Serial)
-        KdPortInitializeEx(&SerialPortInfo, SerialPortNumber);
+        KdPortInitializeEx(&KdpSerialPort, KdpSerialPortNumber);
 
     return STATUS_SUCCESS;
 }
@@ -119,7 +119,7 @@ KdRestore(
     UNREFERENCED_PARAMETER(SleepTransition);
 
     if (KdpDebugMode.Serial)
-        KdPortInitializeEx(&SerialPortInfo, SerialPortNumber);
+        KdPortInitializeEx(&KdpSerialPort, KdpSerialPortNumber);
 
     /* The terminal at the far end may be a different one, or gone */
     if (KdTermSerial)

@@ -100,14 +100,17 @@ check_screen_dc(void)
 }
 
 static void WINAPI
-service_main(DWORD dwArgc, LPWSTR *lpszArgv)
+service_main(DWORD count, LPWSTR *arguments)
 {
-    UNREFERENCED_PARAMETER(dwArgc);
+    LPCWSTR name = arguments[0];
+    UNREFERENCED_PARAMETER(count);
 
-    status_handle = RegisterServiceCtrlHandlerW(lpszArgv[0], service_handler);
-    service_ok(status_handle != NULL, "RegisterServiceCtrlHandler failed: %lu\n", GetLastError());
-    if (!status_handle)
+    status_handle = RegisterServiceCtrlHandlerW(name, service_handler);
+    if (status_handle == NULL)
+    {
+        service_ok(FALSE, "No control handler for %S: error %lu\n", name, GetLastError());
         return;
+    }
 
     report_service_status(SERVICE_RUNNING);
     check_screen_dc();
@@ -196,17 +199,14 @@ my_test_server(PCSTR service_nameA, PCWSTR service_nameW, void *param)
     CloseServiceHandle(hSC);
 }
 
+/* The service manager starts this program again as the service, with the name of the service behind the name of the test */
 START_TEST(ServiceDisplay)
 {
-    int argc;
-    char **argv;
+    char **arguments;
+    int count = winetest_get_mainargs(&arguments);
 
-    argc = winetest_get_mainargs(&argv);
-    if (argc >= 3)
-    {
-        service_process(start_service, argc, argv);
-        return;
-    }
-
-    test_runner(my_test_server, NULL);
+    if (count < 3)
+        test_runner(my_test_server, NULL);
+    else
+        service_process(start_service, count, arguments);
 }

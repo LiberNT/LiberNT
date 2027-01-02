@@ -446,45 +446,45 @@ WriteUserRegion(
         PCWSTR Name;
     } Values[] =
     {
-        { LOCALE_SNAME, L"LocaleName" },
-        { LOCALE_SDECIMAL, L"sDecimal" },
-        { LOCALE_STHOUSAND, L"sThousand" },
-        { LOCALE_SNEGATIVESIGN, L"sNegativeSign" },
-        { LOCALE_SPOSITIVESIGN, L"sPositiveSign" },
-        { LOCALE_SGROUPING, L"sGrouping" },
-        { LOCALE_SLIST, L"sList" },
-        { LOCALE_SNATIVEDIGITS, L"sNativeDigits" },
-        { LOCALE_INEGNUMBER, L"iNegNumber" },
+        { LOCALE_ICALENDARTYPE, L"iCalendarType" },
+        { LOCALE_ICOUNTRY, L"iCountry" },
+        { LOCALE_ICURRDIGITS, L"iCurrDigits" },
+        { LOCALE_ICURRENCY, L"iCurrency" },
+        { LOCALE_IDATE, L"iDate" },
         { LOCALE_IDIGITS, L"iDigits" },
+        { LOCALE_IFIRSTDAYOFWEEK, L"iFirstDayOfWeek" },
+        { LOCALE_IFIRSTWEEKOFYEAR, L"iFirstWeekOfYear" },
         { LOCALE_ILZERO, L"iLZero" },
         { LOCALE_IMEASURE, L"iMeasure" },
-        { LOCALE_IDIGITSUBSTITUTION, L"NumShape" },
-        { LOCALE_SCURRENCY, L"sCurrency" },
-        { LOCALE_SMONDECIMALSEP, L"sMonDecimalSep" },
-        { LOCALE_SMONTHOUSANDSEP, L"sMonThousandSep" },
-        { LOCALE_SMONGROUPING, L"sMonGrouping" },
-        { LOCALE_ICURRENCY, L"iCurrency" },
         { LOCALE_INEGCURR, L"iNegCurr" },
-        { LOCALE_ICURRDIGITS, L"iCurrDigits" },
-        { LOCALE_STIMEFORMAT, L"sTimeFormat" },
-        { LOCALE_SSHORTTIME, L"sShortTime" },
-        { LOCALE_STIME, L"sTime" },
-        { LOCALE_S1159, L"s1159" },
-        { LOCALE_S2359, L"s2359" },
+        { LOCALE_INEGNUMBER, L"iNegNumber" },
         { LOCALE_ITIME, L"iTime" },
         { LOCALE_ITIMEMARKPOSN, L"iTimePrefix" },
         { LOCALE_ITLZERO, L"iTLZero" },
-        { LOCALE_SLONGDATE, L"sLongDate" },
-        { LOCALE_SSHORTDATE, L"sShortDate" },
-        { LOCALE_SYEARMONTH, L"sYearMonth" },
-        { LOCALE_SDATE, L"sDate" },
-        { LOCALE_IFIRSTDAYOFWEEK, L"iFirstDayOfWeek" },
-        { LOCALE_IFIRSTWEEKOFYEAR, L"iFirstWeekOfYear" },
-        { LOCALE_IDATE, L"iDate" },
-        { LOCALE_ICALENDARTYPE, L"iCalendarType" },
+        { LOCALE_SNAME, L"LocaleName" },
+        { LOCALE_IDIGITSUBSTITUTION, L"NumShape" },
+        { LOCALE_S1159, L"s1159" },
+        { LOCALE_S2359, L"s2359" },
         { LOCALE_SCOUNTRY, L"sCountry" },
+        { LOCALE_SCURRENCY, L"sCurrency" },
+        { LOCALE_SDATE, L"sDate" },
+        { LOCALE_SDECIMAL, L"sDecimal" },
+        { LOCALE_SGROUPING, L"sGrouping" },
         { LOCALE_SABBREVLANGNAME, L"sLanguage" },
-        { LOCALE_ICOUNTRY, L"iCountry" },
+        { LOCALE_SLIST, L"sList" },
+        { LOCALE_SLONGDATE, L"sLongDate" },
+        { LOCALE_SMONDECIMALSEP, L"sMonDecimalSep" },
+        { LOCALE_SMONGROUPING, L"sMonGrouping" },
+        { LOCALE_SMONTHOUSANDSEP, L"sMonThousandSep" },
+        { LOCALE_SNATIVEDIGITS, L"sNativeDigits" },
+        { LOCALE_SNEGATIVESIGN, L"sNegativeSign" },
+        { LOCALE_SPOSITIVESIGN, L"sPositiveSign" },
+        { LOCALE_SSHORTDATE, L"sShortDate" },
+        { LOCALE_SSHORTTIME, L"sShortTime" },
+        { LOCALE_STHOUSAND, L"sThousand" },
+        { LOCALE_STIME, L"sTime" },
+        { LOCALE_STIMEFORMAT, L"sTimeFormat" },
+        { LOCALE_SYEARMONTH, L"sYearMonth" },
     };
     WCHAR Text[96];
     HKEY hKey;
@@ -988,6 +988,8 @@ SetAccountPasswordHint(
     PSID DomainSid = NULL;
     PULONG RelativeIds = NULL;
     PSID_NAME_USE Use = NULL;
+    SAM_HANDLE *const Handles[] = { &UserHandle, &DomainHandle, &ServerHandle };
+    ULONG Index;
 
     if (!pSetupData->PasswordHint[0])
         return;
@@ -1008,18 +1010,16 @@ SetAccountPasswordHint(
         SamSetInformationUser(UserHandle, UserExtendedInformation, &Info);
     }
 
-    if (UserHandle != NULL)
-        SamCloseHandle(UserHandle);
-    if (DomainHandle != NULL)
-        SamCloseHandle(DomainHandle);
-    if (ServerHandle != NULL)
-        SamCloseHandle(ServerHandle);
-    if (DomainSid != NULL)
-        SamFreeMemory(DomainSid);
-    if (RelativeIds != NULL)
-        SamFreeMemory(RelativeIds);
-    if (Use != NULL)
-        SamFreeMemory(Use);
+    SamFreeMemory(Use);
+    SamFreeMemory(RelativeIds);
+    SamFreeMemory(DomainSid);
+
+    /* A user is a part of its domain, and a domain of its server */
+    for (Index = 0; Index < ARRAYSIZE(Handles); Index++)
+    {
+        if (*Handles[Index])
+            SamCloseHandle(*Handles[Index]);
+    }
 }
 
 static VOID

@@ -39,31 +39,28 @@ public:
         CloseDW(0);
     }
 
-    STDMETHOD(GetWindow)(HWND *phwnd) override;
-    STDMETHOD(ContextSensitiveHelp)(BOOL fEnterMode) override;
+    /* The band: its window, its place in the bar, its site and the keyboard focus */
+    STDMETHODIMP GetBandInfo(DWORD BandId, DWORD ViewMode, DESKBANDINFO *Info) override;
+    STDMETHODIMP CloseDW(DWORD Reserved) override;
+    STDMETHODIMP ResizeBorderDW(LPCRECT Border, IUnknown *ToolbarSite, BOOL Reserved) override;
+    STDMETHODIMP ShowDW(BOOL Show) override;
+    STDMETHODIMP ContextSensitiveHelp(BOOL EnterMode) override;
+    STDMETHODIMP GetWindow(HWND *Window) override;
+    STDMETHODIMP GetSite(REFIID riid, void **Site) override;
+    STDMETHODIMP SetSite(IUnknown *Site) override;
+    STDMETHODIMP HasFocusIO() override;
+    STDMETHODIMP TranslateAcceleratorIO(LPMSG Message) override;
+    STDMETHODIMP UIActivateIO(BOOL Activate, LPMSG Message) override;
 
-    STDMETHOD(ShowDW)(BOOL fShow) override;
-    STDMETHOD(CloseDW)(DWORD dwReserved) override;
-    STDMETHOD(ResizeBorderDW)(LPCRECT prcBorder, IUnknown *punkToolbarSite, BOOL fReserved) override;
-
-    STDMETHOD(GetBandInfo)(DWORD dwBandID, DWORD dwViewMode, DESKBANDINFO *pdbi) override;
-
-    STDMETHOD(SetSite)(IUnknown *pUnkSite) override;
-    STDMETHOD(GetSite)(REFIID riid, void **ppvSite) override;
-
-    STDMETHOD(UIActivateIO)(BOOL fActivate, LPMSG lpMsg) override;
-    STDMETHOD(HasFocusIO)() override;
-    STDMETHOD(TranslateAcceleratorIO)(LPMSG lpMsg) override;
-
-    STDMETHOD(GetClassID)(CLSID *pClassID) override;
-    STDMETHOD(IsDirty)() override;
-    STDMETHOD(Load)(IStream *pStm) override;
-    STDMETHOD(Save)(IStream *pStm, BOOL fClearDirty) override;
-    STDMETHOD(GetSizeMax)(ULARGE_INTEGER *pcbSize) override;
-
-    STDMETHOD(InitNew)() override;
-    STDMETHOD(Load)(IPropertyBag *pPropBag, IErrorLog *pErrorLog) override;
-    STDMETHOD(Save)(IPropertyBag *pPropBag, BOOL fClearDirty, BOOL fSaveAllProperties) override;
+    /* The address of the page is all it keeps, in a stream or in a property bag */
+    STDMETHODIMP GetClassID(CLSID *Class) override;
+    STDMETHODIMP InitNew() override;
+    STDMETHODIMP IsDirty() override;
+    STDMETHODIMP GetSizeMax(ULARGE_INTEGER *Size) override;
+    STDMETHODIMP Load(IPropertyBag *Bag, IErrorLog *ErrorLog) override;
+    STDMETHODIMP Load(IStream *Stream) override;
+    STDMETHODIMP Save(IPropertyBag *Bag, BOOL ClearDirty, BOOL SaveAllProperties) override;
+    STDMETHODIMP Save(IStream *Stream, BOOL ClearDirty) override;
 
     STDMETHOD(QueryStatus)(const GUID *pguidCmdGroup, ULONG cCmds, OLECMD prgCmds[], OLECMDTEXT *pCmdText) override;
     STDMETHOD(Exec)(const GUID *pguidCmdGroup, DWORD nCmdID, DWORD nCmdexecopt, VARIANT *pvaIn, VARIANT *pvaOut) override;
@@ -93,17 +90,17 @@ public:
     END_MSG_MAP()
 
     BEGIN_COM_MAP(CCommBand)
-        COM_INTERFACE_ENTRY_IID(IID_IDeskBand, IDeskBand)
-        COM_INTERFACE_ENTRY_IID(IID_IDockingWindow, IDockingWindow)
         COM_INTERFACE_ENTRY_IID(IID_IOleWindow, IOleWindow)
-        COM_INTERFACE_ENTRY_IID(IID_IObjectWithSite, IObjectWithSite)
-        COM_INTERFACE_ENTRY_IID(IID_IInputObject, IInputObject)
-        COM_INTERFACE_ENTRY_IID(IID_IPersistStream, IPersistStream)
+        COM_INTERFACE_ENTRY_IID(IID_IDockingWindow, IDockingWindow)
+        COM_INTERFACE_ENTRY_IID(IID_IDeskBand, IDeskBand)
         COM_INTERFACE_ENTRY2_IID(IID_IPersist, IPersist, IPersistStream)
         COM_INTERFACE_ENTRY_IID(IID_IPersistPropertyBag, IPersistPropertyBag)
-        COM_INTERFACE_ENTRY_IID(IID_IOleCommandTarget, IOleCommandTarget)
-        COM_INTERFACE_ENTRY_IID(IID_IServiceProvider, IServiceProvider)
+        COM_INTERFACE_ENTRY_IID(IID_IPersistStream, IPersistStream)
         COM_INTERFACE_ENTRY_IID(IID_IContextMenu, IContextMenu)
+        COM_INTERFACE_ENTRY_IID(IID_IInputObject, IInputObject)
+        COM_INTERFACE_ENTRY_IID(IID_IObjectWithSite, IObjectWithSite)
         COM_INTERFACE_ENTRY_IID(IID_IDispatch, IDispatch)
+        COM_INTERFACE_ENTRY_IID(IID_IServiceProvider, IServiceProvider)
+        COM_INTERFACE_ENTRY_IID(IID_IOleCommandTarget, IOleCommandTarget)
     END_COM_MAP()
 };

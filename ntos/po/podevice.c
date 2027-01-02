@@ -427,14 +427,8 @@ PoRequestPowerIrp(
     IoSetCompletionRoutine(Irp, PopAskedPowerComplete, Asked, TRUE, TRUE, TRUE);
 
     Stack = IoGetNextIrpStackLocation(Irp);
-    Stack->MajorFunction = IRP_MJ_POWER;
-    Stack->MinorFunction = MinorFunction;
 
-    if (MinorFunction == IRP_MN_WAIT_WAKE)
-    {
-        Stack->Parameters.WaitWake.PowerState = PowerState.SystemState;
-    }
-    else
+    if (MinorFunction != IRP_MN_WAIT_WAKE)
     {
         Stack->Parameters.Power.SystemContext = 0;
         Stack->Parameters.Power.Type = DevicePowerState;
@@ -452,6 +446,14 @@ PoRequestPowerIrp(
             KeReleaseSpinLock(&PopDopeGlobalLock, OldIrql);
         }
     }
+    else
+    {
+        /* The driver that arms the wake is told from which system state it has to work */
+        Stack->Parameters.WaitWake.PowerState = PowerState.SystemState;
+    }
+
+    Stack->MinorFunction = MinorFunction;
+    Stack->MajorFunction = IRP_MJ_POWER;
 
     if (IrpOut != NULL) *IrpOut = Irp;
 

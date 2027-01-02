@@ -103,7 +103,7 @@ BmEditBootOptions(
     {
         RtlStringCbPrintfA(Prompt, sizeof(Prompt), "Edit boot options for %ls\nEnter starts this boot. Esc cancels.",
                            Entry->Description);
-        if (!FbGuiVtbl.EditBox(Prompt, Text, RTL_NUMBER_OF(Text)))
+        if (!GuiEditText(Prompt, Text, RTL_NUMBER_OF(Text)))
             return FALSE;
     }
     else if (!BmUiEditOptions(Entry->Description, Text, RTL_NUMBER_OF(Text)))
@@ -129,7 +129,6 @@ BmChooseStartupSettings(
     PCSTR Names[RTL_NUMBER_OF(BmStartupProfiles) + BM_MAX_TOOLS + 1];
     PCSTR Descriptions[RTL_NUMBER_OF(BmStartupProfiles) + BM_MAX_TOOLS + 1] = { NULL };
     ULONG Choice = 0, Count = 0, i;
-    BOOLEAN Chosen;
 
     RtlZeroMemory(Startup, sizeof(*Startup));
     *Tool = MAXULONG;
@@ -147,12 +146,17 @@ BmChooseStartupSettings(
 
     if (Graphical)
     {
-        UiMenuDescriptions = Descriptions;
-        Chosen = UiDisplayMenu("Startup options", NULL, Names, Count + 1,
-                               0, -1, &Choice, TRUE, NULL, NULL);
-        UiMenuDescriptions = NULL;
-        if (!Chosen)
+        GUI_MENU Menu = {0};
+
+        Menu.Title = "Startup options";
+        Menu.Names = Names;
+        Menu.Descriptions = Descriptions;
+        Menu.Count = Count + 1;
+        Menu.TimeOut = -1;
+        Menu.CanLeave = TRUE;
+        if (!GuiRunMenu(&Menu))
             return FALSE;
+        Choice = Menu.Selected;
     }
     else if (!BmUiStartupSettings(Names, Descriptions, Count, &Choice))
     {

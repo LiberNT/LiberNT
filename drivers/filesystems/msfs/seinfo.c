@@ -13,112 +13,82 @@
 
 /* FUNCTIONS *****************************************************************/
 
+static
+NTSTATUS
+MsfsAnswerSecurityRequest(
+    _Inout_ PIRP Irp,
+    _In_ NTSTATUS Status,
+    _In_ ULONG Information)
+{
+    Irp->IoStatus.Information = Information;
+    Irp->IoStatus.Status = Status;
+    IoCompleteRequest(Irp, IO_NO_INCREMENT);
+    return Status;
+}
+
+/* The server's end of a mailslot shows its descriptor. A length that is too short is an overflow with the length needed */
 NTSTATUS DEFAULTAPI
 MsfsQuerySecurity(PDEVICE_OBJECT DeviceObject,
                   PIRP Irp)
 {
-    PIO_STACK_LOCATION IoStack;
-    PMSFS_DEVICE_EXTENSION DeviceExtension;
-    PMSFS_FCB Fcb;
-    NTSTATUS Status;
+    PMSFS_DEVICE_EXTENSION Volume = DeviceObject->DeviceExtension;
+    PIO_STACK_LOCATION Request = IoGetCurrentIrpStackLocation(Irp);
+    PMSFS_FCB Mailslot = Request->FileObject->FsContext;
+    ULONG Length = Request->Parameters.QuerySecurity.Length;
+    NTSTATUS Status = STATUS_END_OF_FILE;
 
     PAGED_CODE();
 
-    IoStack = IoGetCurrentIrpStackLocation(Irp);
-    DeviceExtension = DeviceObject->DeviceExtension;
-    Fcb = (PMSFS_FCB)IoStack->FileObject->FsContext;
+    if (Mailslot == NULL)
+        return MsfsAnswerSecurityRequest(Irp, STATUS_INVALID_PARAMETER, 0);
 
-    if (Fcb == NULL)
+    KeLockMutex(&Volume->FcbListLock);
+    if (Request->FileObject->FsContext2 == Mailslot->ServerCcb)
     {
-        Irp->IoStatus.Status = STATUS_INVALID_PARAMETER;
-        Irp->IoStatus.Information = 0;
-        IoCompleteRequest(Irp, IO_NO_INCREMENT);
-        return STATUS_INVALID_PARAMETER;
+        Status = SeQuerySecurityDescriptorInfo(&Request->Parameters.QuerySecurity.SecurityInformation,
+                                               Irp->UserBuffer, &Length, &Mailslot->SecurityDescriptor);
     }
+    KeUnlockMutex(&Volume->FcbListLock);
 
-    KeLockMutex(&DeviceExtension->FcbListLock);
-
-    if (IoStack->FileObject->FsContext2 != Fcb->ServerCcb)
-    {
-        Status = STATUS_END_OF_FILE;
-        Irp->IoStatus.Information = 0;
-    }
-    else
-    {
-        Status = SeQuerySecurityDescriptorInfo(&IoStack->Parameters.QuerySecurity.SecurityInformation,
-                                               Irp->UserBuffer,
-                                               &IoStack->Parameters.QuerySecurity.Length,
-                                               &Fcb->SecurityDescriptor);
-        if (Status == STATUS_BUFFER_TOO_SMALL)
-        {
-            Irp->IoStatus.Information = IoStack->Parameters.QuerySecurity.Length;
-            Status = STATUS_BUFFER_OVERFLOW;
-        }
-        else
-        {
-            Irp->IoStatus.Information = 0;
-        }
-    }
-
-    KeUnlockMutex(&DeviceExtension->FcbListLock);
-
-    Irp->IoStatus.Status = Status;
-    IoCompleteRequest(Irp, IO_NO_INCREMENT);
-    return Status;
+    if (Status == STATUS_BUFFER_TOO_SMALL)
+        return MsfsAnswerSecurityRequest(Irp, STATUS_BUFFER_OVERFLOW, Length);
+    return MsfsAnswerSecurityRequest(Irp, Status, 0);
 }
 
 NTSTATUS DEFAULTAPI
 MsfsSetSecurity(PDEVICE_OBJECT DeviceObject,
                 PIRP Irp)
 {
-    PIO_STACK_LOCATION IoStack;
-    PMSFS_DEVICE_EXTENSION DeviceExtension;
-    PMSFS_FCB Fcb;
-    PSECURITY_DESCRIPTOR OldSecurityDescriptor;
-    PSECURITY_DESCRIPTOR TempSecurityDescriptor;
-    PSECURITY_DESCRIPTOR NewSecurityDescriptor;
+    PMSFS_DEVICE_EXTENSION Volume = DeviceObject->DeviceExtension;
+    PIO_STACK_LOCATION Request = IoGetCurrentIrpStackLocation(Irp);
+    PMSFS_FCB Mailslot = Request->FileObject->FsContext;
+    PSECURITY_DESCRIPTOR Merged, Shared, Replaced;
     NTSTATUS Status;
 
     PAGED_CODE();
 
-    IoStack = IoGetCurrentIrpStackLocation(Irp);
-    DeviceExtension = DeviceObject->DeviceExtension;
-    Fcb = (PMSFS_FCB)IoStack->FileObject->FsContext;
+    if (Mailslot == NULL)
+        return MsfsAnswerSecurityRequest(Irp, STATUS_INVALID_PARAMETER, 0);
 
-    if (Fcb == NULL)
-    {
-        Irp->IoStatus.Status = STATUS_INVALID_PARAMETER;
-        Irp->IoStatus.Information = 0;
-        IoCompleteRequest(Irp, IO_NO_INCREMENT);
-        return STATUS_INVALID_PARAMETER;
-    }
+    KeLockMutex(&Volume->FcbListLock);
 
-    KeLockMutex(&DeviceExtension->FcbListLock);
-
-    OldSecurityDescriptor = TempSecurityDescriptor = Fcb->SecurityDescriptor;
-    Status = SeSetSecurityDescriptorInfo(NULL,
-                                         &IoStack->Parameters.SetSecurity.SecurityInformation,
-                                         IoStack->Parameters.SetSecurity.SecurityDescriptor,
-                                         &TempSecurityDescriptor,
-                                         PagedPool,
+    /* The merge leaves the old descriptor alone and makes a new one, which the object manager then shares */
+    Replaced = Merged = Mailslot->SecurityDescriptor;
+    Status = SeSetSecurityDescriptorInfo(NULL, &Request->Parameters.SetSecurity.SecurityInformation,
+                                         Request->Parameters.SetSecurity.SecurityDescriptor, &Merged, PagedPool,
                                          IoGetFileObjectGenericMapping());
     if (NT_SUCCESS(Status))
     {
-        Status = ObLogSecurityDescriptor(TempSecurityDescriptor, &NewSecurityDescriptor, 1);
-        ExFreePoolWithTag(TempSecurityDescriptor, 0);
-        if (NT_SUCCESS(Status))
-        {
-            Fcb->SecurityDescriptor = NewSecurityDescriptor;
-            ObDereferenceSecurityDescriptor(OldSecurityDescriptor, 1);
-        }
+        Status = ObLogSecurityDescriptor(Merged, &Shared, 1);
+        ExFreePoolWithTag(Merged, 0);
     }
 
-    KeUnlockMutex(&DeviceExtension->FcbListLock);
+    if (NT_SUCCESS(Status))
+        Mailslot->SecurityDescriptor = Shared;
 
-    Irp->IoStatus.Status = Status;
-    Irp->IoStatus.Information = 0;
-    IoCompleteRequest(Irp, IO_NO_INCREMENT);
-    return Status;
+    KeUnlockMutex(&Volume->FcbListLock);
+
+    if (NT_SUCCESS(Status))
+        ObDereferenceSecurityDescriptor(Replaced, 1);
+    return MsfsAnswerSecurityRequest(Irp, Status, 0);
 }
-
-/* EOF */

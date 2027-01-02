@@ -221,25 +221,13 @@ NtSuspendThread(
 
     PAGED_CODE();
 
-    if (PreviousMode != KernelMode && PreviousSuspendCount != NULL)
+    if (PreviousSuspendCount != NULL)
     {
-        _SEH2_TRY
-        {
-            ProbeForWriteUlong(PreviousSuspendCount);
-        }
-        _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
-        {
-            _SEH2_YIELD(return _SEH2_GetExceptionCode());
-        }
-        _SEH2_END;
+        Status = ExProbeOutput(PreviousMode, PreviousSuspendCount);
+        if (!NT_SUCCESS(Status)) return Status;
     }
 
-    Status = ObReferenceObjectByHandle(ThreadHandle,
-                                       THREAD_SUSPEND_RESUME,
-                                       PsThreadType,
-                                       PreviousMode,
-                                       (PVOID*)&Thread,
-                                       NULL);
+    Status = PspReferenceThreadHandle(ThreadHandle, THREAD_SUSPEND_RESUME, PreviousMode, &Thread);
     if (!NT_SUCCESS(Status)) return Status;
 
     Status = PsSuspendThread(Thread, &Count);
@@ -263,25 +251,13 @@ NtResumeThread(
 
     PAGED_CODE();
 
-    if (PreviousMode != KernelMode && PreviousSuspendCount != NULL)
+    if (PreviousSuspendCount != NULL)
     {
-        _SEH2_TRY
-        {
-            ProbeForWriteUlong(PreviousSuspendCount);
-        }
-        _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
-        {
-            _SEH2_YIELD(return _SEH2_GetExceptionCode());
-        }
-        _SEH2_END;
+        Status = ExProbeOutput(PreviousMode, PreviousSuspendCount);
+        if (!NT_SUCCESS(Status)) return Status;
     }
 
-    Status = ObReferenceObjectByHandle(ThreadHandle,
-                                       THREAD_SUSPEND_RESUME,
-                                       PsThreadType,
-                                       PreviousMode,
-                                       (PVOID*)&Thread,
-                                       NULL);
+    Status = PspReferenceThreadHandle(ThreadHandle, THREAD_SUSPEND_RESUME, PreviousMode, &Thread);
     if (!NT_SUCCESS(Status)) return Status;
 
     Status = PsResumeThread(Thread, &Count);
@@ -303,12 +279,7 @@ NtSuspendProcess(
 
     PAGED_CODE();
 
-    Status = ObReferenceObjectByHandle(ProcessHandle,
-                                       PROCESS_SUSPEND_RESUME,
-                                       PsProcessType,
-                                       PreviousMode,
-                                       (PVOID*)&Process,
-                                       NULL);
+    Status = PspReferenceProcessHandle(ProcessHandle, PROCESS_SUSPEND_RESUME, PreviousMode, &Process);
     if (!NT_SUCCESS(Status)) return Status;
 
     Status = PsSuspendProcess(Process);
@@ -327,12 +298,7 @@ NtResumeProcess(
 
     PAGED_CODE();
 
-    Status = ObReferenceObjectByHandle(ProcessHandle,
-                                       PROCESS_SUSPEND_RESUME,
-                                       PsProcessType,
-                                       PreviousMode,
-                                       (PVOID*)&Process,
-                                       NULL);
+    Status = PspReferenceProcessHandle(ProcessHandle, PROCESS_SUSPEND_RESUME, PreviousMode, &Process);
     if (!NT_SUCCESS(Status)) return Status;
 
     Status = PsResumeProcess(Process);
@@ -355,12 +321,7 @@ NtAlertThread(
 
     PAGED_CODE();
 
-    Status = ObReferenceObjectByHandle(ThreadHandle,
-                                       THREAD_ALERT,
-                                       PsThreadType,
-                                       PreviousMode,
-                                       (PVOID*)&Thread,
-                                       NULL);
+    Status = PspReferenceThreadHandle(ThreadHandle, THREAD_ALERT, PreviousMode, &Thread);
     if (!NT_SUCCESS(Status)) return Status;
 
     KeAlertThread(&Thread->Tcb, PreviousMode);
@@ -382,25 +343,13 @@ NtAlertResumeThread(
 
     PAGED_CODE();
 
-    if (PreviousMode != KernelMode && PreviousSuspendCount != NULL)
+    if (PreviousSuspendCount != NULL)
     {
-        _SEH2_TRY
-        {
-            ProbeForWriteUlong(PreviousSuspendCount);
-        }
-        _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
-        {
-            _SEH2_YIELD(return _SEH2_GetExceptionCode());
-        }
-        _SEH2_END;
+        Status = ExProbeOutput(PreviousMode, PreviousSuspendCount);
+        if (!NT_SUCCESS(Status)) return Status;
     }
 
-    Status = ObReferenceObjectByHandle(ThreadHandle,
-                                       THREAD_SUSPEND_RESUME,
-                                       PsThreadType,
-                                       PreviousMode,
-                                       (PVOID*)&Thread,
-                                       NULL);
+    Status = PspReferenceThreadHandle(ThreadHandle, THREAD_SUSPEND_RESUME, PreviousMode, &Thread);
     if (!NT_SUCCESS(Status)) return Status;
 
     Count = KeAlertResumeThread(&Thread->Tcb);
@@ -593,12 +542,7 @@ NtQueueApcThreadEx2(
         if (!NT_SUCCESS(Status)) return Status;
     }
 
-    Status = ObReferenceObjectByHandle(ThreadHandle,
-                                       THREAD_SET_CONTEXT,
-                                       PsThreadType,
-                                       PreviousMode,
-                                       (PVOID*)&Thread,
-                                       NULL);
+    Status = PspReferenceThreadHandle(ThreadHandle, THREAD_SET_CONTEXT, PreviousMode, &Thread);
     if (!NT_SUCCESS(Status))
     {
         if (Reserve != NULL) ObDereferenceObject(Reserve);

@@ -26,7 +26,7 @@ typedef struct _KDB_PARSER
 {
     PCSTR Start;
     PCSTR Current;
-    PKDB_KTRAP_FRAME TrapFrame;
+    PCONTEXT TrapFrame;
     PCSTR Error;
     PCSTR ErrorAt;
     ULONG Depth;
@@ -716,7 +716,7 @@ BOOLEAN
 KdbpParseWhole(
     _Inout_ PKDB_PARSER Parser,
     _In_ PCSTR Expression,
-    _In_opt_ PKDB_KTRAP_FRAME TrapFrame,
+    _In_opt_ PCONTEXT TrapFrame,
     _In_ BOOLEAN ParseOnly,
     _Out_ PULONGLONG Result,
     _Out_opt_ PLONG ErrOffset,
@@ -771,7 +771,7 @@ KdbpParseWhole(
 BOOLEAN
 KdbpRpnEvaluateExpression(
     _In_ PCHAR Expression,
-    _In_ PKDB_KTRAP_FRAME TrapFrame,
+    _In_ PCONTEXT TrapFrame,
     _Out_ PULONGLONG Result,
     _Out_opt_ PLONG ErrOffset,
     _Out_opt_ PCHAR ErrMsg)
@@ -820,7 +820,7 @@ KdbpSetListEntryValue(
 BOOLEAN
 KdbpRpnEvaluateParsedExpression(
     _In_ PVOID Expression,
-    _In_ PKDB_KTRAP_FRAME TrapFrame,
+    _In_ PCONTEXT TrapFrame,
     _Out_ PULONGLONG Result,
     _Out_opt_ PLONG ErrOffset,
     _Out_opt_ PCHAR ErrMsg)
@@ -839,7 +839,7 @@ KdbpRpnEvaluateParsedExpression(
  */
 NTSTATUS
 KdbpGetRegisterValue(
-    _In_ PKDB_KTRAP_FRAME TrapFrame,
+    _In_ PCONTEXT TrapFrame,
     _In_ PCSTR RegisterName,
     _Out_ PULONGLONG Value,
     _Out_opt_ PULONG RegisterSize)
@@ -896,7 +896,7 @@ KdbpGetRegisterValue(
  */
 NTSTATUS
 KdbpSetRegisterValue(
-    _Inout_ PKDB_KTRAP_FRAME TrapFrame,
+    _Inout_ PCONTEXT TrapFrame,
     _In_ PCSTR RegisterName,
     _In_ ULONGLONG Value)
 {

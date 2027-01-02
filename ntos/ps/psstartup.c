@@ -680,25 +680,21 @@ NTSTATUS
 NTAPI
 PsLocateSystemDll(VOID)
 {
-    OBJECT_ATTRIBUTES ObjectAttributes;
-    IO_STATUS_BLOCK IoStatusBlock;
+    OBJECT_ATTRIBUTES Image =
+    {
+        .Length = sizeof(Image),
+        .Attributes = OBJ_KERNEL_HANDLE | OBJ_CASE_INSENSITIVE,
+        .ObjectName = &PsNtDllPathName,
+    };
+    IO_STATUS_BLOCK Answer;
     HANDLE FileHandle;
     NTSTATUS Status;
 
     PAGED_CODE();
 
-    InitializeObjectAttributes(&ObjectAttributes,
-                               &PsNtDllPathName,
-                               OBJ_CASE_INSENSITIVE | OBJ_KERNEL_HANDLE,
-                               NULL,
-                               NULL);
-
-    Status = ZwOpenFile(&FileHandle,
-                        SYNCHRONIZE | FILE_EXECUTE,
-                        &ObjectAttributes,
-                        &IoStatusBlock,
-                        FILE_SHARE_READ | FILE_SHARE_DELETE,
-                        0);
+    /* Nothing may write to the file while it is open here */
+    Status = ZwOpenFile(&FileHandle, FILE_EXECUTE | SYNCHRONIZE, &Image, &Answer,
+                        FILE_SHARE_DELETE | FILE_SHARE_READ, 0);
     if (!NT_SUCCESS(Status)) return Status;
 
     /* The first section of the image sets its address range, and only this one counts the page mapped after it */

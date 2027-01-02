@@ -17,34 +17,22 @@ NTAPI
 IoCreateController(
     _In_ ULONG Size)
 {
-    OBJECT_ATTRIBUTES ObjectAttributes;
+    OBJECT_ATTRIBUTES Unnamed = { .Length = sizeof(Unnamed), .Attributes = OBJ_PERMANENT | OBJ_KERNEL_HANDLE };
+    const ULONG WholeSize = sizeof(CONTROLLER_OBJECT) + Size;
     PCONTROLLER_OBJECT Controller;
     NTSTATUS Status;
 
     PAGED_CODE();
 
-    InitializeObjectAttributes(&ObjectAttributes,
-                               NULL,
-                               OBJ_KERNEL_HANDLE | OBJ_PERMANENT,
-                               NULL,
-                               NULL);
-
-    Status = ObCreateObject(KernelMode,
-                            IoControllerObjectType,
-                            &ObjectAttributes,
-                            KernelMode,
-                            NULL,
-                            sizeof(CONTROLLER_OBJECT) + Size,
-                            0,
-                            0,
+    Status = ObCreateObject(KernelMode, IoControllerObjectType, &Unnamed, KernelMode, NULL, WholeSize, 0, 0,
                             (PVOID *)&Controller);
     if (!NT_SUCCESS(Status)) return NULL;
 
-    RtlZeroMemory(Controller, sizeof(CONTROLLER_OBJECT) + Size);
-
+    /* The extension of the driver follows the object */
+    RtlZeroMemory(Controller, WholeSize);
+    if (Size != 0) Controller->ControllerExtension = Controller + 1;
+    Controller->Size = (CSHORT)WholeSize;
     Controller->Type = IO_TYPE_CONTROLLER;
-    Controller->Size = (CSHORT)(sizeof(CONTROLLER_OBJECT) + Size);
-    Controller->ControllerExtension = (Size != 0) ? (Controller + 1) : NULL;
 
     KeInitializeDeviceQueue(&Controller->DeviceWaitQueue);
 

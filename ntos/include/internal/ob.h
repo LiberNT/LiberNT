@@ -357,6 +357,21 @@ NTAPI
 ObFreeObjectCreateInfoBuffer(
     _In_ POBJECT_CREATE_INFORMATION ObjectCreateInfo);
 
+typedef struct _OBP_GRANT
+{
+    PSID *Sid;
+    ACCESS_MASK Access;
+    ULONG AceFlags;
+} OBP_GRANT;
+typedef const OBP_GRANT *PCOBP_GRANT;
+
+NTSTATUS
+NTAPI
+ObpBuildGrantedDescriptor(
+    _In_reads_(Count) PCOBP_GRANT Grants,
+    _In_ ULONG Count,
+    _Outptr_ PSECURITY_DESCRIPTOR *SecurityDescriptor);
+
 NTSTATUS
 NTAPI
 ObpCaptureObjectCreateInformation(

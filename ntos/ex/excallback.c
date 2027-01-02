@@ -39,7 +39,11 @@ KSPIN_LOCK ExpProcessorAddLock;
 #define EXP_CALLBACK_TAG       'blaC'
 
 /* The callback objects the system makes for itself before anyone asks */
-SYSTEM_CALLBACKS ExpInitializeCallback[] =
+static const struct
+{
+    PCALLBACK_OBJECT *Object;
+    PCWSTR Name;
+} ExpInitializeCallback[] =
 {
     { &SetSystemTimeCallback, L"\\Callback\\SetSystemTime" },
     { &SetSystemStateCallback, L"\\Callback\\SetSystemState" },
@@ -325,7 +329,7 @@ ExpInitializeCallbackObjects(VOID)
 
     ZwClose(DirectoryHandle);
 
-    for (Index = 0; ExpInitializeCallback[Index].CallbackObject != NULL; Index++)
+    for (Index = 0; ExpInitializeCallback[Index].Object != NULL; Index++)
     {
         RtlInitUnicodeString(&ObjectName, ExpInitializeCallback[Index].Name);
 
@@ -337,7 +341,7 @@ ExpInitializeCallbackObjects(VOID)
                                    SePublicDefaultSd);
 
         if (!NT_SUCCESS(ExCreateCallback(
-                            ExpInitializeCallback[Index].CallbackObject,
+                            ExpInitializeCallback[Index].Object,
                             &ObjectAttributes,
                             TRUE,
                             TRUE)))

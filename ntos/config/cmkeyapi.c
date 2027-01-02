@@ -596,18 +596,11 @@ CmpSetValueKeyNew(
         return Status;
     }
 
-    Status = CmpAddValueToList(Hive,
-                               ValueCell,
-                               Index,
-                               StorageType,
-                               &Parent->ValueList);
-    if (!NT_SUCCESS(Status))
-    {
-        CmpFreeValue(Hive, ValueCell);
-        return Status;
-    }
+    /* A value the list has no room for goes again, with the data it was given */
+    Status = CmpAddValueToList(Hive, ValueCell, Index, StorageType, &Parent->ValueList);
+    if (!NT_SUCCESS(Status)) CmpFreeValue(Hive, ValueCell);
 
-    return STATUS_SUCCESS;
+    return Status;
 }
 
 NTSTATUS

@@ -13,15 +13,18 @@
 #define NDEBUG
 #include <debug.h>
 
-typedef struct _KNMI_HANDLER_CALLBACK
+/* A driver routine that is asked about every NMI. The list is walked inside the NMI, without a lock. */
+typedef struct _KI_NMI_HANDLER KI_NMI_HANDLER, *PKI_NMI_HANDLER;
+
+struct _KI_NMI_HANDLER
 {
-    struct _KNMI_HANDLER_CALLBACK* Next;
     PNMI_CALLBACK Callback;
     PVOID Context;
     PVOID Handle;
-} KNMI_HANDLER_CALLBACK, *PKNMI_HANDLER_CALLBACK;
+    PKI_NMI_HANDLER Next;
+};
 
-extern PKNMI_HANDLER_CALLBACK KiNmiCallbackListHead;
+extern PKI_NMI_HANDLER KiNmiCallbackListHead;
 
 extern KSPIN_LOCK KiNmiCallbackListLock;
 
@@ -74,7 +77,7 @@ LIST_ENTRY KeBugcheckReasonCallbackListHead = {&KeBugcheckReasonCallbackListHead
 KSPIN_LOCK BugCheckCallbackLock;
 
 /* Callbacks registered for the unmaskable interrupt. */
-PKNMI_HANDLER_CALLBACK KiNmiCallbackListHead;
+PKI_NMI_HANDLER KiNmiCallbackListHead;
 KSPIN_LOCK KiNmiCallbackListLock;
 
 /* PRIVATE DATA ***************************************************************/
@@ -1037,6 +1040,10 @@ KeBugCheckWithTf(
     _In_ ULONG_PTR BugCheckParameter4,
     _In_opt_ PKTRAP_FRAME TrapFrame)
 {
+    const ULONG_PTR StopCode[RTL_NUMBER_OF(KiBugCheckData)] =
+    {
+        BugCheckCode, BugCheckParameter1, BugCheckParameter2, BugCheckParameter3, BugCheckParameter4
+    };
     PKTHREAD Thread = KeGetCurrentThread();
     PKPRCB Prcb;
     CONTEXT Context;
@@ -1082,11 +1089,7 @@ KeBugCheckWithTf(
     KeBugCheckActive = TRUE;
     KeBugCheckCount++;
 
-    KiBugCheckData[0] = BugCheckCode;
-    KiBugCheckData[1] = BugCheckParameter1;
-    KiBugCheckData[2] = BugCheckParameter2;
-    KiBugCheckData[3] = BugCheckParameter3;
-    KiBugCheckData[4] = BugCheckParameter4;
+    RtlCopyMemory(KiBugCheckData, StopCode, sizeof(KiBugCheckData));
 
     /* An unhandled exception names its fault as a trap frame in the third parameter or a context record in the fourth */
     if ((TrapFrame == NULL) &&
@@ -1368,13 +1371,13 @@ KeRegisterNmiCallback(
     _In_ PNMI_CALLBACK CallbackRoutine,
     _In_opt_ PVOID Context)
 {
-    PKNMI_HANDLER_CALLBACK Handler;
+    PKI_NMI_HANDLER Handler;
     KIRQL OldIrql;
 
     ASSERT_IRQL_LESS_OR_EQUAL(APC_LEVEL);
 
     Handler = ExAllocatePoolWithTag(NonPagedPool,
-                                    sizeof(KNMI_HANDLER_CALLBACK),
+                                    sizeof(KI_NMI_HANDLER),
                                     TAG_KNMI);
     if (Handler == NULL)
         return NULL;
@@ -1401,7 +1404,7 @@ NTAPI
 KeDeregisterNmiCallback(
     _In_ PVOID Handle)
 {
-    PKNMI_HANDLER_CALLBACK Handler, Previous = NULL;
+    PKI_NMI_HANDLER Handler, Previous = NULL;
     KIRQL OldIrql;
 
     ASSERT_IRQL_LESS_OR_EQUAL(APC_LEVEL);
@@ -1454,7 +1457,7 @@ BOOLEAN
 NTAPI
 KiHandleNmi(VOID)
 {
-    PKNMI_HANDLER_CALLBACK Handler;
+    PKI_NMI_HANDLER Handler;
     BOOLEAN Handled = FALSE;
 
     Handler = KiNmiCallbackListHead;

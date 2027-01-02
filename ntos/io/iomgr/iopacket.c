@@ -134,16 +134,16 @@ IoInitializeIrp(
     ASSERT(StackSize >= 0);
 
     RtlZeroMemory(Irp, PacketSize);
-
-    Irp->Type = IO_TYPE_IRP;
-    Irp->Size = PacketSize;
-    Irp->StackCount = StackSize;
-    Irp->CurrentLocation = StackSize + 1;
-    Irp->ApcEnvironment = KeGetCurrentThread()->ApcStateIndex;
-    Irp->Tail.Overlay.CurrentStackLocation = (PIO_STACK_LOCATION)
-        ((PUCHAR)Irp + sizeof(IRP) + StackSize * sizeof(IO_STACK_LOCATION));
-
     InitializeListHead(&Irp->ThreadListEntry);
+
+    /* The locations follow the packet, and a new packet stands one past the last of them */
+    Irp->Tail.Overlay.CurrentStackLocation = (PIO_STACK_LOCATION)(Irp + 1) + StackSize;
+    Irp->CurrentLocation = StackSize + 1;
+    Irp->StackCount = StackSize;
+
+    Irp->ApcEnvironment = KeGetCurrentThread()->ApcStateIndex;
+    Irp->Size = PacketSize;
+    Irp->Type = IO_TYPE_IRP;
 }
 
 PIRP

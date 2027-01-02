@@ -16,7 +16,11 @@
 PDEVICE_OBJECT WmipServiceDeviceObject = NULL;
 PDEVICE_OBJECT WmipAdminDeviceObject = NULL;
 
-FAST_IO_DISPATCH WmipFastIoDispatch;
+FAST_IO_DISPATCH WmipFastIoDispatch =
+{
+    .FastIoDeviceControl = WmipFastIoDeviceControl,
+    .SizeOfFastIoDispatch = sizeof(WmipFastIoDispatch),
+};
 
 /* PRIVATE DATA ***************************************************************/
 
@@ -458,6 +462,20 @@ WmipIoControlReceiveNotifications(
     return STATUS_PENDING;
 }
 
+/* The request belongs to this routine alone: its cancel routine is gone and no object points to it */
+static
+VOID
+WmipEndCancelledRequest(
+    _In_ PIRP Irp)
+{
+    ASSERT(Irp->CancelRoutine == NULL);
+
+    Irp->Tail.Overlay.DriverContext[0] = NULL;
+    Irp->IoStatus.Information = 0;
+    Irp->IoStatus.Status = STATUS_CANCELLED;
+    IoCompleteRequest(Irp, IO_NO_INCREMENT);
+}
+
 /* PUBLIC FUNCTIONS ***********************************************************/
 
 VOID
@@ -479,10 +497,7 @@ WmipClearIrpObjectList(
 
     if (Irp == NULL) return;
 
-    Irp->Tail.Overlay.DriverContext[0] = NULL;
-    Irp->IoStatus.Status = STATUS_CANCELLED;
-    Irp->IoStatus.Information = 0;
-    IoCompleteRequest(Irp, IO_NO_INCREMENT);
+    WmipEndCancelledRequest(Irp);
 }
 
 /* Lets go of a waiting request the caller changed its mind about */
@@ -499,13 +514,9 @@ WmipNotificationIrpCancel(
 
     if (GuidObject != NULL && GuidObject->Irp == Irp) GuidObject->Irp = NULL;
 
-    Irp->Tail.Overlay.DriverContext[0] = NULL;
-
     IoReleaseCancelSpinLock(Irp->CancelIrql);
 
-    Irp->IoStatus.Status = STATUS_CANCELLED;
-    Irp->IoStatus.Information = 0;
-    IoCompleteRequest(Irp, IO_NO_INCREMENT);
+    WmipEndCancelledRequest(Irp);
 }
 
 NTSTATUS
@@ -874,19 +885,18 @@ WmipDriverEntry(
 
     PAGED_CODE();
 
-    for (i = 0; i <= IRP_MJ_MAXIMUM_FUNCTION; i++)
+    DriverObject->FastIoDispatch = &WmipFastIoDispatch;
+    for (i = 0; i < RTL_NUMBER_OF(DriverObject->MajorFunction); i++)
     {
-        DriverObject->MajorFunction[i] = WmipOpenCloseCleanup;
+        switch (i)
+        {
+            case IRP_MJ_SHUTDOWN: DriverObject->MajorFunction[i] = WmipShutdown; break;
+            case IRP_MJ_DEVICE_CONTROL: DriverObject->MajorFunction[i] = WmipIoControl; break;
+            case IRP_MJ_SYSTEM_CONTROL: DriverObject->MajorFunction[i] = WmipSystemControl; break;
+            default: DriverObject->MajorFunction[i] = WmipOpenCloseCleanup; break;
+        }
     }
 
-    DriverObject->MajorFunction[IRP_MJ_DEVICE_CONTROL] = WmipIoControl;
-    DriverObject->MajorFunction[IRP_MJ_SYSTEM_CONTROL] = WmipSystemControl;
-    DriverObject->MajorFunction[IRP_MJ_SHUTDOWN] = WmipShutdown;
-
-    RtlZeroMemory(&WmipFastIoDispatch, sizeof(WmipFastIoDispatch));
-    WmipFastIoDispatch.SizeOfFastIoDispatch = sizeof(WmipFastIoDispatch);
-    WmipFastIoDispatch.FastIoDeviceControl = WmipFastIoDeviceControl;
-    DriverObject->FastIoDispatch = &WmipFastIoDispatch;
 
     Status = IoCreateDevice(DriverObject,
                             0,

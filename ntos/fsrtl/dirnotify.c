@@ -21,36 +21,44 @@
 #define WATCH_ROOT         0x10
 #define DELETE_IN_PROCESS  0x20
 
-typedef struct _REAL_NOTIFY_SYNC
+/* What a PNOTIFY_SYNC points at: a fast mutex its owner can take again */
+typedef struct _FSRTL_NOTIFY_LOCK
 {
-    FAST_MUTEX FastMutex;
-    ULONG_PTR OwningThread;
-    ULONG OwnerCount;
-} REAL_NOTIFY_SYNC, *PREAL_NOTIFY_SYNC;
+    PKTHREAD Owner;
+    ULONG Depth;
+    FAST_MUTEX Mutex;
+} FSRTL_NOTIFY_LOCK, *PFSRTL_NOTIFY_LOCK;
 
-typedef struct _NOTIFY_CHANGE
+/* One directory, or whole volume, somebody watches through one open handle */
+typedef struct _FSRTL_WATCH
 {
-    PREAL_NOTIFY_SYNC NotifySync;
+    LIST_ENTRY NotifyList;
+    PFSRTL_NOTIFY_LOCK NotifySync;
+    ULONG ReferenceCount;
+
+    /* What is watched, for whom, and what counts as a change */
     PVOID FsContext;
-    PVOID StreamID;
+    PSTRING FullDirectoryName;
+    UCHAR CharacterSize;
+    USHORT Flags;
+    ULONG CompletionFilter;
     PCHECK_FOR_TRAVERSE_ACCESS TraverseCallback;
     PSECURITY_SUBJECT_CONTEXT SubjectContext;
-    PSTRING FullDirectoryName;
-    LIST_ENTRY NotifyList;
-    LIST_ENTRY NotifyIrps;
     PFILTER_REPORT_CHANGE FilterCallback;
-    USHORT Flags;
-    UCHAR CharacterSize;
-    ULONG CompletionFilter;
+    PVOID FilterContext;
+
+    /* The requests that wait for the next change */
+    LIST_ENTRY NotifyIrps;
+
+    /* Changes kept while no request waits. The pool of AllocatedBuffer is charged to OwningProcess. */
+    PEPROCESS OwningProcess;
     PVOID AllocatedBuffer;
     PVOID Buffer;
     ULONG BufferLength;
     ULONG ThisBufferLength;
     ULONG DataLength;
     ULONG LastEntry;
-    ULONG ReferenceCount;
-    PEPROCESS OwningProcess;
-} NOTIFY_CHANGE, *PNOTIFY_CHANGE;
+} FSRTL_WATCH, *PFSRTL_WATCH;
 
 typedef struct _NOTIFY_NAME
 {
@@ -61,38 +69,38 @@ typedef struct _NOTIFY_NAME
 /* PRIVATE FUNCTIONS **********************************************************/
 
 static
-PREAL_NOTIFY_SYNC
+PFSRTL_NOTIFY_LOCK
 FsRtlpSyncOf(
     _In_ PNOTIFY_SYNC NotifySync)
 {
-    return (PREAL_NOTIFY_SYNC)NotifySync;
+    return (PFSRTL_NOTIFY_LOCK)NotifySync;
 }
 
 static
 VOID
 FsRtlNotifyAcquireFastMutex(
-    _In_ PREAL_NOTIFY_SYNC Sync)
+    _In_ PFSRTL_NOTIFY_LOCK Sync)
 {
-    if (Sync->OwningThread == (ULONG_PTR)KeGetCurrentThread())
+    if (Sync->Owner == KeGetCurrentThread())
     {
-        Sync->OwnerCount++;
+        Sync->Depth++;
         return;
     }
 
-    ExAcquireFastMutex(&Sync->FastMutex);
-    Sync->OwningThread = (ULONG_PTR)KeGetCurrentThread();
-    Sync->OwnerCount = 1;
+    ExAcquireFastMutex(&Sync->Mutex);
+    Sync->Owner = KeGetCurrentThread();
+    Sync->Depth = 1;
 }
 
 static
 VOID
 FsRtlNotifyReleaseFastMutex(
-    _In_ PREAL_NOTIFY_SYNC Sync)
+    _In_ PFSRTL_NOTIFY_LOCK Sync)
 {
-    if (--Sync->OwnerCount != 0) return;
+    if (--Sync->Depth != 0) return;
 
-    Sync->OwningThread = 0;
-    ExReleaseFastMutex(&Sync->FastMutex);
+    Sync->Owner = NULL;
+    ExReleaseFastMutex(&Sync->Mutex);
 }
 
 static
@@ -122,7 +130,7 @@ FsRtlpIrpBuffer(
 }
 
 static
-PNOTIFY_CHANGE
+PFSRTL_WATCH
 FsRtlpFindNotify(
     _In_ PLIST_ENTRY NotifyList,
     _In_ PVOID FsContext)
@@ -133,8 +141,8 @@ FsRtlpFindNotify(
          Entry != NotifyList;
          Entry = Entry->Flink)
     {
-        PNOTIFY_CHANGE Notify = CONTAINING_RECORD(Entry,
-                                                  NOTIFY_CHANGE,
+        PFSRTL_WATCH Notify = CONTAINING_RECORD(Entry,
+                                                  FSRTL_WATCH,
                                                   NotifyList);
 
         if (Notify->FsContext == FsContext) return Notify;
@@ -204,9 +212,9 @@ FsRtlpCompleteQueued(
 static
 VOID
 FsRtlpReferenceNotify(
-    _Inout_ PNOTIFY_CHANGE Notify)
+    _Inout_ PFSRTL_WATCH Notify)
 {
-    ASSERT(Notify->NotifySync->OwningThread == (ULONG_PTR)KeGetCurrentThread());
+    ASSERT(Notify->NotifySync->Owner == KeGetCurrentThread());
     ASSERT(Notify->ReferenceCount != 0);
     ASSERT(Notify->ReferenceCount != MAXULONG);
 
@@ -216,7 +224,7 @@ FsRtlpReferenceNotify(
 static
 VOID
 FsRtlpFreeNotifyBuffer(
-    _Inout_ PNOTIFY_CHANGE Notify)
+    _Inout_ PFSRTL_WATCH Notify)
 {
     if (Notify->AllocatedBuffer != NULL)
     {
@@ -233,7 +241,7 @@ FsRtlpFreeNotifyBuffer(
 static
 VOID
 FsRtlpFreeNotify(
-    _Inout_ PNOTIFY_CHANGE Notify)
+    _Inout_ PFSRTL_WATCH Notify)
 {
     FsRtlpFreeNotifyBuffer(Notify);
 
@@ -256,9 +264,9 @@ FsRtlpFreeNotify(
 static
 BOOLEAN
 FsRtlpDereferenceNotify(
-    _Inout_ PNOTIFY_CHANGE Notify)
+    _Inout_ PFSRTL_WATCH Notify)
 {
-    ASSERT(Notify->NotifySync->OwningThread == (ULONG_PTR)KeGetCurrentThread());
+    ASSERT(Notify->NotifySync->Owner == KeGetCurrentThread());
     ASSERT(Notify->ReferenceCount != 0);
 
     if (Notify->ReferenceCount > 1)
@@ -275,7 +283,7 @@ FsRtlpDereferenceNotify(
 static
 BOOLEAN
 FsRtlpRemoveNotifyIrp(
-    _Inout_ PNOTIFY_CHANGE Notify,
+    _Inout_ PFSRTL_WATCH Notify,
     _In_ PIRP Irp)
 {
     BOOLEAN LastReference;
@@ -303,9 +311,9 @@ FsRtlCancelNotify(
     _In_ PDEVICE_OBJECT DeviceObject,
     _In_ PIRP Irp)
 {
-    PNOTIFY_CHANGE Notify = (PNOTIFY_CHANGE)
+    PFSRTL_WATCH Notify = (PFSRTL_WATCH)
         Irp->Tail.Overlay.DriverContext[0];
-    PREAL_NOTIFY_SYNC Sync;
+    PFSRTL_NOTIFY_LOCK Sync;
     BOOLEAN LastReference;
 
     UNREFERENCED_PARAMETER(DeviceObject);
@@ -346,7 +354,7 @@ static
 BOOLEAN
 FsRtlNotifySetCancelRoutine(
     _In_ PIRP Irp,
-    _In_ PNOTIFY_CHANGE Notify)
+    _In_ PFSRTL_WATCH Notify)
 {
     BOOLEAN LastReference;
 
@@ -559,7 +567,7 @@ FsRtlpNameIsUnder(
 static
 VOID
 FsRtlpCompleteWithBuffered(
-    _Inout_ PNOTIFY_CHANGE Notify,
+    _Inout_ PFSRTL_WATCH Notify,
     _Inout_ PLIST_ENTRY Completed)
 {
     PIRP Irp;
@@ -596,7 +604,7 @@ FsRtlpCompleteWithBuffered(
 static
 VOID
 FsRtlpReportToNotify(
-    _Inout_ PNOTIFY_CHANGE Notify,
+    _Inout_ PFSRTL_WATCH Notify,
     _In_ PNOTIFY_NAME FullTargetName,
     _In_ ULONG RelativeOffset,
     _In_opt_ PSTRING StreamName,
@@ -702,7 +710,7 @@ FsRtlpReportToNotify(
 static
 VOID
 FsRtlNotifyCleanupOneEntry(
-    _Inout_ PNOTIFY_CHANGE Notify,
+    _Inout_ PFSRTL_WATCH Notify,
     _Inout_ PLIST_ENTRY Collected)
 {
     while (!IsListEmpty(&Notify->NotifyIrps))
@@ -723,21 +731,21 @@ NTAPI
 FsRtlNotifyInitializeSync(
     _In_ PNOTIFY_SYNC *NotifySync)
 {
-    PREAL_NOTIFY_SYNC Sync;
+    PFSRTL_NOTIFY_LOCK Sync;
 
     PAGED_CODE();
 
     *NotifySync = NULL;
 
     Sync = ExAllocatePoolWithTag(NonPagedPool,
-                                 sizeof(REAL_NOTIFY_SYNC),
+                                 sizeof(FSRTL_NOTIFY_LOCK),
                                  FSRTL_NOTIFY_TAG);
 
     if (Sync == NULL) ExRaiseStatus(STATUS_INSUFFICIENT_RESOURCES);
 
-    ExInitializeFastMutex(&Sync->FastMutex);
-    Sync->OwningThread = 0;
-    Sync->OwnerCount = 0;
+    ExInitializeFastMutex(&Sync->Mutex);
+    Sync->Owner = NULL;
+    Sync->Depth = 0;
 
     *NotifySync = (PNOTIFY_SYNC)Sync;
 }
@@ -773,7 +781,7 @@ FsRtlCheckNotifyForDelete(
     _In_ PVOID FsContext)
 {
     LIST_ENTRY Collected;
-    PNOTIFY_CHANGE Notify;
+    PFSRTL_WATCH Notify;
 
     PAGED_CODE();
 
@@ -804,9 +812,9 @@ FsRtlNotifyFilterChangeDirectory(
     _In_opt_ PSECURITY_SUBJECT_CONTEXT SubjectContext,
     _In_opt_ PFILTER_REPORT_CHANGE FilterCallback)
 {
-    PREAL_NOTIFY_SYNC Sync = FsRtlpSyncOf(NotifySync);
+    PFSRTL_NOTIFY_LOCK Sync = FsRtlpSyncOf(NotifySync);
     PIO_STACK_LOCATION Stack;
-    PNOTIFY_CHANGE Notify;
+    PFSRTL_WATCH Notify;
     LIST_ENTRY Collected;
     NTSTATUS Status = STATUS_SUCCESS;
     ULONG Information = 0;
@@ -825,9 +833,9 @@ FsRtlNotifyFilterChangeDirectory(
         /* Without a request the stream itself is going away, so every watch on it ends */
         for (Entry = NotifyList->Flink; Entry != NotifyList; Entry = Entry->Flink)
         {
-            Notify = CONTAINING_RECORD(Entry, NOTIFY_CHANGE, NotifyList);
+            Notify = CONTAINING_RECORD(Entry, FSRTL_WATCH, NotifyList);
 
-            if (Notify->StreamID == FsContext)
+            if (Notify->FilterContext == FsContext)
             {
                 FsRtlNotifyCleanupOneEntry(Notify, &Collected);
             }
@@ -869,7 +877,7 @@ FsRtlNotifyFilterChangeDirectory(
     if (Notify == NULL)
     {
         Notify = ExAllocatePoolWithTag(PagedPool,
-                                       sizeof(NOTIFY_CHANGE),
+                                       sizeof(FSRTL_WATCH),
                                        FSRTL_NOTIFY_TAG);
 
         if (Notify == NULL)
@@ -893,7 +901,7 @@ FsRtlNotifyFilterChangeDirectory(
 
         Notify->NotifySync = Sync;
         Notify->FsContext = FsContext;
-        Notify->StreamID = Stack->FileObject->FsContext;
+        Notify->FilterContext = Stack->FileObject->FsContext;
         Notify->TraverseCallback = TraverseCallback;
         Notify->SubjectContext = SubjectContext;
         Notify->FilterCallback = FilterCallback;
@@ -1061,9 +1069,9 @@ FsRtlNotifyFilterReportChange(
     _In_opt_ PVOID TargetContext,
     _In_opt_ PVOID FilterContext)
 {
-    PREAL_NOTIFY_SYNC Sync = FsRtlpSyncOf(NotifySync);
-    PNOTIFY_CHANGE StackSnapshot[FSRTL_NOTIFY_INLINE_WATCHERS];
-    PNOTIFY_CHANGE *Snapshot = StackSnapshot;
+    PFSRTL_NOTIFY_LOCK Sync = FsRtlpSyncOf(NotifySync);
+    PFSRTL_WATCH StackSnapshot[FSRTL_NOTIFY_INLINE_WATCHERS];
+    PFSRTL_WATCH *Snapshot = StackSnapshot;
     NOTIFY_NAME Reported;
     NOTIFY_NAME Joined;
     ULONG NameOffset = TargetNameOffset;
@@ -1108,7 +1116,7 @@ FsRtlNotifyFilterReportChange(
     if (Count > FSRTL_NOTIFY_INLINE_WATCHERS)
     {
         Snapshot = ExAllocatePoolWithTag(PagedPool,
-                                         Count * sizeof(PNOTIFY_CHANGE),
+                                         Count * sizeof(PFSRTL_WATCH),
                                          FSRTL_NOTIFY_TAG);
 
         if (Snapshot == NULL)
@@ -1123,8 +1131,8 @@ FsRtlNotifyFilterReportChange(
          (Entry != NotifyList) && (Taken < Count);
          Entry = Entry->Flink)
     {
-        PNOTIFY_CHANGE Notify = CONTAINING_RECORD(Entry,
-                                                  NOTIFY_CHANGE,
+        PFSRTL_WATCH Notify = CONTAINING_RECORD(Entry,
+                                                  FSRTL_WATCH,
                                                   NotifyList);
 
         FsRtlpReferenceNotify(Notify);
@@ -1133,7 +1141,7 @@ FsRtlNotifyFilterReportChange(
 
     for (i = 0; i < Taken; i++)
     {
-        PNOTIFY_CHANGE Notify = Snapshot[i];
+        PFSRTL_WATCH Notify = Snapshot[i];
         BOOLEAN WatchTree = FlagOn(Notify->Flags, WATCH_TREE) ? TRUE : FALSE;
         ULONG RelativeOffset = 0;
 
@@ -1198,8 +1206,8 @@ FsRtlNotifyFilterReportChange(
 
     while (!IsListEmpty(&Doomed))
     {
-        PNOTIFY_CHANGE Notify = CONTAINING_RECORD(RemoveHeadList(&Doomed),
-                                                  NOTIFY_CHANGE,
+        PFSRTL_WATCH Notify = CONTAINING_RECORD(RemoveHeadList(&Doomed),
+                                                  FSRTL_WATCH,
                                                   NotifyList);
 
         FsRtlpFreeNotify(Notify);
@@ -1269,8 +1277,8 @@ FsRtlNotifyCleanup(
     _In_ PLIST_ENTRY NotifyList,
     _In_ PVOID FsContext)
 {
-    PREAL_NOTIFY_SYNC Sync = FsRtlpSyncOf(NotifySync);
-    PNOTIFY_CHANGE Notify;
+    PFSRTL_NOTIFY_LOCK Sync = FsRtlpSyncOf(NotifySync);
+    PFSRTL_WATCH Notify;
     LIST_ENTRY Collected;
 
     PAGED_CODE();
@@ -1303,7 +1311,7 @@ FsRtlNotifyCleanupAll(
     _In_ PNOTIFY_SYNC NotifySync,
     _In_ PLIST_ENTRY NotifyList)
 {
-    PREAL_NOTIFY_SYNC Sync = FsRtlpSyncOf(NotifySync);
+    PFSRTL_NOTIFY_LOCK Sync = FsRtlpSyncOf(NotifySync);
     LIST_ENTRY Collected, Freed;
     PLIST_ENTRY Entry;
 
@@ -1316,7 +1324,7 @@ FsRtlNotifyCleanupAll(
 
     while (!IsListEmpty(NotifyList))
     {
-        PNOTIFY_CHANGE Notify = CONTAINING_RECORD(NotifyList->Flink, NOTIFY_CHANGE, NotifyList);
+        PFSRTL_WATCH Notify = CONTAINING_RECORD(NotifyList->Flink, FSRTL_WATCH, NotifyList);
 
         FsRtlNotifyCleanupOneEntry(Notify, &Collected);
         RemoveEntryList(&Notify->NotifyList);
@@ -1333,7 +1341,7 @@ FsRtlNotifyCleanupAll(
     while (!IsListEmpty(&Freed))
     {
         Entry = RemoveHeadList(&Freed);
-        FsRtlpFreeNotify(CONTAINING_RECORD(Entry, NOTIFY_CHANGE, NotifyList));
+        FsRtlpFreeNotify(CONTAINING_RECORD(Entry, FSRTL_WATCH, NotifyList));
     }
 }
 

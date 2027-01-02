@@ -60,11 +60,11 @@ NTAPI
 SeCaptureSubjectContext(
     _Out_ PSECURITY_SUBJECT_CONTEXT SubjectContext)
 {
+    PEPROCESS AttachedTo = PsGetCurrentProcess();
+
     PAGED_CODE();
 
-    SeCaptureSubjectContextEx(PsGetCurrentThread(),
-                              PsGetCurrentProcess(),
-                              SubjectContext);
+    SeCaptureSubjectContextEx(PsGetCurrentThread(), AttachedTo, SubjectContext);
 }
 
 VOID

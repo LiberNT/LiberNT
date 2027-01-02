@@ -29,39 +29,38 @@ DefaultPlacement(TASKBAR_PLACEMENT *Placement)
 {
     ZeroMemory(Placement, sizeof(*Placement));
     Placement->cbSize = sizeof(*Placement);
-    Placement->AlwaysOnTop = TRUE;
+    Placement->StaysOnTop = TRUE;
     Placement->Position = ABE_BOTTOM;
 }
 
 BOOL
 TaskbarSettings::Load()
 {
-    TASKBAR_PLACEMENT Placement;
-    DWORD Size = sizeof(Placement);
+    TASKBAR_PLACEMENT Stored;
+    DWORD Size = sizeof(Stored);
 
-    bLock = TRUE;
-    bPreferDate = FALSE;
-    eCompactTrayIcons = TIM_Default;
-    bGroupButtons = ReadPreference(ADVANCED_KEY, L"TaskbarGlomming", FALSE);
-    bSmallIcons = ReadPreference(ADVANCED_KEY, L"TaskbarSmallIcons", TRUE);
-    bShowSeconds = ReadPreference(ADVANCED_KEY, L"ShowSeconds", FALSE);
-    bShowDesktopButton = ReadPreference(ADVANCED_KEY, L"TaskbarSd", TRUE);
-    bHideInactiveIcons = ReadPreference(EXPLORER_KEY, L"EnableAutotray", TRUE);
+    Locked = TRUE;
+    DateFirst = FALSE;
+    GroupButtons = ReadPreference(ADVANCED_KEY, L"TaskbarGlomming", FALSE);
+    SmallButtons = ReadPreference(ADVANCED_KEY, L"TaskbarSmallIcons", TRUE);
+    ClockSeconds = ReadPreference(ADVANCED_KEY, L"ShowSeconds", FALSE);
+    DesktopButton = ReadPreference(ADVANCED_KEY, L"TaskbarSd", TRUE);
+    HideIdleIcons = ReadPreference(EXPLORER_KEY, L"EnableAutotray", TRUE);
 
-    if (RegGetValueW(HKEY_CURRENT_USER, PLACEMENT_KEY, L"Settings", RRF_RT_REG_BINARY, NULL, &Placement, &Size) !=
+    if (RegGetValueW(HKEY_CURRENT_USER, PLACEMENT_KEY, L"Settings", RRF_RT_REG_BINARY, NULL, &Stored, &Size) !=
             ERROR_SUCCESS ||
-        Size != sizeof(Placement) || Placement.cbSize != sizeof(Placement) || Placement.Position > ABE_BOTTOM)
+        Size != sizeof(Stored) || Stored.cbSize != sizeof(Stored) || Stored.Position > ABE_BOTTOM)
     {
-        DefaultPlacement(&Placement);
+        DefaultPlacement(&Stored);
     }
-    sr = Placement;
+    Placement = Stored;
     return TRUE;
 }
 
 BOOL
 TaskbarSettings::Save()
 {
-    sr.cbSize = sizeof(sr);
-    ASSERT(sr.Position <= ABE_BOTTOM);
-    return RegSetKeyValueW(HKEY_CURRENT_USER, PLACEMENT_KEY, L"Settings", REG_BINARY, &sr, sizeof(sr)) == ERROR_SUCCESS;
+    Placement.cbSize = sizeof(Placement);
+    ASSERT(Placement.Position <= ABE_BOTTOM);
+    return RegSetKeyValueW(HKEY_CURRENT_USER, PLACEMENT_KEY, L"Settings", REG_BINARY, &Placement, sizeof(Placement)) == ERROR_SUCCESS;
 }

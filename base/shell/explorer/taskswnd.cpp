@@ -2091,7 +2091,7 @@ public:
 
     BOOL UseSmallTaskIcons()
     {
-        return g_TaskbarSettings.bSmallIcons && !IsModernTaskbar();
+        return g_TaskbarSettings.SmallButtons && !IsModernTaskbar();
     }
 
     INT PutTaskIcon(INT Index, HICON Icon)
@@ -3395,7 +3395,7 @@ public:
         m_HoverIndex = -1;
         TaskPreview_Hide();
 
-        m_IsGroupingEnabled = g_TaskbarSettings.bGroupButtons || IsModernTaskbar();
+        m_IsGroupingEnabled = g_TaskbarSettings.GroupButtons || IsModernTaskbar();
         UpdateTaskGroupLayout();
 
         m_TaskBar.UpdateTbButtonSpacing(m_Tray->IsHorizontal(), m_Theme != NULL);
@@ -4835,7 +4835,7 @@ public:
         if (!hwndRude && m_bTrayLoweredForRude)
         {
             m_bTrayLoweredForRude = FALSE;
-            if (g_TaskbarSettings.sr.AlwaysOnTop)
+            if (g_TaskbarSettings.Placement.StaysOnTop)
                 ::SendMessageW(hwndTray, TWM_SETZORDER, (WPARAM)HWND_TOPMOST, 0);
         }
 
@@ -4995,21 +4995,21 @@ public:
         BOOL bSettingsChanged = !newSettings;
         BOOL bWasGroupingEnabled = m_IsGroupingEnabled;
 
-        if (newSettings && newSettings->bGroupButtons != g_TaskbarSettings.bGroupButtons)
+        if (newSettings && newSettings->GroupButtons != g_TaskbarSettings.GroupButtons)
         {
             bSettingsChanged = TRUE;
-            g_TaskbarSettings.bGroupButtons = newSettings->bGroupButtons;
+            g_TaskbarSettings.GroupButtons = newSettings->GroupButtons;
         }
 
-        if (newSettings && newSettings->bSmallIcons != g_TaskbarSettings.bSmallIcons)
+        if (newSettings && newSettings->SmallButtons != g_TaskbarSettings.SmallButtons)
         {
             bSettingsChanged = TRUE;
-            g_TaskbarSettings.bSmallIcons = newSettings->bSmallIcons;
+            g_TaskbarSettings.SmallButtons = newSettings->SmallButtons;
         }
 
         if (bSettingsChanged && !DeferWhileAskingForIcon(uMsg, 0, 0))
         {
-            m_IsGroupingEnabled = g_TaskbarSettings.bGroupButtons || IsModernTaskbar();
+            m_IsGroupingEnabled = g_TaskbarSettings.GroupButtons || IsModernTaskbar();
             UpdateTaskGroupLayout();
             /* Refresh each task item view */
             RefreshWindowList();
@@ -5226,7 +5226,7 @@ public:
     {
         m_Tray = tray;
         m_bMaterial = ShellGetTaskbarMaterial(&m_crMaterial, &m_cyTaskRow);
-        m_IsGroupingEnabled = g_TaskbarSettings.bGroupButtons || IsModernTaskbar();
+        m_IsGroupingEnabled = g_TaskbarSettings.GroupButtons || IsModernTaskbar();
         Create(hWndParent, 0, szRunningApps, WS_CHILD | WS_VISIBLE | WS_CLIPSIBLINGS | WS_CLIPCHILDREN | WS_TABSTOP);
         if (!m_hWnd)
             return E_FAIL;

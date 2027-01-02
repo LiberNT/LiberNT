@@ -1,448 +1,168 @@
 /*
- * PROJECT:     ReactOS Kernel
- * LICENSE:     MIT (https://spdx.org/licenses/MIT)
- * PURPOSE:     NTFS filesystem driver
- * COPYRIGHT:   Copyright 2024 Carl Bialorucki <carl.bialorucki@reactos.org>
- *              Copyright 2024 Justin Miller <justin.miller@reactos.org>
+ * PROJECT:     LiberNT NTFS File System Driver
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     Requests served without an IRP, and the stream locks the cache and memory managers take
+ * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
 #include "ntfspch.h"
 
-/* FUNCTIONS ****************************************************************/
-
-/*
- * The cache manager acquires the file only to keep its size stable while it
- * flushes or reads ahead; the resulting paging I/O serializes separately on
- * PagingIoResource, so shared access is what these callbacks need.
- */
+static
 BOOLEAN
-NTAPI
-NtfsAcqLazyWrite(PVOID Context,
-                 BOOLEAN Wait)
+NtfsShareStream(_In_ PERESOURCE Stream,
+                _In_ BOOLEAN Wait)
 {
-    PFileContextBlock FileCB = (PFileContextBlock)Context;
+    BOOLEAN Held;
 
+    ASSERT(Stream != NULL);
     FsRtlEnterFileSystem();
-    if (!ExAcquireResourceSharedLite(NtfsGetMainResource(FileCB), Wait))
-    {
+    Held = ExAcquireResourceSharedLite(Stream, Wait);
+    if (!Held)
         FsRtlExitFileSystem();
-        return FALSE;
-    }
-
-    /* Mark the recursive writes that follow as cache-manager initiated. */
-    IoSetTopLevelIrp((PIRP)FSRTL_CACHE_TOP_LEVEL_IRP);
-    return TRUE;
+    ASSERT(Held || !Wait);
+    return Held;
 }
 
+static
 VOID
-NTAPI
-NtfsRelLazyWrite(PVOID Context)
+NtfsLeaveStream(_In_ PERESOURCE Stream)
 {
-    PFileContextBlock FileCB = (PFileContextBlock)Context;
-
-    IoSetTopLevelIrp(NULL);
-    ExReleaseResourceLite(NtfsGetMainResource(FileCB));
+    ExReleaseResourceLite(Stream);
     FsRtlExitFileSystem();
 }
 
+/*
+ * The cache manager only needs the size of the stream to stand still. The paging
+ * I/O it starts takes PagingIoResource by itself, so shared access is enough.
+ */
 BOOLEAN
 NTAPI
 NtfsAcqReadAhead(PVOID Context,
                  BOOLEAN Wait)
 {
-    PFileContextBlock FileCB = (PFileContextBlock)Context;
-
-    FsRtlEnterFileSystem();
-    if (!ExAcquireResourceSharedLite(NtfsGetMainResource(FileCB), Wait))
-    {
-        FsRtlExitFileSystem();
-        return FALSE;
-    }
-
-    return TRUE;
+    return NtfsShareStream(NtfsGetMainResource((PFileContextBlock)Context), Wait);
 }
 
 VOID
 NTAPI
 NtfsRelReadAhead(PVOID Context)
 {
-    PFileContextBlock FileCB = (PFileContextBlock)Context;
-
-    ExReleaseResourceLite(NtfsGetMainResource(FileCB));
-    FsRtlExitFileSystem();
+    NtfsLeaveStream(NtfsGetMainResource((PFileContextBlock)Context));
 }
 
 BOOLEAN
 NTAPI
-NtfsFastIoCheckIfPossible(
-    _In_ PFILE_OBJECT FileObject,
-    _In_ PLARGE_INTEGER FileOffset,
-    _In_ ULONG Length,
-    _In_ BOOLEAN Wait,
-    _In_ ULONG LockKey,
-    _In_ BOOLEAN CheckForReadOperation,
-    _Out_ PIO_STATUS_BLOCK IoStatus,
-    _In_ PDEVICE_OBJECT DeviceObject)
+NtfsAcqLazyWrite(PVOID Context,
+                 BOOLEAN Wait)
 {
-    /* Deny FastIo */
-    UNREFERENCED_PARAMETER(FileObject);
-    UNREFERENCED_PARAMETER(FileOffset);
-    UNREFERENCED_PARAMETER(Length);
-    UNREFERENCED_PARAMETER(Wait);
-    UNREFERENCED_PARAMETER(LockKey);
-    UNREFERENCED_PARAMETER(CheckForReadOperation);
-    UNREFERENCED_PARAMETER(IoStatus);
-    UNREFERENCED_PARAMETER(DeviceObject);
-    return FALSE;
+    BOOLEAN Held = NtfsShareStream(NtfsGetMainResource((PFileContextBlock)Context), Wait);
+
+    /* The writes that follow on this thread belong to the cache manager */
+    if (Held)
+        IoSetTopLevelIrp((PIRP)FSRTL_CACHE_TOP_LEVEL_IRP);
+    return Held;
+}
+
+VOID
+NTAPI
+NtfsRelLazyWrite(PVOID Context)
+{
+    IoSetTopLevelIrp(NULL);
+    NtfsLeaveStream(NtfsGetMainResource((PFileContextBlock)Context));
+}
+
+static
+VOID
+NTAPI
+NtfsLockForSection(_In_ PFILE_OBJECT FileObject)
+{
+    PFileContextBlock FileCB = NtfsGetFileContext(FileObject);
+
+    if (!FileCB)
+        return;
+    FsRtlEnterFileSystem();
+    ExAcquireResourceExclusiveLite(NtfsGetMainResource(FileCB), TRUE);
+}
+
+static
+VOID
+NTAPI
+NtfsUnlockForSection(_In_ PFILE_OBJECT FileObject)
+{
+    PFileContextBlock FileCB = NtfsGetFileContext(FileObject);
+
+    if (FileCB)
+        NtfsLeaveStream(NtfsGetMainResource(FileCB));
+}
+
+static
+BOOLEAN
+NtfsStreamTakesFastRead(_In_ PVolumeContextBlock VolCB,
+                        _In_ PStreamContextBlock StreamCB)
+{
+    return !ReadBooleanAcquire(&VolCB->Dismounted) &&
+           !FsRtlAreThereCurrentFileLocks(&StreamCB->FileLock) &&
+           FsRtlOplockIsFastIoPossible(&StreamCB->Oplock);
 }
 
 BOOLEAN
 NTAPI
-NtfsFastIoRead(
-    _In_ PFILE_OBJECT FileObject,
-    _In_ PLARGE_INTEGER FileOffset,
-    _In_ ULONG Length,
-    _In_ BOOLEAN Wait,
-    _In_ ULONG LockKey,
-    _Out_ PVOID Buffer,
-    _Out_ PIO_STATUS_BLOCK IoStatus,
-    _In_ PDEVICE_OBJECT DeviceObject)
+NtfsFastIoRead(_In_ PFILE_OBJECT FileObject,
+               _In_ PLARGE_INTEGER FileOffset,
+               _In_ ULONG Length,
+               _In_ BOOLEAN Wait,
+               _In_ ULONG LockKey,
+               _Out_ PVOID Buffer,
+               _Out_ PIO_STATUS_BLOCK IoStatus,
+               _In_ PDEVICE_OBJECT DeviceObject)
 {
     PVolumeContextBlock VolCB = (PVolumeContextBlock)DeviceObject->DeviceExtension;
     PFileContextBlock FileCB = NtfsGetFileContext(FileObject);
-    PERESOURCE Resource;
+    PStreamContextBlock StreamCB = FileCB ? FileCB->StreamCB : NULL;
+    BOOLEAN Served = FALSE;
     NTSTATUS Status;
-    BOOLEAN Result;
 
-    if (!FileCB || FileCB->IsVolumeOpen || !FileCB->FileRec || !FileCB->StreamCB ||
-        FileObject->FsContext != FileCB->StreamCB || ReadBooleanAcquire(&VolCB->Dismounted))
-    {
+    if (!StreamCB || FileObject->FsContext != StreamCB || !FileCB->FileRec || FileCB->IsVolumeOpen)
         return FALSE;
-    }
-
-    Resource = NtfsGetMainResource(FileCB);
-    FsRtlEnterFileSystem();
-    if (!ExAcquireResourceSharedLite(Resource, Wait))
-    {
-        FsRtlExitFileSystem();
+    if (ReadBooleanAcquire(&VolCB->Dismounted) || !NtfsShareStream(&StreamCB->MainResource, Wait))
         return FALSE;
-    }
-    if (ReadBooleanAcquire(&VolCB->Dismounted) ||
-        FsRtlAreThereCurrentFileLocks(&FileCB->StreamCB->FileLock) ||
-        !FsRtlOplockIsFastIoPossible(&FileCB->StreamCB->Oplock))
+
+    /* Whatever was true before the wait for the stream has to be asked again */
+    if (NtfsStreamTakesFastRead(VolCB, StreamCB))
     {
-        ExReleaseResourceLite(Resource);
-        FsRtlExitFileSystem();
-        return FALSE;
+        Status = NtfsFileRecordCheckDurableState(FileCB->FileRec);
+        if (NT_SUCCESS(Status))
+        {
+            Served = FsRtlCopyRead(FileObject, FileOffset, Length, Wait, LockKey, Buffer, IoStatus, DeviceObject);
+        }
+        else
+        {
+            IoStatus->Status = Status;
+            IoStatus->Information = 0;
+            Served = TRUE;
+        }
     }
-    Status = NtfsFileRecordCheckDurableState(FileCB->FileRec);
-    if (!NT_SUCCESS(Status))
-    {
-        IoStatus->Status = Status;
-        IoStatus->Information = 0;
-        ExReleaseResourceLite(Resource);
-        FsRtlExitFileSystem();
-        return TRUE;
-    }
-    Result = FsRtlCopyRead(FileObject, FileOffset, Length, Wait, LockKey, Buffer, IoStatus, DeviceObject);
-    ExReleaseResourceLite(Resource);
-    FsRtlExitFileSystem();
-    return Result;
+
+    NtfsLeaveStream(&StreamCB->MainResource);
+    return Served;
 }
 
+static
 BOOLEAN
 NTAPI
-NtfsFastIoWrite(
-    _In_ PFILE_OBJECT FileObject,
-    _In_ PLARGE_INTEGER FileOffset,
-    _In_ ULONG Length,
-    _In_ BOOLEAN Wait,
-    _In_ ULONG LockKey,
-    _In_ PVOID Buffer,
-    _Out_ PIO_STATUS_BLOCK IoStatus,
-    _In_ PDEVICE_OBJECT DeviceObject)
-{
-    DBG_UNREFERENCED_PARAMETER(FileObject);
-    DBG_UNREFERENCED_PARAMETER(FileOffset);
-    DBG_UNREFERENCED_PARAMETER(Length);
-    DBG_UNREFERENCED_PARAMETER(Wait);
-    DBG_UNREFERENCED_PARAMETER(LockKey);
-    DBG_UNREFERENCED_PARAMETER(Buffer);
-    DBG_UNREFERENCED_PARAMETER(IoStatus);
-    DBG_UNREFERENCED_PARAMETER(DeviceObject);
-    return FALSE;
-}
-
-BOOLEAN
-NTAPI
-NtfsFastIoQueryBasicInfo(
-    _In_ PFILE_OBJECT FileObject,
-    _In_ BOOLEAN Wait,
-    _Out_ PFILE_BASIC_INFORMATION Buffer,
-    _Out_ PIO_STATUS_BLOCK IoStatus,
-    _In_ PDEVICE_OBJECT DeviceObject)
-{
-    DBG_UNREFERENCED_PARAMETER(FileObject);
-    DBG_UNREFERENCED_PARAMETER(Wait);
-    DBG_UNREFERENCED_PARAMETER(Buffer);
-    DBG_UNREFERENCED_PARAMETER(IoStatus);
-    DBG_UNREFERENCED_PARAMETER(DeviceObject);
-    return FALSE;
-}
-
-BOOLEAN
-NTAPI
-NtfsFastIoQueryStandardInfo(
-    _In_ PFILE_OBJECT FileObject,
-    _In_ BOOLEAN Wait,
-    _Out_ PFILE_STANDARD_INFORMATION Buffer,
-    _Out_ PIO_STATUS_BLOCK IoStatus,
-    _In_ PDEVICE_OBJECT DeviceObject)
-{
-    DBG_UNREFERENCED_PARAMETER(FileObject);
-    DBG_UNREFERENCED_PARAMETER(Wait);
-    DBG_UNREFERENCED_PARAMETER(Buffer);
-    DBG_UNREFERENCED_PARAMETER(IoStatus);
-    DBG_UNREFERENCED_PARAMETER(DeviceObject);
-    return FALSE;
-}
-
-BOOLEAN
-NTAPI
-NtfsFastIoQueryNetworkOpenInfo(
-    _In_ PFILE_OBJECT FileObject,
-    _In_ BOOLEAN Wait,
-    _Out_ PFILE_NETWORK_OPEN_INFORMATION Buffer,
-    _Out_ PIO_STATUS_BLOCK IoStatus,
-    _In_ PDEVICE_OBJECT DeviceObject)
-{
-    DBG_UNREFERENCED_PARAMETER(FileObject);
-    DBG_UNREFERENCED_PARAMETER(Wait);
-    DBG_UNREFERENCED_PARAMETER(Buffer);
-    DBG_UNREFERENCED_PARAMETER(IoStatus);
-    DBG_UNREFERENCED_PARAMETER(DeviceObject);
-    return FALSE;
-}
-
-BOOLEAN
-NTAPI
-NtfsFastIoQueryDirectory(
-    _In_ PFILE_OBJECT FileObject,
-    _In_ BOOLEAN Wait,
-    _In_ PVOID Buffer,
-    _In_ ULONG Length,
-    _In_ FILE_INFORMATION_CLASS FileInformationClass,
-    _In_ BOOLEAN ReturnSingleEntry,
-    _In_opt_ PUNICODE_STRING FileName,
-    _In_ BOOLEAN RestartScan,
-    _Out_ PIO_STATUS_BLOCK IoStatus,
-    _In_ PDEVICE_OBJECT DeviceObject)
-{
-    DBG_UNREFERENCED_PARAMETER(FileObject);
-    DBG_UNREFERENCED_PARAMETER(Wait);
-    DBG_UNREFERENCED_PARAMETER(Buffer);
-    DBG_UNREFERENCED_PARAMETER(Length);
-    DBG_UNREFERENCED_PARAMETER(FileInformationClass);
-    DBG_UNREFERENCED_PARAMETER(ReturnSingleEntry);
-    DBG_UNREFERENCED_PARAMETER(FileName);
-    DBG_UNREFERENCED_PARAMETER(RestartScan);
-    DBG_UNREFERENCED_PARAMETER(IoStatus);
-    DBG_UNREFERENCED_PARAMETER(DeviceObject);
-    return FALSE;
-}
-
-BOOLEAN
-NTAPI
-NtfsFastIoAcquireFile(
-    _In_ PFILE_OBJECT FileObject)
-{
-    DBG_UNREFERENCED_PARAMETER(FileObject);
-    return FALSE;
-}
-
-BOOLEAN
-NTAPI
-NtfsFastIoReleaseFile(
-    _In_ PFILE_OBJECT FileObject)
-{
-    DBG_UNREFERENCED_PARAMETER(FileObject);
-    return FALSE;
-}
-
-BOOLEAN
-NTAPI
-NtfsFastIoDetachDevice(
-    _In_ PDEVICE_OBJECT SourceDevice,
-    _In_ PDEVICE_OBJECT TargetDevice)
-{
-    DBG_UNREFERENCED_PARAMETER(SourceDevice);
-    DBG_UNREFERENCED_PARAMETER(TargetDevice);
-    return FALSE;
-}
-
-BOOLEAN
-NTAPI
-NtfsFastIoQueryOpen(
-    _In_ PIRP Irp,
-    _Out_ PFILE_NETWORK_OPEN_INFORMATION NetworkInformation,
-    _In_ PDEVICE_OBJECT DeviceObject)
+NtfsFastIoQueryOpen(_Inout_ PIRP Irp,
+                    _Out_ PFILE_NETWORK_OPEN_INFORMATION NetworkInformation,
+                    _In_ PDEVICE_OBJECT DeviceObject)
 {
     return NtfsQueryOpen(DeviceObject, Irp, NetworkInformation);
 }
 
-BOOLEAN
-NTAPI
-NtfsFastIoPrepareMdlWrite(
-    _In_ PFILE_OBJECT FileObject,
-    _In_ PLARGE_INTEGER FileOffset,
-    _In_ ULONG Length,
-    _In_ ULONG LockKey,
-    _Out_ PMDL *MdlChain,
-    _Out_ PIO_STATUS_BLOCK IoStatus,
-    _In_ PDEVICE_OBJECT DeviceObject)
+/* A request without a routine here is sent as an IRP */
+FAST_IO_DISPATCH FastIoDispatch =
 {
-    DBG_UNREFERENCED_PARAMETER(FileObject);
-    DBG_UNREFERENCED_PARAMETER(FileOffset);
-    DBG_UNREFERENCED_PARAMETER(Length);
-    DBG_UNREFERENCED_PARAMETER(LockKey);
-    DBG_UNREFERENCED_PARAMETER(MdlChain);
-    DBG_UNREFERENCED_PARAMETER(IoStatus);
-    DBG_UNREFERENCED_PARAMETER(DeviceObject);
-    return FALSE;
-}
-
-BOOLEAN
-NTAPI
-NtfsFastIoMdlWriteComplete(
-    _In_ PFILE_OBJECT FileObject,
-    _In_ PLARGE_INTEGER FileOffset,
-    _In_ PMDL MdlChain,
-    _In_ PDEVICE_OBJECT DeviceObject)
-{
-    DBG_UNREFERENCED_PARAMETER(FileObject);
-    DBG_UNREFERENCED_PARAMETER(FileOffset);
-    DBG_UNREFERENCED_PARAMETER(MdlChain);
-    DBG_UNREFERENCED_PARAMETER(DeviceObject);
-    return FALSE;
-}
-
-BOOLEAN
-NTAPI
-NtfsFastIoReadCompressed(
-    _In_ PFILE_OBJECT FileObject,
-    _In_ PLARGE_INTEGER FileOffset,
-    _In_ ULONG Length,
-    _In_ ULONG LockKey,
-    _Out_ PVOID Buffer,
-    _Out_ PMDL *MdlChain,
-    _Out_ PIO_STATUS_BLOCK IoStatus,
-    _In_ PDEVICE_OBJECT DeviceObject)
-{
-    DBG_UNREFERENCED_PARAMETER(FileObject);
-    DBG_UNREFERENCED_PARAMETER(FileOffset);
-    DBG_UNREFERENCED_PARAMETER(Length);
-    DBG_UNREFERENCED_PARAMETER(LockKey);
-    DBG_UNREFERENCED_PARAMETER(Buffer);
-    DBG_UNREFERENCED_PARAMETER(MdlChain);
-    DBG_UNREFERENCED_PARAMETER(IoStatus);
-    DBG_UNREFERENCED_PARAMETER(DeviceObject);
-    return FALSE;
-}
-
-BOOLEAN
-NTAPI
-NtfsFastIoWriteCompressed(
-    _In_ PFILE_OBJECT FileObject,
-    _In_ PLARGE_INTEGER FileOffset,
-    _In_ ULONG Length,
-    _In_ ULONG LockKey,
-    _In_ PVOID Buffer,
-    _Out_ PMDL *MdlChain,
-    _Out_ PIO_STATUS_BLOCK IoStatus,
-    _In_ PDEVICE_OBJECT DeviceObject)
-{
-    DBG_UNREFERENCED_PARAMETER(FileObject);
-    DBG_UNREFERENCED_PARAMETER(FileOffset);
-    DBG_UNREFERENCED_PARAMETER(Length);
-    DBG_UNREFERENCED_PARAMETER(LockKey);
-    DBG_UNREFERENCED_PARAMETER(Buffer);
-    DBG_UNREFERENCED_PARAMETER(MdlChain);
-    DBG_UNREFERENCED_PARAMETER(IoStatus);
-    DBG_UNREFERENCED_PARAMETER(DeviceObject);
-    return FALSE;
-}
-
-BOOLEAN
-NTAPI
-NtfsFastIoMdlRead(
-    _In_ PFILE_OBJECT FileObject,
-    _In_ PLARGE_INTEGER FileOffset,
-    _In_ ULONG Length,
-    _In_ ULONG LockKey,
-    _Out_ PMDL *MdlChain,
-    _Out_ PIO_STATUS_BLOCK IoStatus,
-    _In_ PDEVICE_OBJECT DeviceObject)
-{
-    DBG_UNREFERENCED_PARAMETER(FileObject);
-    DBG_UNREFERENCED_PARAMETER(FileOffset);
-    DBG_UNREFERENCED_PARAMETER(Length);
-    DBG_UNREFERENCED_PARAMETER(LockKey);
-    DBG_UNREFERENCED_PARAMETER(MdlChain);
-    DBG_UNREFERENCED_PARAMETER(IoStatus);
-    DBG_UNREFERENCED_PARAMETER(DeviceObject);
-    return FALSE;
-}
-
-BOOLEAN
-NTAPI
-NtfsFastIoMdlReadComplete(
-    _In_ PFILE_OBJECT FileObject,
-    _In_ PMDL MdlChain,
-    _In_ PDEVICE_OBJECT DeviceObject)
-{
-    DBG_UNREFERENCED_PARAMETER(FileObject);
-    DBG_UNREFERENCED_PARAMETER(MdlChain);
-    DBG_UNREFERENCED_PARAMETER(DeviceObject);
-    return FALSE;
-}
-
-BOOLEAN
-NTAPI
-NtfsFastIoAcquireFileForNtCreateSection(
-    _In_ PFILE_OBJECT FileObject)
-{
-    PFileContextBlock FileCB;
-
-    if (!FileObject)
-        return FALSE;
-
-    FileCB = NtfsGetFileContext(FileObject);
-    if (!FileCB)
-        return FALSE;
-
-    // Acquire the main resource exclusively
-    KeEnterCriticalRegion();
-    return ExAcquireResourceExclusiveLite(NtfsGetMainResource(FileCB), TRUE);
-}
-
-BOOLEAN
-NTAPI
-NtfsFastIoReleaseFileForNtCreateSection(
-    _In_ PFILE_OBJECT FileObject)
-{
-    PFileContextBlock FileCB;
-
-    if (!FileObject)
-        return FALSE;
-
-    FileCB = NtfsGetFileContext(FileObject);
-    if (!FileCB)
-        return FALSE;
-
-    // Release the main resource
-    ExReleaseResourceLite(NtfsGetMainResource(FileCB));
-    KeLeaveCriticalRegion();
-    return TRUE;
-}
-
-/* EOF */
+    .SizeOfFastIoDispatch = sizeof(FAST_IO_DISPATCH),
+    .FastIoRead = NtfsFastIoRead,
+    .AcquireFileForNtCreateSection = NtfsLockForSection,
+    .ReleaseFileForNtCreateSection = NtfsUnlockForSection,
+    .FastIoQueryOpen = NtfsFastIoQueryOpen,
+};

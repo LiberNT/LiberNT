@@ -1,7 +1,7 @@
 /*
  * PROJECT:     LiberNT Kernel
  * LICENSE:     GPL-3.0-or-later (https://spdx.org/licenses/GPL-3.0-or-later)
- * PURPOSE:     What the screen shows while the system comes up and goes down
+ * PURPOSE:     What the screen shows while the system comes up
  * COPYRIGHT:   Copyright 2026 Ahmed ARIF <arif.ing@outlook.com>
  */
 
@@ -10,11 +10,6 @@
 #include "logo.h"
 #define NDEBUG
 #include <debug.h>
-
-/* PRIVATE DATA ***************************************************************/
-
-static const CHAR InbvShutdownText[] =
-    "\r\nIt is now safe to turn off your computer.\r\n";
 
 /* PRIVATE FUNCTIONS **********************************************************/
 
@@ -66,24 +61,6 @@ InbvDrawResourceCentered(
     return TRUE;
 }
 
-/* Draws a bitmap resource with its top left corner where the caller says */
-static
-BOOLEAN
-InbvDrawResourceAt(
-    _In_ ULONG ResourceNumber,
-    _In_ ULONG Left,
-    _In_ ULONG Top)
-{
-    PUCHAR Bitmap = InbvGetResourceAddress(ResourceNumber);
-    ULONG Width;
-    ULONG Height;
-
-    if (!InbvBitmapExtent(Bitmap, &Width, &Height)) return FALSE;
-
-    InbvBitBlt(Bitmap, Left, Top);
-    return TRUE;
-}
-
 /* Takes the display, clears it and gives back what size it turned out to be */
 static
 BOOLEAN
@@ -115,7 +92,7 @@ InbvClaimScreen(
 CODE_SEG("INIT")
 VOID
 NTAPI
-DisplayBootBitmap(VOID)
+InbvShowBootLogo(VOID)
 {
     VID_DISPLAY_INFO DisplayInfo;
 
@@ -145,58 +122,10 @@ DisplayBootBitmap(VOID)
 CODE_SEG("INIT")
 VOID
 NTAPI
-FinalizeBootLogo(VOID)
+InbvBootLogoDone(VOID)
 {
     /* The logo stays up, turning, until a display driver takes the screen */
     InbvGopLogoComplete();
-}
-
-VOID
-NTAPI
-DisplayShutdownBitmap(VOID)
-{
-    VID_DISPLAY_INFO DisplayInfo;
-
-    InbvGopLogoStop();
-
-    if (!InbvClaimScreen(&DisplayInfo)) return;
-
-    InbvEnableDisplayString(FALSE);
-
-    if (DisplayInfo.Width == SCREEN_WIDTH && DisplayInfo.Height == SCREEN_HEIGHT)
-    {
-        InbvDrawResourceAt(IDB_LOGO_DEFAULT,
-                           VID_SHUTDOWN_LOGO_LEFT,
-                           VID_SHUTDOWN_LOGO_TOP);
-        InbvDrawResourceAt(IDB_SHUTDOWN_MSG,
-                           VID_SHUTDOWN_MSG_LEFT,
-                           VID_SHUTDOWN_MSG_TOP);
-        return;
-    }
-
-    InbvDrawResourceCentered(IDB_LOGO_DEFAULT,
-                             DisplayInfo.Width / 2,
-                             DisplayInfo.Height / 3);
-    InbvDrawResourceCentered(IDB_SHUTDOWN_MSG,
-                             DisplayInfo.Width / 2,
-                             DisplayInfo.Height - DisplayInfo.Height / 4);
-}
-
-VOID
-NTAPI
-DisplayShutdownText(VOID)
-{
-    VID_DISPLAY_INFO DisplayInfo;
-
-    InbvGopLogoStop();
-
-    if (!InbvClaimScreen(&DisplayInfo)) return;
-
-    InbvSetTextColor(BV_COLOR_WHITE);
-    InbvSetScrollRegion(0, 0, DisplayInfo.Width - 1, DisplayInfo.Height - 1);
-    InbvInstallDisplayStringFilter(NULL);
-    InbvEnableDisplayString(TRUE);
-    InbvDisplayString(InbvShutdownText);
 }
 
 /* EOF */

@@ -2840,13 +2840,15 @@ PiQueueDeviceActionEx(
         return;
     }
 
-    ObReferenceObject(DeviceObject);
-
-    Request->DeviceObject = DeviceObject;
-    Request->Action = Action;
-    Request->CompletionEvent = CompletionEvent;
-    Request->CompletionStatus = CompletionStatus;
+    /* Who waits for the action, and where its answers go */
     Request->RemoveData = RemoveData;
+    Request->CompletionStatus = CompletionStatus;
+    Request->CompletionEvent = CompletionEvent;
+
+    /* The request keeps the device until the action is done */
+    Request->Action = Action;
+    Request->DeviceObject = DeviceObject;
+    ObReferenceObject(Request->DeviceObject);
 
     PiInsertDeviceAction(Request);
 }

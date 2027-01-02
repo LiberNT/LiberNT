@@ -195,19 +195,8 @@ KeInitThread(
     InitializeListHead(&Thread->MutantListHead);
 
     /* The APC environments: the thread's own one, and the one it attaches to */
-    InitializeListHead(&Thread->ApcState.ApcListHead[KernelMode]);
-    InitializeListHead(&Thread->ApcState.ApcListHead[UserMode]);
-    Thread->ApcState.Process = Process;
-    Thread->ApcState.KernelApcInProgress = FALSE;
-    Thread->ApcState.KernelApcPending = FALSE;
-    Thread->ApcState.UserApcPending = FALSE;
-
-    InitializeListHead(&Thread->SavedApcState.ApcListHead[KernelMode]);
-    InitializeListHead(&Thread->SavedApcState.ApcListHead[UserMode]);
-    Thread->SavedApcState.Process = NULL;
-    Thread->SavedApcState.KernelApcInProgress = FALSE;
-    Thread->SavedApcState.KernelApcPending = FALSE;
-    Thread->SavedApcState.UserApcPending = FALSE;
+    KiEmptyApcState(&Thread->ApcState, Process);
+    KiEmptyApcState(&Thread->SavedApcState, NULL);
 
     Thread->ApcStatePointer[OriginalApcEnvironment] = &Thread->ApcState;
     Thread->ApcStatePointer[AttachedApcEnvironment] = &Thread->SavedApcState;
