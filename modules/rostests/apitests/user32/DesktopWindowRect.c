@@ -36,37 +36,50 @@ TestDesktop(PCSTR When)
     ok(Point.x == 10 && Point.y == 20, "%s: MapWindowPoints gives (%ld,%ld)\n", When, Point.x, Point.y);
 }
 
+static VOID
+MoveSecondMonitor(PCWSTR Name, LONG x, LONG y, PCSTR When)
+{
+    DEVMODEW Mode = { 0 };
+    LONG Result;
+
+    Mode.dmSize = sizeof(Mode);
+    Mode.dmFields = DM_POSITION;
+    Mode.dmPosition.x = x;
+    Mode.dmPosition.y = y;
+    Result = ChangeDisplaySettingsExW(Name, &Mode, NULL, 0, NULL);
+    ok(Result == DISP_CHANGE_SUCCESSFUL, "%s: moving the second monitor returned %ld\n", When, Result);
+    ZeroMemory(&Mode, sizeof(Mode));
+    Mode.dmSize = sizeof(Mode);
+    ok(EnumDisplaySettingsW(Name, ENUM_CURRENT_SETTINGS, &Mode), "%s: the second monitor has no mode\n", When);
+    ok(Mode.dmPosition.x == x && Mode.dmPosition.y == y, "%s: the second monitor is at (%ld,%ld)\n", When, Mode.dmPosition.x,
+       Mode.dmPosition.y);
+    ok(GetSystemMetrics(SM_XVIRTUALSCREEN) == min(x, 0), "%s: the desktop starts at %d\n", When, GetSystemMetrics(SM_XVIRTUALSCREEN));
+    TestDesktop(When);
+}
+
 START_TEST(DesktopWindowRect)
 {
     DISPLAY_DEVICEW Device = { sizeof(Device) };
-    DEVMODEW Mode = { 0 }, Left;
-    LONG Result;
+    DEVMODEW Start = { 0 };
     DWORD i;
 
     SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
     TestDesktop("as it is");
 
-    Mode.dmSize = sizeof(Mode);
+    Start.dmSize = sizeof(Start);
     for (i = 0; EnumDisplayDevicesW(NULL, i, &Device, 0); i++)
     {
         if ((Device.StateFlags & DISPLAY_DEVICE_ATTACHED_TO_DESKTOP) && !(Device.StateFlags & DISPLAY_DEVICE_PRIMARY_DEVICE))
             break;
         Device.cb = sizeof(Device);
     }
-    if (GetSystemMetrics(SM_CMONITORS) != 2 || !EnumDisplaySettingsW(Device.DeviceName, ENUM_CURRENT_SETTINGS, &Mode))
+    if (GetSystemMetrics(SM_CMONITORS) != 2 || !EnumDisplaySettingsW(Device.DeviceName, ENUM_CURRENT_SETTINGS, &Start))
     {
         skip("the desktop does not have two monitors\n");
         return;
     }
-    Left = Mode;
-    Left.dmFields = Mode.dmFields = DM_POSITION;
-    Left.dmPosition.x = -(LONG)Mode.dmPelsWidth;
-    Left.dmPosition.y = 0;
-    Result = ChangeDisplaySettingsExW(Device.DeviceName, &Left, NULL, 0, NULL);
-    ok(Result == DISP_CHANGE_SUCCESSFUL, "moving the second monitor to the left returned %ld\n", Result);
-    ok(GetSystemMetrics(SM_XVIRTUALSCREEN) == Left.dmPosition.x, "the desktop starts at %d\n", GetSystemMetrics(SM_XVIRTUALSCREEN));
-    TestDesktop("second monitor on the left");
-    Result = ChangeDisplaySettingsExW(Device.DeviceName, &Mode, NULL, 0, NULL);
-    ok(Result == DISP_CHANGE_SUCCESSFUL, "moving the second monitor back returned %ld\n", Result);
-    TestDesktop("moved back");
+    trace("the second monitor starts at (%ld,%ld)\n", Start.dmPosition.x, Start.dmPosition.y);
+    MoveSecondMonitor(Device.DeviceName, GetSystemMetrics(SM_CXSCREEN), 0, "second monitor on the right");
+    MoveSecondMonitor(Device.DeviceName, -(LONG)Start.dmPelsWidth, 0, "second monitor on the left");
+    MoveSecondMonitor(Device.DeviceName, Start.dmPosition.x, Start.dmPosition.y, "moved back");
 }
