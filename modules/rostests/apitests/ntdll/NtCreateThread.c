@@ -38,6 +38,19 @@ IsQemuTcg(VOID)
     __cpuid(CpuInfo, 0x40000000);
     return memcmp(&CpuInfo[1], "TCGTCGTCGTCG", 12) == 0;
 }
+
+static
+BOOLEAN
+StoresX87Selectors(VOID)
+{
+    INT CpuInfo[4];
+
+    __cpuid(CpuInfo, 0);
+    if (CpuInfo[0] < 7)
+        return TRUE;
+    __cpuidex(CpuInfo, 7, 0);
+    return !(CpuInfo[1] & (1 << 13));
+}
 #endif
 
 static
@@ -164,7 +177,8 @@ START_TEST(NtCreateThread)
                             &InitialTeb,
                             FALSE);
 
-    ok_hex(Status, STATUS_ACCESS_VIOLATION);
+    ok(Status == STATUS_ACCESS_VIOLATION, "The call with an invalid context returned 0x%08lx, expected 0x%08lx\n",
+       Status, STATUS_ACCESS_VIOLATION);
 
 #if !defined(_M_IX86) && !defined(_M_AMD64)
     skip("No thread startup thunk for this architecture\n");
@@ -193,7 +207,9 @@ START_TEST(NtCreateThread)
                             &Context,
                             &InitialTeb,
                             TRUE);
-    ok_eq_hex(Status, STATUS_SUCCESS);
+    ok(Status == STATUS_SUCCESS, "The call that starts the thread returned 0x%08lx\n", Status);
+    if (!NT_SUCCESS(Status))
+        return;
 
     NtResumeThread(ThreadHandle, NULL);
     WaitForSingleObject(ThreadHandle, INFINITE);
@@ -308,13 +324,15 @@ START_TEST(NtCreateThread)
     }
     else
     {
+        ULONG SelectorMask = StoresX87Selectors() ? 0xFFFFFFFF : 0xFFFF0000;
+
         ok_eq_hex(TestThreadStartupContext.FloatSave.ControlWord, IsWow64 ? 0x27F : 0xFFFF0A6A);
         ok_eq_hex(TestThreadStartupContext.FloatSave.StatusWord, IsWow64 ? 0 : 0xFFFF2A2A);
         ok_eq_hex(TestThreadStartupContext.FloatSave.TagWord, IsWow64 ? 0x0000FFFF : 0xFFFF0000);
         ok_eq_hex(TestThreadStartupContext.FloatSave.ErrorOffset, IsWow64 ? 0 : 0xAAAAAAAA);
-        ok_eq_hex(TestThreadStartupContext.FloatSave.ErrorSelector, IsWow64 ? 0 : 0x02AAAAAA);
+        ok_eq_hex(TestThreadStartupContext.FloatSave.ErrorSelector, IsWow64 ? 0 : 0x02AAAAAA & SelectorMask);
         ok_eq_hex(TestThreadStartupContext.FloatSave.DataOffset, IsWow64 ? 0 : 0xAAAAAAAA);
-        ok_eq_hex(TestThreadStartupContext.FloatSave.DataSelector, IsWow64 ? 0 : 0xFFFFAAAA);
+        ok_eq_hex(TestThreadStartupContext.FloatSave.DataSelector, IsWow64 ? 0 : 0xFFFFAAAA & SelectorMask);
     }
 
     /* Debug registers (reset to 0) */
@@ -344,7 +362,9 @@ START_TEST(NtCreateThread)
                             &Context,
                             &InitialTeb,
                             TRUE);
-    ok_eq_hex(Status, STATUS_SUCCESS);
+    ok(Status == STATUS_SUCCESS, "The call with EFlags 0 returned 0x%08lx\n", Status);
+    if (!NT_SUCCESS(Status))
+        return;
     NtResumeThread(ThreadHandle, NULL);
     WaitForSingleObject(ThreadHandle, INFINITE);
     CloseHandle(ThreadHandle);
