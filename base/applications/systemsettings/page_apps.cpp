@@ -68,6 +68,19 @@ struct InstalledApp
 
 static int SortOrder;
 
+static std::wstring
+UninstallCommand(HKEY key, LPCWSTR name)
+{
+    std::wstring command = KeyString(key, L"UninstallString");
+    WCHAR system[MAX_PATH];
+    GUID product;
+
+    if (command.empty() || !KeyDword(key, L"WindowsInstaller", 0) || FAILED(IIDFromString(name, &product)) ||
+        !GetSystemDirectoryW(system, _countof(system)))
+        return command;
+    return L"\"" + std::wstring(system) + L"\\msiexec.exe\" /qb /x " + name;
+}
+
 static bool
 ReadInstalledApp(HKEY key, LPCWSTR name, InstalledApp &app)
 {
@@ -83,7 +96,7 @@ ReadInstalledApp(HKEY key, LPCWSTR name, InstalledApp &app)
     app.Publisher = KeyString(key, L"Publisher");
     app.Version = KeyString(key, L"DisplayVersion");
     app.Icon = InstalledAppIcon(key, name);
-    app.Uninstall = KeyDword(key, L"NoRemove", 0) ? std::wstring() : KeyString(key, L"UninstallString");
+    app.Uninstall = KeyDword(key, L"NoRemove", 0) ? std::wstring() : UninstallCommand(key, name);
     app.Modify = KeyString(key, L"ModifyPath");
     if (KeyDword(key, L"NoModify", 0))
         app.Modify.clear();

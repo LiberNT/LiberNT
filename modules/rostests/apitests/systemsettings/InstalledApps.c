@@ -7,6 +7,10 @@
 
 #include <apitest.h>
 #include <windows.h>
+#include <commctrl.h>
+#include <msi.h>
+#include <msidefs.h>
+#include <msiquery.h>
 #include "resource.h"
 
 #define STAGE_TIMEOUT 5000
@@ -282,6 +286,288 @@ START_TEST(InstalledAppLink)
         RegDeleteTreeW(HKEY_CURRENT_USER, Path);
     }
     FreeLibrary(Module);
+}
+
+#define GUID_LENGTH 39
+
+static const PCWSTR PackageQueries[] =
+{
+    L"CREATE TABLE `Property` (`Property` CHAR(72) NOT NULL, `Value` CHAR(0) NOT NULL PRIMARY KEY `Property`)",
+    L"INSERT INTO `Property` (`Property`, `Value`) VALUES ('ProductName', 'Qzvproduct')",
+    L"INSERT INTO `Property` (`Property`, `Value`) VALUES ('ProductVersion', '1.0.0')",
+    L"INSERT INTO `Property` (`Property`, `Value`) VALUES ('ProductLanguage', '1033')",
+    L"INSERT INTO `Property` (`Property`, `Value`) VALUES ('Manufacturer', 'LiberNT')",
+    L"CREATE TABLE `Directory` (`Directory` CHAR(72) NOT NULL, `Directory_Parent` CHAR(72), `DefaultDir` CHAR(255) NOT NULL LOCALIZABLE PRIMARY KEY `Directory`)",
+    L"INSERT INTO `Directory` (`Directory`, `Directory_Parent`, `DefaultDir`) VALUES ('TARGETDIR', '', 'SourceDir')",
+    L"CREATE TABLE `Feature` (`Feature` CHAR(38) NOT NULL, `Feature_Parent` CHAR(38), `Title` CHAR(64), `Description` CHAR(255), `Display` SHORT, `Level` SHORT NOT NULL, `Directory_` CHAR(72), `Attributes` SHORT NOT NULL PRIMARY KEY `Feature`)",
+    L"INSERT INTO `Feature` (`Feature`, `Feature_Parent`, `Title`, `Description`, `Display`, `Level`, `Directory_`, `Attributes`) VALUES ('Main', '', '', '', 0, 1, 'TARGETDIR', 0)",
+    L"CREATE TABLE `Component` (`Component` CHAR(72) NOT NULL, `ComponentId` CHAR(38), `Directory_` CHAR(72) NOT NULL, `Attributes` SHORT NOT NULL, `Condition` CHAR(255), `KeyPath` CHAR(72) PRIMARY KEY `Component`)",
+    L"CREATE TABLE `FeatureComponents` (`Feature_` CHAR(38) NOT NULL, `Component_` CHAR(72) NOT NULL PRIMARY KEY `Feature_`, `Component_`)",
+    L"INSERT INTO `FeatureComponents` (`Feature_`, `Component_`) VALUES ('Main', 'Main')",
+    L"CREATE TABLE `InstallExecuteSequence` (`Action` CHAR(72) NOT NULL, `Condition` CHAR(255), `Sequence` SHORT PRIMARY KEY `Action`)",
+    L"INSERT INTO `InstallExecuteSequence` (`Action`, `Sequence`) VALUES ('CostInitialize', 800)",
+    L"INSERT INTO `InstallExecuteSequence` (`Action`, `Sequence`) VALUES ('CostFinalize', 1000)",
+    L"INSERT INTO `InstallExecuteSequence` (`Action`, `Sequence`) VALUES ('InstallValidate', 1400)",
+    L"INSERT INTO `InstallExecuteSequence` (`Action`, `Sequence`) VALUES ('InstallInitialize', 1500)",
+    L"INSERT INTO `InstallExecuteSequence` (`Action`, `Sequence`) VALUES ('ProcessComponents', 1600)",
+    L"INSERT INTO `InstallExecuteSequence` (`Action`, `Sequence`) VALUES ('UnpublishFeatures', 1800)",
+    L"INSERT INTO `InstallExecuteSequence` (`Action`, `Sequence`) VALUES ('RegisterProduct', 6100)",
+    L"INSERT INTO `InstallExecuteSequence` (`Action`, `Sequence`) VALUES ('PublishFeatures', 6300)",
+    L"INSERT INTO `InstallExecuteSequence` (`Action`, `Sequence`) VALUES ('PublishProduct', 6400)",
+    L"INSERT INTO `InstallExecuteSequence` (`Action`, `Sequence`) VALUES ('InstallFinalize', 6600)"
+};
+
+static BOOL
+NewCode(WCHAR Code[GUID_LENGTH])
+{
+    GUID Guid;
+
+    return SUCCEEDED(CoCreateGuid(&Guid)) && StringFromGUID2(&Guid, Code, GUID_LENGTH);
+}
+
+static UINT
+RunQuery(MSIHANDLE Database, PCWSTR Query)
+{
+    MSIHANDLE View;
+    UINT Error = MsiDatabaseOpenViewW(Database, Query, &View);
+
+    if (!Error)
+    {
+        Error = MsiViewExecute(View, 0);
+        MsiCloseHandle(View);
+    }
+    return Error;
+}
+
+static BOOL
+CreatePackage(PCWSTR Path, PCWSTR Product)
+{
+    WCHAR Component[GUID_LENGTH], Revision[GUID_LENGTH], Query[256];
+    MSIHANDLE Database, Summary;
+    UINT Error, i;
+
+    if (!NewCode(Component) || !NewCode(Revision) || MsiOpenDatabaseW(Path, (LPCWSTR)MSIDBOPEN_CREATE, &Database) != ERROR_SUCCESS)
+        return FALSE;
+    for (i = 0, Error = ERROR_SUCCESS; i < _countof(PackageQueries) && !Error; i++)
+        Error = RunQuery(Database, PackageQueries[i]);
+    if (!Error)
+    {
+        wsprintfW(Query, L"INSERT INTO `Property` (`Property`, `Value`) VALUES ('ProductCode', '%s')", Product);
+        Error = RunQuery(Database, Query);
+    }
+    if (!Error)
+    {
+        wsprintfW(Query, L"INSERT INTO `Component` (`Component`, `ComponentId`, `Directory_`, `Attributes`, `Condition`, `KeyPath`) VALUES ('Main', '%s', 'TARGETDIR', 0, '', '')", Component);
+        Error = RunQuery(Database, Query);
+    }
+    if (!Error)
+        Error = MsiGetSummaryInformationW(Database, NULL, 4, &Summary);
+    if (!Error)
+    {
+        Error = MsiSummaryInfoSetPropertyW(Summary, PID_TEMPLATE, VT_LPSTR, 0, NULL, L"Intel;1033");
+        if (!Error)
+            Error = MsiSummaryInfoSetPropertyW(Summary, PID_REVNUMBER, VT_LPSTR, 0, NULL, Revision);
+        if (!Error)
+            Error = MsiSummaryInfoSetPropertyW(Summary, PID_PAGECOUNT, VT_I4, 200, NULL, NULL);
+        if (!Error)
+            Error = MsiSummaryInfoSetPropertyW(Summary, PID_WORDCOUNT, VT_I4, 2, NULL, NULL);
+        if (!Error)
+            Error = MsiSummaryInfoPersist(Summary);
+        MsiCloseHandle(Summary);
+    }
+    if (!Error)
+        Error = MsiDatabaseCommit(Database);
+    MsiCloseHandle(Database);
+    return !Error;
+}
+
+static HWND Confirmation;
+
+static void CALLBACK
+OnConfirmation(HWINEVENTHOOK Hook, DWORD Event, HWND Window, LONG Object, LONG Child, DWORD Thread, DWORD Time)
+{
+    WCHAR Class[16];
+
+    if (Object == OBJID_WINDOW && GetClassNameW(Window, Class, _countof(Class)) && !lstrcmpW(Class, L"#32770"))
+        Confirmation = Window;
+}
+
+static BOOL
+Confirm(HWND Window, PCWSTR Caption, const PROCESS_INFORMATION *Info)
+{
+    HWINEVENTHOOK Hook;
+    MSG Message;
+    DWORD Start = GetTickCount(), Elapsed;
+
+    Confirmation = NULL;
+    Hook = SetWinEventHook(EVENT_OBJECT_SHOW, EVENT_OBJECT_SHOW, NULL, OnConfirmation, Info->dwProcessId, 0, WINEVENT_OUTOFCONTEXT);
+    ok(Hook != NULL, "SetWinEventHook failed\n");
+    PostMessageW(FindWindowExW(Window, NULL, L"Button", Caption), BM_CLICK, 0, 0);
+    while (Hook && !Confirmation && (Elapsed = GetTickCount() - Start) < STAGE_TIMEOUT &&
+           MsgWaitForMultipleObjectsEx(1, &Info->hProcess, STAGE_TIMEOUT - Elapsed, QS_ALLINPUT, MWMO_INPUTAVAILABLE) == WAIT_OBJECT_0 + 1)
+    {
+        if (PeekMessageW(&Message, NULL, 0, 0, PM_REMOVE))
+            DispatchMessageW(&Message);
+    }
+    UnhookWinEvent(Hook);
+    return Confirmation && PostMessageW(Confirmation, TDM_CLICK_BUTTON, IDOK, 0);
+}
+
+static void
+PressUninstall(HWND Window, PCWSTR Caption, const PROCESS_INFORMATION *Info)
+{
+    JOBOBJECT_ASSOCIATE_COMPLETION_PORT Association;
+    LPOVERLAPPED Process;
+    ULONG_PTR Key;
+    DWORD Event, Started = 0;
+    BOOL Ended = FALSE;
+    HANDLE Job;
+
+    ok_int(CountButtons(Window, Caption), 1);
+    Job = CreateJobObjectW(NULL, NULL);
+    Association.CompletionKey = NULL;
+    Association.CompletionPort = CreateIoCompletionPort(INVALID_HANDLE_VALUE, NULL, 0, 1);
+    ok(SetInformationJobObject(Job, JobObjectAssociateCompletionPortInformation, &Association, sizeof(Association)) &&
+       AssignProcessToJobObject(Job, Info->hProcess), "Cannot follow the processes of Settings: %lu\n", GetLastError());
+    if (Confirm(Window, Caption, Info))
+    {
+        while (!Ended && GetQueuedCompletionStatus(Association.CompletionPort, &Event, &Key, &Process, 3 * STAGE_TIMEOUT))
+        {
+            if (Event == JOB_OBJECT_MSG_NEW_PROCESS && !Started && PtrToUlong(Process) != Info->dwProcessId)
+                Started = PtrToUlong(Process);
+            else if ((Event == JOB_OBJECT_MSG_EXIT_PROCESS || Event == JOB_OBJECT_MSG_ABNORMAL_EXIT_PROCESS) && Started)
+                Ended = PtrToUlong(Process) == Started;
+        }
+        ok(Ended, "The uninstall command %s\n", Started ? "did not end" : "did not start");
+    }
+    else
+    {
+        ok(0, "Settings did not ask for a confirmation\n");
+    }
+    CloseHandle(Association.CompletionPort);
+    CloseHandle(Job);
+}
+
+static BOOL
+CreateOwnDirectory(PWSTR Directory)
+{
+    WCHAR Temp[MAX_PATH];
+    DWORD Length = GetTempPathW(_countof(Temp), Temp);
+
+    return Length && Length < _countof(Temp) && GetTempFileNameW(Temp, L"qzv", 0, Directory) &&
+           DeleteFileW(Directory) && CreateDirectoryW(Directory, NULL);
+}
+
+static void
+UninstallProduct(PCWSTR Program, PCWSTR Caption, PCWSTR Package, PCWSTR Product)
+{
+    PROCESS_INFORMATION Info = { 0 };
+    WCHAR Link[80];
+    HWND Window = NULL;
+    UINT Error;
+
+    Error = MsiInstallProductW(Package, L"");
+    ok_int(Error, ERROR_SUCCESS);
+    if (Error)
+        return;
+    wsprintfW(Link, L"ms-settings:appsfeatures-app?%%7B%.36s%%7D", Product + 1);
+    if (OpenPage(Program, Link, &Info, &Window))
+        PressUninstall(Window, Caption, &Info);
+    ClosePage(&Info, Window);
+    ok_int(MsiQueryProductStateW(Product), INSTALLSTATE_UNKNOWN);
+    if (MsiQueryProductStateW(Product) != INSTALLSTATE_UNKNOWN)
+        ok_int(MsiConfigureProductW(Product, 0, INSTALLSTATE_ABSENT), ERROR_SUCCESS);
+}
+
+static void
+RunRegisteredCommand(PCWSTR Program, PCWSTR Caption, PCWSTR Mark, HKEY Parent, PCWSTR Name, PCWSTR Link, DWORD WindowsInstaller)
+{
+    static const WCHAR DisplayName[] = L"Qzvcommand";
+    WCHAR Command[MAX_PATH + 32];
+    PROCESS_INFORMATION Info = { 0 };
+    HWND Window = NULL;
+    DWORD Disposition;
+    HKEY App;
+    LONG Error;
+
+    Error = RegCreateKeyExW(Parent, Name, 0, NULL, 0, KEY_WRITE, NULL, &App, &Disposition);
+    ok_long(Error, ERROR_SUCCESS);
+    if (Error)
+        return;
+    ok_long(Disposition, REG_CREATED_NEW_KEY);
+    if (Disposition != REG_CREATED_NEW_KEY)
+    {
+        RegCloseKey(App);
+        return;
+    }
+    wsprintfW(Command, L"cmd.exe /c md \"%s\"", Mark);
+    ok_long(RegSetValueExW(App, L"DisplayName", 0, REG_SZ, (const BYTE *)DisplayName, sizeof(DisplayName)), ERROR_SUCCESS);
+    ok_long(RegSetValueExW(App, L"UninstallString", 0, REG_SZ, (const BYTE *)Command, (lstrlenW(Command) + 1) * sizeof(WCHAR)), ERROR_SUCCESS);
+    ok_long(RegSetValueExW(App, L"WindowsInstaller", 0, REG_DWORD, (const BYTE *)&WindowsInstaller, sizeof(WindowsInstaller)), ERROR_SUCCESS);
+    RegCloseKey(App);
+    if (OpenPage(Program, Link, &Info, &Window))
+        PressUninstall(Window, Caption, &Info);
+    ClosePage(&Info, Window);
+    ok(RemoveDirectoryW(Mark), "%ls: the registered command did not run\n", Name);
+    ok_long(RegDeleteKeyW(Parent, Name), ERROR_SUCCESS);
+}
+
+START_TEST(InstalledAppUninstall)
+{
+    WCHAR Program[MAX_PATH], Directory[MAX_PATH], Path[MAX_PATH + 16], Caption[80];
+    WCHAR Product[GUID_LENGTH], Code[GUID_LENGTH], Name[GUID_LENGTH + 8], Link[80];
+    INSTALLUILEVEL Level;
+    DWORD Disposition;
+    HMODULE Module;
+    BOOL Created;
+    HKEY Parent;
+    LONG Error;
+
+    GetWindowsDirectoryW(Program, _countof(Program));
+    lstrcatW(Program, L"\\ImmersiveControlPanel\\SystemSettings.exe");
+    Module = LoadLibraryExW(Program, NULL, LOAD_LIBRARY_AS_DATAFILE);
+    if (!Module || !LoadStringW(Module, IDS_UNINSTALL, Caption, _countof(Caption)) || FindWindowW(L"LiberNTSettingsWindow", NULL))
+    {
+        skip("Requires an available LiberNT Settings window\n");
+        if (Module)
+            FreeLibrary(Module);
+        return;
+    }
+    FreeLibrary(Module);
+    if (!NewCode(Product) || !NewCode(Code) || !CreateOwnDirectory(Directory))
+    {
+        ok(0, "Cannot create a private directory: %lu\n", GetLastError());
+        return;
+    }
+
+    wsprintfW(Path, L"%s\\product.msi", Directory);
+    Level = MsiSetInternalUI(INSTALLUILEVEL_NONE, NULL);
+    Created = CreatePackage(Path, Product);
+    ok(Created, "Cannot create the package\n");
+    if (Created)
+        UninstallProduct(Program, Caption, Path, Product);
+    MsiSetInternalUI(Level, NULL);
+    DeleteFileW(Path);
+    if (!Created)
+        goto cleanup;
+
+    Error = RegCreateKeyExW(HKEY_CURRENT_USER, UNINSTALL, 0, NULL, 0, KEY_READ | KEY_WRITE, NULL, &Parent, &Disposition);
+    ok_long(Error, ERROR_SUCCESS);
+    if (Error)
+        goto cleanup;
+    wsprintfW(Path, L"%s\\flag", Directory);
+    wsprintfW(Name, L"LiberNT%s", Code);
+    wsprintfW(Link, L"ms-settings:appsfeatures-app?LiberNT%%7B%.36s%%7D", Code + 1);
+    RunRegisteredCommand(Program, Caption, Path, Parent, Name, Link, 1);
+    wsprintfW(Path, L"%s\\code", Directory);
+    wsprintfW(Link, L"ms-settings:appsfeatures-app?%%7B%.36s%%7D", Code + 1);
+    RunRegisteredCommand(Program, Caption, Path, Parent, Code, Link, 0);
+    RegCloseKey(Parent);
+    if (Disposition == REG_CREATED_NEW_KEY)
+        RegDeleteKeyW(HKEY_CURRENT_USER, UNINSTALL);
+
+cleanup:
+    ok(RemoveDirectoryW(Directory), "Cannot remove %ls: %lu\n", Directory, GetLastError());
 }
 
 static HKEY TestRoot;
