@@ -100,13 +100,23 @@ DwmBackdropWindowBlends(const DWM_WIN *Window)
 }
 
 static inline BOOL
+DwmBackdropIsKeyMaterial(const DWM_WIN *Window)
+{
+    return Window->BackdropType == DWM_BACKDROP_TRANSIENT &&
+           Window->BackdropRegion == DWM_BACKDROP_REGION_WINDOW &&
+           Window->BackdropGlass == 0 && Window->BackdropOpacity < 255 &&
+           !(Window->BlurFlags & DWM_BLUR_DISABLE_FILTER) &&
+           !DwmBackdropWindowBlends(Window);
+}
+
+static inline BOOL
 DwmBackdropWindowExposesBackdrop(const DWM_WIN *Window)
 {
     if (Window == NULL || Window->cx <= 0 || Window->cy <= 0)
         return FALSE;
     if ((Window->LayerFlags & DWM_LWA_ALPHA) && Window->Alpha == 0)
         return FALSE;
-    return DwmBackdropWindowBlends(Window);
+    return DwmBackdropWindowBlends(Window) || DwmBackdropIsKeyMaterial(Window);
 }
 
 static inline void
@@ -169,7 +179,7 @@ DwmBackdropEvaluatePlan(const DWM_WIN *Window, ULONG ExplicitBlurRadius, DWM_BAC
                  DwmBackdropMaskWindow : DwmBackdropMaskNonClient;
 
     if (FilterDisabled ||
-        (Window->CaptionColor != DWM_COLOR_DEFAULT &&
+        (DWM_COLOR_IS_SET(Window->CaptionColor) &&
          Window->BackdropRegion == DWM_BACKDROP_REGION_NONCLIENT))
     {
         Plan->Policy = DwmBackdropPolicySolidFallback;

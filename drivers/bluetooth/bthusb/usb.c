@@ -54,6 +54,43 @@ BthUsbSubmitUrbSync(
     return Status;
 }
 
+NTSTATUS
+BthUsbControlTransfer(
+    _In_ PBTHUSB_DEVICE Dev,
+    _In_ UCHAR RequestType,
+    _In_ UCHAR Request,
+    _In_ USHORT Value,
+    _In_ USHORT Index,
+    _Inout_updates_bytes_(*Length) PVOID Buffer,
+    _Inout_ PULONG Length)
+{
+    PUSB_DEFAULT_PIPE_SETUP_PACKET Setup;
+    NTSTATUS Status;
+    ULONG Size = *Length;
+    URB Urb;
+
+    ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
+    ASSERT(Size <= MAXUSHORT);
+    RtlZeroMemory(&Urb, sizeof(Urb));
+    Urb.UrbHeader.Length = sizeof(struct _URB_CONTROL_TRANSFER);
+    Urb.UrbHeader.Function = URB_FUNCTION_CONTROL_TRANSFER;
+    Urb.UrbControlTransfer.TransferFlags = USBD_DEFAULT_PIPE_TRANSFER | USBD_SHORT_TRANSFER_OK;
+    Urb.UrbControlTransfer.TransferBuffer = Buffer;
+    Urb.UrbControlTransfer.TransferBufferLength = Size;
+    Setup = (PUSB_DEFAULT_PIPE_SETUP_PACKET)Urb.UrbControlTransfer.SetupPacket;
+    Setup->bmRequestType.B = RequestType;
+    Setup->bRequest = Request;
+    Setup->wValue.W = Value;
+    Setup->wIndex.W = Index;
+    Setup->wLength = (USHORT)Size;
+    if (Setup->bmRequestType.Dir == BMREQUEST_DEVICE_TO_HOST)
+        Urb.UrbControlTransfer.TransferFlags |= USBD_TRANSFER_DIRECTION_IN;
+    Status = BthUsbSubmitUrbSync(Dev, &Urb);
+    *Length = NT_SUCCESS(Status) ? Urb.UrbControlTransfer.TransferBufferLength : 0;
+    ASSERT(*Length <= Size);
+    return Status;
+}
+
 static
 NTSTATUS
 BthUsbGetDescriptor(

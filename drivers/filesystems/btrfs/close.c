@@ -9,20 +9,21 @@
 
 /* The last handle of a file whose deletion is pending takes its name away, and the file with its last name */
 static
-VOID
+BOOLEAN
 BtrfsDeleteOnCleanup(
     _In_ PBTRFS_FCB Fcb,
     _In_ PBTRFS_CCB Ccb,
     _In_ PFILE_OBJECT FileObject)
 {
     PBTRFS_VCB Vcb = Fcb->Vcb;
+    BOOLEAN DropData = (!Fcb->Directory && Fcb->InodeItem.LinkCount <= 1);
     LARGE_INTEGER Zero = { 0 };
     ULONG Sequence;
     NTSTATUS Status;
 
     ASSERT(Fcb->DeletePending && Fcb->OpenHandles == 0 && !Fcb->Removed);
 
-    if (!Fcb->Directory)
+    if (DropData)
     {
         ExAcquireResourceExclusiveLite(&Fcb->PagingIoResource, TRUE);
         Fcb->Header.FileSize.QuadPart = 0;
@@ -36,7 +37,7 @@ BtrfsDeleteOnCleanup(
     BtrfsAcquireTreeExclusive(Vcb);
     Sequence = Vcb->ChangeSequence;
     Status = BtrfsStartTransaction(Vcb);
-    if (NT_SUCCESS(Status)) Status = BtrfsLoadInode(Vcb, &Fcb->Root, Fcb->Inode, &Fcb->InodeItem);
+    if (NT_SUCCESS(Status)) Status = BtrfsLoadOpenInode(Fcb, &Fcb->InodeItem);
     if (NT_SUCCESS(Status) && Fcb->Directory && Fcb->InodeItem.Size != 0) Status = STATUS_DIRECTORY_NOT_EMPTY;
     if (NT_SUCCESS(Status))
         Status = BtrfsDeleteLink(Vcb, &Fcb->Root, Fcb->ParentInode, &Fcb->LinkName, Fcb->Inode, &Fcb->InodeItem);
@@ -47,13 +48,14 @@ BtrfsDeleteOnCleanup(
     if (!NT_SUCCESS(Status))
     {
         DPRINT1("Btrfs: inode %I64u of subvolume %I64u could not be deleted (%lx)\n", Fcb->Inode, Fcb->Root.Id, Status);
-        return;
+        return DropData;
     }
 
     Fcb->Removed = (Fcb->InodeItem.LinkCount == 0);
     if (Fcb->Removed) BtrfsReleaseAllReservations(Fcb);
     BtrfsNotifyChange(Vcb, &Ccb->FullName, Fcb->Directory ? FILE_NOTIFY_CHANGE_DIR_NAME : FILE_NOTIFY_CHANGE_FILE_NAME,
                       FILE_ACTION_REMOVED);
+    return DropData;
 }
 
 NTSTATUS
@@ -85,7 +87,7 @@ BtrfsDispatchCleanup(
     if (!Fcb->Directory && !Fcb->Volume) FsRtlFastUnlockAll(&Fcb->FileLock, FileObject, IoGetRequestorProcess(Irp), NULL);
 
     if (Ccb->DeleteOnClose && !Fcb->Volume && !Fcb->Removed && !Vcb->Dismounted)
-        BtrfsMarkDeletePending(Fcb, Ccb, FileObject, TRUE);
+        BtrfsMarkDeletePending(Fcb, Ccb, FileObject, TRUE, Ccb->IgnoreReadOnlyOnClose);
 
     IoRemoveShareAccess(FileObject, &Fcb->ShareAccess);
 
@@ -97,13 +99,13 @@ BtrfsDispatchCleanup(
     }
 
     ASSERT(Fcb->OpenHandles > 0 && Vcb->OpenHandles > 0);
+    if (!Fcb->Volume) RemoveEntryList(&Ccb->OpenEntry);
     Fcb->OpenHandles--;
     Vcb->OpenHandles--;
 
     if (Fcb->OpenHandles == 0 && Fcb->DeletePending && !Fcb->Removed && !Vcb->Dismounted)
     {
-        BtrfsDeleteOnCleanup(Fcb, Ccb, FileObject);
-        Uninitialized = !Fcb->Directory;
+        Uninitialized = BtrfsDeleteOnCleanup(Fcb, Ccb, FileObject);
     }
 
     ExReleaseResourceLite(&Fcb->MainResource);
@@ -135,7 +137,7 @@ BtrfsDispatchClose(
     {
         ASSERT(Ccb->Signature == BTRFS_CCB_SIGNATURE);
         if (Ccb->SearchPattern.Buffer != NULL) ExFreePoolWithTag(Ccb->SearchPattern.Buffer, TAG_BTRFS);
-        if (Ccb->AllocatedName != NULL) ExFreePoolWithTag(Ccb->AllocatedName, TAG_BTRFS);
+        BtrfsReleaseRenameName(Ccb->AllocatedName);
         Ccb->Signature = 0;
         ExFreePoolWithTag(Ccb, TAG_BTRFS);
         FileObject->FsContext2 = NULL;

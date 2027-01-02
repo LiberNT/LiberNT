@@ -228,10 +228,33 @@ NTSTATUS WINAPI wow64_NtCreateLowBoxToken( UINT *args )
     ULONG handle_count = get_ulong( &args );
     ULONG *handles32 = get_ptr( &args );
 
-    FIXME( "%p %p %lx %p %p %lu %p %lu %p: stub\n", handle_ptr, token, access, attr32, sid, count, capabilities32, handle_count, handles32 );
+    struct object_attr64 attr;
+    SID_AND_ATTRIBUTES *capabilities = NULL;
+    HANDLE *handles = NULL, handle = 0;
+    NTSTATUS status;
+    ULONG i;
 
     *handle_ptr = 0;
-    return STATUS_SUCCESS;
+    if (count && capabilities32)
+    {
+        capabilities = Wow64AllocateTemp( (SIZE_T)count * sizeof(*capabilities) );
+        for (i = 0; i < count; i++)
+        {
+            capabilities[i].Sid = ULongToPtr( capabilities32[i].Sid );
+            capabilities[i].Attributes = capabilities32[i].Attributes;
+            /* Windows 11 reads the SIDs here, so one that cannot be read fails before the token is looked at */
+            RtlLengthSid( capabilities[i].Sid );
+        }
+    }
+    if (handle_count && handles32)
+    {
+        handles = Wow64AllocateTemp( (SIZE_T)handle_count * sizeof(*handles) );
+        for (i = 0; i < handle_count; i++) handles[i] = LongToHandle( handles32[i] );
+    }
+
+    status = NtCreateLowBoxToken( &handle, token, access, objattr_32to64( &attr, attr32 ), sid, count, capabilities, handle_count, handles );
+    put_handle( handle_ptr, handle );
+    return status;
 }
 
 
@@ -446,6 +469,34 @@ typedef struct
 
 C_ASSERT( sizeof(TOKEN_GROUPS_AND_PRIVILEGES32) == 44 );
 
+typedef struct
+{
+    ULONG SidCount;
+    ULONG SidAttr;
+    ULONG Hash[SID_HASH_SIZE];
+} SID_AND_ATTRIBUTES_HASH32;
+
+C_ASSERT( sizeof(SID_AND_ATTRIBUTES_HASH32) == 136 );
+
+typedef struct
+{
+    ULONG SidHash;
+    ULONG RestrictedSidHash;
+    ULONG Privileges;
+    LUID AuthenticationId;
+    TOKEN_TYPE TokenType;
+    SECURITY_IMPERSONATION_LEVEL ImpersonationLevel;
+    TOKEN_MANDATORY_POLICY MandatoryPolicy;
+    ULONG Flags;
+    ULONG AppContainerNumber;
+    ULONG PackageSid;
+    ULONG CapabilitiesHash;
+    ULONG TrustLevelSid;
+    ULONG SecurityAttributes;
+} TOKEN_ACCESS_INFORMATION32;
+
+C_ASSERT( sizeof(TOKEN_ACCESS_INFORMATION32) == 56 );
+
 static ULONG sid_and_attributes_length32( const SID_AND_ATTRIBUTES *attrs, ULONG count )
 {
     ULONG i, size = count * sizeof(SID_AND_ATTRIBUTES32);
@@ -468,6 +519,75 @@ static void put_sid_and_attributes32( SID_AND_ATTRIBUTES32 *attrs32, const SID_A
         sid32 += (sid_len + 3) & ~3;
     }
 }
+
+static ULONG sid_hash_length32( const SID_AND_ATTRIBUTES_HASH *hash )
+{
+    return sizeof(SID_AND_ATTRIBUTES_HASH32) + sid_and_attributes_length32( hash->SidAttr, hash->SidCount );
+}
+
+static char *put_sid_hash32( char *ptr, const SID_AND_ATTRIBUTES_HASH *hash )
+{
+    SID_AND_ATTRIBUTES_HASH32 *hash32 = (SID_AND_ATTRIBUTES_HASH32 *)ptr;
+    ULONG i;
+
+    hash32->SidCount = hash->SidCount;
+    hash32->SidAttr = PtrToUlong( hash32 + 1 );
+    for (i = 0; i < SID_HASH_SIZE; i++) hash32->Hash[i] = (ULONG)hash->Hash[i];
+    put_sid_and_attributes32( (SID_AND_ATTRIBUTES32 *)(hash32 + 1), hash->SidAttr, hash->SidCount );
+    return ptr + sid_hash_length32( hash );
+}
+
+static char *put_sid32( char *ptr, SID *sid, ULONG *sid32 )
+{
+    ULONG sid_len = sid ? RtlLengthSid( sid ) : 0;
+
+    *sid32 = sid ? PtrToUlong( ptr ) : 0;
+    memcpy( ptr, sid, sid_len );
+    return ptr + sid_len;
+}
+
+static NTSTATUS query_token_access_information32( HANDLE handle, TOKEN_ACCESS_INFORMATION32 *access32, ULONG len, ULONG *retlen )
+{
+    TOKEN_ACCESS_INFORMATION *access;
+    ULONG size, privs_len;
+    NTSTATUS status;
+    char *ptr;
+
+    status = NtQueryInformationToken( handle, TokenAccessInformation, NULL, 0, &size );
+    if (status != STATUS_BUFFER_TOO_SMALL) return status;
+    access = Wow64AllocateTemp( size );
+    status = NtQueryInformationToken( handle, TokenAccessInformation, access, size, &size );
+    if (status) return status;
+
+    privs_len = offsetof( TOKEN_PRIVILEGES, Privileges[access->Privileges->PrivilegeCount] );
+    size = sizeof(*access32) + sid_hash_length32( access->SidHash ) + sid_hash_length32( access->RestrictedSidHash ) +
+           sid_hash_length32( access->CapabilitiesHash ) + privs_len;
+    if (access->PackageSid) size += RtlLengthSid( access->PackageSid );
+    if (access->TrustLevelSid) size += RtlLengthSid( access->TrustLevelSid );
+    *retlen = size;
+    if (len < size) return STATUS_BUFFER_TOO_SMALL;
+
+    access32->AuthenticationId = access->AuthenticationId;
+    access32->TokenType = access->TokenType;
+    access32->ImpersonationLevel = access->ImpersonationLevel;
+    access32->MandatoryPolicy = access->MandatoryPolicy;
+    access32->Flags = access->Flags;
+    access32->AppContainerNumber = access->AppContainerNumber;
+
+    /* Windows 11 leaves SecurityAttributes as the caller had it */
+    ptr = (char *)(access32 + 1);
+    access32->SidHash = PtrToUlong( ptr );
+    ptr = put_sid_hash32( ptr, access->SidHash );
+    access32->RestrictedSidHash = PtrToUlong( ptr );
+    ptr = put_sid_hash32( ptr, access->RestrictedSidHash );
+    ptr = put_sid32( ptr, access->PackageSid, &access32->PackageSid );
+    ptr = put_sid32( ptr, access->TrustLevelSid, &access32->TrustLevelSid );
+    access32->CapabilitiesHash = PtrToUlong( ptr );
+    ptr = put_sid_hash32( ptr, access->CapabilitiesHash );
+    access32->Privileges = PtrToUlong( ptr );
+    memcpy( ptr, access->Privileges, privs_len );
+    return STATUS_SUCCESS;
+}
 #endif
 
 /**********************************************************************
@@ -488,7 +608,9 @@ NTSTATUS WINAPI wow64_NtQueryInformationToken( UINT *args )
     {
     case TokenPrivileges: /* TOKEN_PRIVILEGES */
     case TokenImpersonationLevel:  /* SECURITY_IMPERSONATION_LEVEL */
+#ifndef __LIBERNT__
     case TokenStatistics:  /* TOKEN_STATISTICS */
+#endif
     case TokenType: /* TOKEN_TYPE */
     case TokenElevationType:  /* TOKEN_ELEVATION_TYPE */
     case TokenElevation: /* TOKEN_ELEVATION */
@@ -500,11 +622,52 @@ NTSTATUS WINAPI wow64_NtQueryInformationToken( UINT *args )
     case TokenSource:  /* TOKEN_SOURCE */
     case TokenSandBoxInert:  /* ULONG */
     case TokenOrigin:  /* TOKEN_ORIGIN */
+    case TokenAuditPolicy:  /* TOKEN_AUDIT_POLICY */
+    case TokenHasRestrictions:  /* BOOLEAN */
+    case TokenVirtualizationAllowed:  /* ULONG */
+    case TokenMandatoryPolicy:  /* TOKEN_MANDATORY_POLICY */
+    case TokenAppContainerNumber:  /* ULONG */
+    case TokenPrivateNameSpace:  /* ULONG */
+    case TokenIsSandboxed:  /* ULONG */
+    case TokenIsAppSilo:  /* ULONG */
 #endif
         /* nothing to map */
         return NtQueryInformationToken( handle, class, info, len, retlen );
 
 #ifdef __LIBERNT__
+    case TokenStatistics:  /* TOKEN_STATISTICS */
+    {
+        TOKEN_STATISTICS stats;
+
+        status = NtQueryInformationToken( handle, class, &stats, sizeof(stats), &ret_size );
+        if (status) return status;
+        if (len >= sizeof(stats)) memcpy( info, &stats, sizeof(stats) );
+        else status = STATUS_BUFFER_TOO_SMALL;
+        if (retlen) *retlen = sizeof(stats);
+        return status;
+    }
+
+    case TokenUserClaimAttributes:  /* CLAIM_SECURITY_ATTRIBUTES_INFORMATION */
+    case TokenDeviceClaimAttributes:  /* CLAIM_SECURITY_ATTRIBUTES_INFORMATION */
+    case TokenSingletonAttributes:  /* CLAIM_SECURITY_ATTRIBUTES_INFORMATION */
+    {
+        CLAIM_SECURITY_ATTRIBUTES_INFORMATION claims;
+
+        /* TODO: convert the claims once the kernel keeps any; without them Windows 11 answers with the 64-bit header */
+        if (!retlen) return STATUS_ACCESS_VIOLATION;
+        status = NtQueryInformationToken( handle, class, &claims, sizeof(claims), &ret_size );
+        if (status) return status;
+        *retlen = sizeof(claims);
+        if (len < sizeof(claims)) return STATUS_BUFFER_TOO_SMALL;
+        memset( info, 0, len );
+        memcpy( info, &claims, sizeof(claims) );
+        return STATUS_SUCCESS;
+    }
+
+    case TokenAccessInformation:  /* TOKEN_ACCESS_INFORMATION */
+        if (!retlen) return STATUS_ACCESS_VIOLATION;
+        return query_token_access_information32( handle, info, len, retlen );
+
     case TokenGroupsAndPrivileges:  /* TOKEN_GROUPS_AND_PRIVILEGES */
     {
         TOKEN_GROUPS_AND_PRIVILEGES32 *gap32 = info;
@@ -513,13 +676,18 @@ NTSTATUS WINAPI wow64_NtQueryInformationToken( UINT *args )
 
         status = NtQueryInformationToken( handle, class, NULL, 0, &ret_size );
         if (status != STATUS_BUFFER_TOO_SMALL) return status;
+        /* Windows 11 asks for the room of the 64-bit answer */
+        if ((!info && len) || len < ret_size)
+        {
+            if (retlen) *retlen = ret_size;
+            return !info && len ? STATUS_INVALID_PARAMETER : STATUS_BUFFER_TOO_SMALL;
+        }
         gap = Wow64AllocateTemp( ret_size );
         status = NtQueryInformationToken( handle, class, gap, ret_size, &ret_size );
         if (status) return status;
         sids_len = sid_and_attributes_length32( gap->Sids, gap->SidCount );
         restricted_len = sid_and_attributes_length32( gap->RestrictedSids, gap->RestrictedSidCount );
-        ret_size = sizeof(*gap32) + sids_len + restricted_len + gap->PrivilegeLength;
-        if (len >= ret_size)
+        if (len >= sizeof(*gap32) + sids_len + restricted_len + gap->PrivilegeLength)
         {
             char *ptr = (char *)(gap32 + 1);
 
@@ -539,8 +707,9 @@ NTSTATUS WINAPI wow64_NtQueryInformationToken( UINT *args )
             memcpy( ptr, gap->Privileges, gap->PrivilegeLength );
             gap32->AuthenticationId = gap->AuthenticationId;
         }
-        else status = STATUS_BUFFER_TOO_SMALL;
-        if (retlen) *retlen = ret_size;
+        else return STATUS_BUFFER_TOO_SMALL;
+        /* Windows 11 counts each privilege as one byte here */
+        if (retlen) *retlen = sizeof(*gap32) + sids_len + restricted_len + gap->PrivilegeCount;
         return status;
     }
 #endif
@@ -548,7 +717,7 @@ NTSTATUS WINAPI wow64_NtQueryInformationToken( UINT *args )
     case TokenUser:  /* TOKEN_USER + SID */
     case TokenIntegrityLevel:  /* TOKEN_MANDATORY_LABEL + SID */
     {
-        ULONG_PTR buffer[(sizeof(TOKEN_USER) + SECURITY_MAX_SID_SIZE) / sizeof(ULONG_PTR)];
+        ULONG_PTR buffer[(sizeof(TOKEN_USER) + SECURITY_MAX_SID_SIZE + sizeof(ULONG_PTR) - 1) / sizeof(ULONG_PTR)];
         TOKEN_USER *user = (TOKEN_USER *)buffer;
         TOKEN_USER32 *user32 = info;
         SID *sid;
@@ -571,8 +740,11 @@ NTSTATUS WINAPI wow64_NtQueryInformationToken( UINT *args )
     case TokenOwner:  /* TOKEN_OWNER + SID  */
     case TokenPrimaryGroup:  /* TOKEN_PRIMARY_GROUP + SID */
     case TokenAppContainerSid:  /* TOKEN_APPCONTAINER_INFORMATION + SID */
+#ifdef __LIBERNT__
+    case TokenProcessTrustLevel:  /* PSID + SID */
+#endif
     {
-        ULONG_PTR buffer[(sizeof(TOKEN_OWNER) + SECURITY_MAX_SID_SIZE) / sizeof(ULONG_PTR)];
+        ULONG_PTR buffer[(sizeof(TOKEN_OWNER) + SECURITY_MAX_SID_SIZE + sizeof(ULONG_PTR) - 1) / sizeof(ULONG_PTR)];
         TOKEN_OWNER *owner = (TOKEN_OWNER *)buffer;
         TOKEN_OWNER32 *owner32 = info;
         SID *sid;
@@ -595,12 +767,17 @@ NTSTATUS WINAPI wow64_NtQueryInformationToken( UINT *args )
     case TokenLogonSid:   /* TOKEN_GROUPS */
 #ifdef __LIBERNT__
     case TokenRestrictedSids:  /* TOKEN_GROUPS */
+    case TokenCapabilities:  /* TOKEN_GROUPS */
+    case TokenDeviceGroups:  /* TOKEN_GROUPS */
 #endif
     {
         TOKEN_GROUPS32 *groups32 = info;
         TOKEN_GROUPS *groups;
         ULONG i, group_len, group32_len;
 
+#ifdef __LIBERNT__
+        if (!retlen) return STATUS_ACCESS_VIOLATION;
+#endif
         status = NtQueryInformationToken( handle, class, NULL, 0, &ret_size );
         if (status != STATUS_BUFFER_TOO_SMALL) return status;
         groups = Wow64AllocateTemp( ret_size );
@@ -608,8 +785,9 @@ NTSTATUS WINAPI wow64_NtQueryInformationToken( UINT *args )
         if (status) return status;
         group_len = offsetof( TOKEN_GROUPS, Groups[groups->GroupCount] );
         group32_len = offsetof( TOKEN_GROUPS32, Groups[groups->GroupCount] );
-        sid_len = ret_size - group_len;
+        sid_len = groups->GroupCount ? ret_size - group_len : 0;
         ret_size = group32_len + sid_len;
+        if (retlen) *retlen = ret_size;
         if (len >= ret_size)
         {
             SID *sid = (SID *)((char *)groups + group_len);
@@ -624,7 +802,6 @@ NTSTATUS WINAPI wow64_NtQueryInformationToken( UINT *args )
             }
         }
         else status = STATUS_BUFFER_TOO_SMALL;
-        if (retlen) *retlen = ret_size;
         return status;
     }
 
@@ -634,7 +811,9 @@ NTSTATUS WINAPI wow64_NtQueryInformationToken( UINT *args )
         TOKEN_DEFAULT_DACL32 *dacl32 = info;
         TOKEN_DEFAULT_DACL *dacl = Wow64AllocateTemp( size );
 
+        ret_size = 0;
         status = NtQueryInformationToken( handle, class, dacl, size, &ret_size );
+        if (status && !ret_size) return status;
         if (!status)
         {
             dacl32->DefaultDacl = dacl->DefaultDacl ? PtrToUlong( dacl32 + 1 ) : 0;
@@ -648,6 +827,10 @@ NTSTATUS WINAPI wow64_NtQueryInformationToken( UINT *args )
     {
         TOKEN_LINKED_TOKEN link;
 
+#ifdef __LIBERNT__
+        if (len != sizeof(ULONG)) status = NtQueryInformationToken( handle, class, NULL, 0, &ret_size );
+        else
+#endif
         status = NtQueryInformationToken( handle, class, &link, sizeof(link), &ret_size );
         if (!status) *(ULONG *)info = HandleToLong( link.LinkedToken );
         if (retlen) *retlen = sizeof(ULONG);
@@ -661,6 +844,7 @@ NTSTATUS WINAPI wow64_NtQueryInformationToken( UINT *args )
         TOKEN_BNO_ISOLATION_INFORMATION *bno;
         ULONG str_len;
 
+        if (!retlen) return STATUS_ACCESS_VIOLATION;
         status = NtQueryInformationToken( handle, class, NULL, 0, &ret_size );
         if (status != STATUS_BUFFER_TOO_SMALL) return status;
         bno = Wow64AllocateTemp( ret_size );
@@ -678,6 +862,11 @@ NTSTATUS WINAPI wow64_NtQueryInformationToken( UINT *args )
         if (retlen) *retlen = ret_size;
         return status;
     }
+
+    case TokenSecurityAttributes:
+        status = query_token_security_attributes32( handle, NULL, 0, info, len, retlen );
+        if (!status) memset( (char *)info + *retlen, 0, len - *retlen );
+        return status;
 #endif
 
     default:
@@ -740,6 +929,8 @@ NTSTATUS WINAPI wow64_NtSetInformationToken( UINT *args )
     case TokenMandatoryPolicy:  /* TOKEN_MANDATORY_POLICY */
     case TokenSessionReference:  /* ULONG */
     case TokenAuditPolicy:  /* TOKEN_AUDIT_POLICY */
+    case TokenPrivateNameSpace:  /* ULONG */
+    case TokenChildProcessFlags:  /* ULONG */
 #endif
         return NtSetInformationToken( handle, class, ptr, len );
 
@@ -752,7 +943,19 @@ NTSTATUS WINAPI wow64_NtSetInformationToken( UINT *args )
 
             return NtSetInformationToken( handle, class, &sid, sizeof(sid) );
         }
-        return NtSetInformationToken( handle, class, ptr, len );
+        return STATUS_INFO_LENGTH_MISMATCH;
+
+    case TokenLinkedToken:  /* TOKEN_LINKED_TOKEN */
+        if (len >= sizeof(ULONG))
+        {
+            TOKEN_LINKED_TOKEN link = { LongToHandle( *(LONG *)ptr ) };
+
+            return NtSetInformationToken( handle, class, &link, sizeof(link) );
+        }
+        return STATUS_INFO_LENGTH_MISMATCH;
+
+    case TokenSecurityAttributes:
+        return set_token_security_attributes32( handle, ptr, len );
 #endif
 
     case TokenDefaultDacl:   /* TOKEN_DEFAULT_DACL */

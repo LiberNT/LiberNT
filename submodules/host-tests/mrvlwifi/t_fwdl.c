@@ -4,40 +4,9 @@
  * PURPOSE:     The Marvell firmware download against a model of the 88W8797 SDIO function 1 register interface
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
-#include <stdio.h>
-#include <stdlib.h>
-#include <string.h>
 
-#define VOID void
-#define _In_
-#define _Out_
-#define _Inout_
-#define _In_reads_bytes_(x)
-#define _Inout_updates_bytes_(x)
-#define FALSE 0
-#define TRUE 1
-#define NT_SUCCESS(s) ((NTSTATUS)(s) >= 0)
-#define STATUS_SUCCESS ((NTSTATUS)0)
-#define STATUS_INVALID_PARAMETER ((NTSTATUS)0xC000000D)
-#define STATUS_IO_TIMEOUT ((NTSTATUS)0xC00000B5)
-#define STATUS_DEVICE_DATA_ERROR ((NTSTATUS)0xC000009C)
-#define STATUS_UNSUCCESSFUL ((NTSTATUS)0xC0000001)
-#define RtlCopyMemory memcpy
-#define RtlZeroMemory(d, n) memset((d), 0, (n))
-typedef unsigned char UCHAR, *PUCHAR;
-typedef unsigned short USHORT, *PUSHORT;
-typedef unsigned int ULONG, *PULONG;
-typedef int NTSTATUS;
-typedef int BOOLEAN, *PBOOLEAN;
-typedef void *PVOID;
-
-static int Failures;
-static int Checks;
-#define CHECK(c) do { Checks++; if (!(c)) { Failures++; printf("FAIL line %d: %s\n", __LINE__, #c); } } while (0)
-#define ASSERT(c) CHECK(c)
-
-#include "fwdl.h"
-#include "mrvlwifi_fwdl_code.h"
+#include "drivers/network/dd/mrvlwifi/fwdl.c"
+#include <hostrt.h>
 
 #define MODEL_MAX_ASKS 64
 #define MODEL_IMAGE_MAX 20000
@@ -206,86 +175,85 @@ int main(void)
 
     Setup(5000, Even, 4);
     S = MrvlFwDownload(&Regs, &Ops, NULL, Card.Port, Image, 5000, Scratch, &Already);
-    CHECK(S == STATUS_SUCCESS);
-    CHECK(!Already);
-    CHECK(ContentMatches(5000));
-    CHECK(!Card.BadPort);
-    CHECK(!Card.PadDirty);
+    HOST_CHECK(S == STATUS_SUCCESS);
+    HOST_CHECK(!Already);
+    HOST_CHECK(ContentMatches(5000));
+    HOST_CHECK(!Card.BadPort);
+    HOST_CHECK(!Card.PadDirty);
 
     Setup(7001, Odd, 3);
     S = MrvlFwDownload(&Regs, &Ops, NULL, Card.Port, Image, 7001, Scratch, &Already);
-    CHECK(S == STATUS_SUCCESS);
-    CHECK(ContentMatches(7001));
-    CHECK(!Card.BadPort);
+    HOST_CHECK(S == STATUS_SUCCESS);
+    HOST_CHECK(ContentMatches(7001));
+    HOST_CHECK(!Card.BadPort);
 
     Setup(100, Small, 1);
     S = MrvlFwDownload(&Regs, &Ops, NULL, Card.Port, Image, 100, Scratch, &Already);
-    CHECK(S == STATUS_SUCCESS);
-    CHECK(Card.WriteCount == 1);
-    CHECK(Card.LastWriteLength == 256);
+    HOST_CHECK(S == STATUS_SUCCESS);
+    HOST_CHECK(Card.WriteCount == 1);
+    HOST_CHECK(Card.LastWriteLength == 256);
 
     Setup(5000, Even, 4);
     Card.Running = 1;
     S = MrvlFwDownload(&Regs, &Ops, NULL, Card.Port, Image, 5000, Scratch, &Already);
-    CHECK(S == STATUS_SUCCESS);
-    CHECK(Already);
-    CHECK(Card.WriteCount == 0);
+    HOST_CHECK(S == STATUS_SUCCESS);
+    HOST_CHECK(Already);
+    HOST_CHECK(Card.WriteCount == 0);
 
     Setup(5000, Even, 4);
     Card.CrcAfterAsk = 1;
     Card.CrcTimes = 2;
     S = MrvlFwDownload(&Regs, &Ops, NULL, Card.Port, Image, 5000, Scratch, &Already);
-    CHECK(S == STATUS_SUCCESS);
-    CHECK(ContentMatches(5000));
-    CHECK(Card.WriteCount == 5 + 2);
+    HOST_CHECK(S == STATUS_SUCCESS);
+    HOST_CHECK(ContentMatches(5000));
+    HOST_CHECK(Card.WriteCount == 5 + 2);
 
     Setup(5000, Even, 4);
     Card.CrcAfterAsk = 1;
     Card.CrcTimes = 3;
     S = MrvlFwDownload(&Regs, &Ops, NULL, Card.Port, Image, 5000, Scratch, &Already);
-    CHECK(S == STATUS_DEVICE_DATA_ERROR);
+    HOST_CHECK(S == STATUS_DEVICE_DATA_ERROR);
 
     Setup(5000, Huge, 1);
     S = MrvlFwDownload(&Regs, &Ops, NULL, Card.Port, Image, 5000, Scratch, &Already);
-    CHECK(S == STATUS_DEVICE_DATA_ERROR);
-    CHECK(Card.WriteCount == 0);
+    HOST_CHECK(S == STATUS_DEVICE_DATA_ERROR);
+    HOST_CHECK(Card.WriteCount == 0);
 
     Setup(5000, Even, 4);
     Card.NeverReady = 1;
     S = MrvlFwDownload(&Regs, &Ops, NULL, Card.Port, Image, 5000, Scratch, &Already);
-    CHECK(S == STATUS_IO_TIMEOUT);
-    CHECK(Card.PollReads == MRVL_FW_MAX_POLL_TRIES);
+    HOST_CHECK(S == STATUS_IO_TIMEOUT);
+    HOST_CHECK(Card.PollReads == MRVL_FW_MAX_POLL_TRIES);
 
     Setup(5000, Even, 4);
     Card.ZeroAsk = 1;
     S = MrvlFwDownload(&Regs, &Ops, NULL, Card.Port, Image, 5000, Scratch, &Already);
-    CHECK(S == STATUS_IO_TIMEOUT);
-    CHECK(Card.WriteCount == 0);
+    HOST_CHECK(S == STATUS_IO_TIMEOUT);
+    HOST_CHECK(Card.WriteCount == 0);
 
     Setup(5000, Even, 4);
     Card.StatusReadsToReady = 1000;
     S = MrvlFwDownload(&Regs, &Ops, NULL, Card.Port, Image, 5000, Scratch, &Already);
-    CHECK(S == STATUS_IO_TIMEOUT);
-    CHECK(ContentMatches(5000));
+    HOST_CHECK(S == STATUS_IO_TIMEOUT);
+    HOST_CHECK(ContentMatches(5000));
 
     Setup(5000, Even, 4);
     Card.FailWriteAt = 2;
     S = MrvlFwDownload(&Regs, &Ops, NULL, Card.Port, Image, 5000, Scratch, &Already);
-    CHECK(S == STATUS_UNSUCCESSFUL);
-    CHECK(Card.ConfigReset);
+    HOST_CHECK(S == STATUS_UNSUCCESSFUL);
+    HOST_CHECK(Card.ConfigReset);
 
     Setup(5000, Even, 4);
     S = MrvlFwDownload(&Regs, &Ops, NULL, Card.Port, Image, 0, Scratch, &Already);
-    CHECK(S == STATUS_INVALID_PARAMETER);
+    HOST_CHECK(S == STATUS_INVALID_PARAMETER);
     S = MrvlFwDownload(&Regs, &Ops, NULL, Card.Port, NULL, 10, Scratch, &Already);
-    CHECK(S == STATUS_INVALID_PARAMETER);
-    CHECK(Card.WriteCount == 0);
+    HOST_CHECK(S == STATUS_INVALID_PARAMETER);
+    HOST_CHECK(Card.WriteCount == 0);
 
     Setup(100, Small, 1);
     S = MrvlSdioReadIoPort(&Regs, &Ops, NULL, &Port);
-    CHECK(S == STATUS_SUCCESS);
-    CHECK(Port == 0x010000);
+    HOST_CHECK(S == STATUS_SUCCESS);
+    HOST_CHECK(Port == 0x010000);
 
-    printf("%d checks, %d failures\n", Checks, Failures);
-    return Failures ? 1 : 0;
+    return HOST_CHECK_DONE();
 }

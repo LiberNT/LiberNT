@@ -1055,7 +1055,7 @@ SoftGpuPlatformQueryStart(
     Config->Height = SOFTGPU_DEFAULT_HEIGHT;
     Config->Format = SOFTGPU_DEFAULT_FORMAT;
 
-#if (REACTOS_WDDM_TARGET_LEVEL < 1200)
+#if (LIBERNT_WDDM_TARGET_LEVEL < 1200)
     {
         SOFTGPU_LOADER_FRAMEBUFFER LoaderFrameBuffer;
         ULONG LoaderPitch;

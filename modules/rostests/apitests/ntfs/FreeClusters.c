@@ -7,6 +7,7 @@
 
 #include <apitest.h>
 #include <winioctl.h>
+#include <versionhelpers.h>
 #include <strsafe.h>
 #define WIN32_NO_STATUS
 #include <ndk/iofuncs.h>
@@ -877,6 +878,96 @@ START_TEST(DismountRemountWrite)
     }
     CloseHandle(File);
     ok(DeleteFileW(Path), "deleting test file failed: %lu\n", GetLastError());
+}
+
+static BOOL
+RetryDismount(HANDLE Volume, HANDLE File)
+{
+    NTSTATUS Status;
+    BOOL Written;
+
+    Status = VolumeControl(Volume, FSCTL_IS_VOLUME_MOUNTED);
+    ok(Status == STATUS_SUCCESS, "Mount query after failed dismount returned %08lx\n", Status);
+    ok(CountByte(File, 0xd1) == REMOUNT_LENGTH, "The original data changed after the failed dismount\n");
+    Written = FillFile(File, 0xd2);
+    ok(Written, "Write on the original handle failed: %lu\n", GetLastError());
+    if (!Written)
+        return FALSE;
+    ok(CountByte(File, 0xd2) == REMOUNT_LENGTH, "Readback on the original handle failed\n");
+
+    Status = VolumeControl(Volume, FSCTL_DISMOUNT_VOLUME);
+    ok(Status == STATUS_SUCCESS, "Dismount retry returned %08lx\n", Status);
+    return Status == STATUS_SUCCESS;
+}
+
+START_TEST(DismountFlushRetry)
+{
+    WCHAR Enabled[2], Path[MAX_PATH];
+    HANDLE Volume, File;
+    NTSTATUS Status, Expected;
+    BOOL Written;
+    BYTE Value = 0xd1;
+
+    if (GetEnvironmentVariableW(L"NTFS_FLUSH_RETRY", Enabled, ARRAYSIZE(Enabled)) != 1 ||
+        Enabled[0] != L'1')
+    {
+        skip("Requires NTFS_FLUSH_RETRY=1 and a disposable NTFSTEST volume with flush fault injection.\n");
+        return;
+    }
+    if (!FindTestVolume())
+    {
+        ok(FALSE, "No NTFS volume labelled NTFSTEST for flush fault injection\n");
+        return;
+    }
+
+    if (!GetTempFileNameW(VolumeRoot, L"rty", 0, Path))
+    {
+        ok(FALSE, "Creating the test file failed: %lu\n", GetLastError());
+        return;
+    }
+    File = CreateFileW(Path, GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE,
+                       NULL, OPEN_EXISTING, 0, NULL);
+    ok(File != INVALID_HANDLE_VALUE, "Opening the test file failed: %lu\n", GetLastError());
+    Volume = CreateFileW(VolumeDevice, GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE,
+                         NULL, OPEN_EXISTING, 0, NULL);
+    ok(Volume != INVALID_HANDLE_VALUE, "Opening the test volume failed: %lu\n", GetLastError());
+    if (File == INVALID_HANDLE_VALUE || Volume == INVALID_HANDLE_VALUE)
+        goto Cleanup;
+
+    Written = FillFile(File, Value);
+    ok(Written, "Initial write failed: %lu\n", GetLastError());
+    if (!Written)
+        goto Cleanup;
+    /* Windows 11 completed the dismount despite the media error on the test disk. */
+    Expected = IsReactOS() ? STATUS_IO_DEVICE_ERROR : STATUS_SUCCESS;
+    Status = VolumeControl(Volume, FSCTL_DISMOUNT_VOLUME);
+    trace("Dismount with a failing media flush returned %08lx\n", Status);
+    ok(Status == Expected, "Expected %08lx, got %08lx\n", Expected, Status);
+    if (Status != Expected)
+        goto Cleanup;
+    if (Status == STATUS_IO_DEVICE_ERROR)
+    {
+        if (!RetryDismount(Volume, File))
+            goto Cleanup;
+        Value = 0xd2;
+    }
+    Status = VolumeControl(Volume, FSCTL_IS_VOLUME_MOUNTED);
+    ok(Status == STATUS_VOLUME_DISMOUNTED, "Mount query after dismount returned %08lx\n", Status);
+    CloseHandle(File);
+    CloseHandle(Volume);
+    Volume = INVALID_HANDLE_VALUE;
+
+    File = CreateFileW(Path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING, 0, NULL);
+    ok(File != INVALID_HANDLE_VALUE, "Reopening after dismount failed: %lu\n", GetLastError());
+    if (File != INVALID_HANDLE_VALUE)
+        ok(CountByte(File, Value) == REMOUNT_LENGTH, "The remounted file lost the last write\n");
+
+Cleanup:
+    if (File != INVALID_HANDLE_VALUE)
+        CloseHandle(File);
+    if (Volume != INVALID_HANDLE_VALUE)
+        CloseHandle(Volume);
+    ok(DeleteFileW(Path), "Deleting the test file failed: %lu\n", GetLastError());
 }
 
 static BOOL

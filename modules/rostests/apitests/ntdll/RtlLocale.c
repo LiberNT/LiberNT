@@ -218,7 +218,7 @@ static LCID_TEST_ENTRY Tests[] =
     TEST(0x0089, NULL, 0), // Neither defined nor reserved
     TEST(0x008A, NULL, 0), // Neither defined nor reserved
     TEST(0x008B, NULL, 0), // Neither defined nor reserved
-    TEST(0x008C, L"prs", FL_CULTURE),
+    TEST(0x0029, L"prs", FL_CULTURE | FL_ALT_NAME),
     TEST(0x008D, NULL, 0), // Neither defined nor reserved
     TEST(0x008E, NULL, 0), // Neither defined nor reserved
     TEST(0x008F, NULL, 0), // Neither defined nor reserved
@@ -230,6 +230,7 @@ static LCID_TEST_ENTRY Tests[] =
     TEST(0x0402, L"bg-BG", FL_BOTH),
     TEST(0x0403, L"ca-ES", FL_BOTH),
     TEST(0x0404, L"zh-TW", FL_BOTH),
+    TEST(0x0404, L"zh-Hant-TW", FL_BOTH | FL_ALT_NAME),
     TEST(0x0405, L"cs-CZ", FL_BOTH),
     TEST(0x0406, L"da-DK", FL_BOTH),
     TEST(0x0407, L"de-DE", FL_BOTH),
@@ -343,7 +344,7 @@ static LCID_TEST_ENTRY Tests[] =
     TEST(0x0473, L"ti-ET", FL_BOTH),
     TEST(0x0474, L"gn-PY", FL_BOTH),
     TEST(0x0475, L"haw-US", FL_BOTH),
-    TEST(0x0476, L"la-001", FL_BOTH), // Doc says la-VA
+    TEST(0x0476, L"la-VA", FL_BOTH),
     TEST(0x0477, L"so-SO", FL_BOTH),
     TEST(0x0478, L"ii-CN", FL_BOTH),
     TEST(0x0479, L"pap-029", FL_BOTH), // reserved
@@ -360,7 +361,8 @@ static LCID_TEST_ENTRY Tests[] =
     TEST(0x0486, L"qut-GT", FL_BOTH | FL_ALT_NAME),
     TEST(0x0487, L"rw-RW", FL_BOTH),
     TEST(0x0488, L"wo-SN", FL_BOTH),
-    TEST(0x048C, L"prs-AF", FL_BOTH),
+    TEST(0x048C, L"fa-AF", FL_BOTH),
+    TEST(0x048C, L"prs-AF", FL_BOTH | FL_ALT_NAME),
     TEST(0x048D, L"plt-MG", 0), // reserved, plt-MG
     TEST(0x048E, L"zh-yue-HK", 0), // reserved, zh-yue-HK
     TEST(0x048F, L"tdd-Tale-CN", 0), // reserved, tdd-Tale-CN
@@ -373,6 +375,7 @@ static LCID_TEST_ENTRY Tests[] =
     TEST(0x0801, L"ar-IQ", FL_BOTH),
     TEST(0x0803, L"ca-ES-valencia", FL_BOTH),
     TEST(0x0804, L"zh-CN", FL_BOTH),
+    TEST(0x0804, L"zh-Hans-CN", FL_BOTH | FL_ALT_NAME),
     TEST(0x0807, L"de-CH", FL_BOTH),
     TEST(0x0809, L"en-GB", FL_BOTH),
     TEST(0x080A, L"es-MX", FL_BOTH),
@@ -413,6 +416,7 @@ static LCID_TEST_ENTRY Tests[] =
     //TEST(0x0C00, NULL, 0),// Locale without assigned LCID if the current user default locale. See section 2.2.1.
     TEST(0x0C01, L"ar-EG", FL_BOTH),
     TEST(0x0C04, L"zh-HK", FL_BOTH),
+    TEST(0x0C04, L"zh-Hant-HK", FL_BOTH | FL_ALT_NAME),
     TEST(0x0C07, L"de-AT", FL_BOTH),
     TEST(0x0C09, L"en-AU", FL_BOTH),
     TEST(0x0C0A, L"es-ES", FL_BOTH),
@@ -426,6 +430,7 @@ static LCID_TEST_ENTRY Tests[] =
     TEST(0x1000, NULL, 0), // Locale without assigned LCID if the current user default locale. See section 2.2.1.
     TEST(0x1001, L"ar-LY", FL_BOTH),
     TEST(0x1004, L"zh-SG", FL_BOTH),
+    TEST(0x1004, L"zh-Hans-SG", FL_BOTH | FL_ALT_NAME),
     TEST(0x1007, L"de-LU", FL_BOTH),
     TEST(0x1009, L"en-CA", FL_BOTH),
     TEST(0x100A, L"es-GT", FL_BOTH),
@@ -436,6 +441,7 @@ static LCID_TEST_ENTRY Tests[] =
     //TEST(0x1400, NULL, 0),
     TEST(0x1401, L"ar-DZ", FL_BOTH),
     TEST(0x1404, L"zh-MO", FL_BOTH),
+    TEST(0x1404, L"zh-Hant-MO", FL_BOTH | FL_ALT_NAME),
     TEST(0x1407, L"de-LI", FL_BOTH),
     TEST(0x1409, L"en-NZ", FL_BOTH),
     TEST(0x140A, L"es-CR", FL_BOTH),

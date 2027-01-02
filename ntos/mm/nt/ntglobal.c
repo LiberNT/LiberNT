@@ -82,7 +82,6 @@ static BOOLEAN MiMemoryEventReady;
 
 static PKEVENT MiLowMemoryCondition;
 static PKEVENT MiHighMemoryCondition;
-static ULONG64 MiLowMemoryPages;
 static ULONG64 MiHighMemoryPages;
 
 static
@@ -173,7 +172,7 @@ MiMemoryNotificationInitialize(VOID)
     if (Pages > (MI_LOW_MEMORY_CAP_BYTES >> PAGE_SHIFT))
         Pages = MI_LOW_MEMORY_CAP_BYTES >> PAGE_SHIFT;
 
-    MiLowMemoryPages = Pages;
+    MiSystem.LowMemoryPages = Pages;
     MiHighMemoryPages = Pages * MI_HIGH_MEMORY_FACTOR;
 
     /* TODO: the LowMemoryThreshold and HighMemoryThreshold values of the
@@ -194,7 +193,7 @@ MiUpdateMemoryNotification(
     if (MiLowMemoryCondition == NULL || MiHighMemoryCondition == NULL)
         return;
 
-    if (AvailablePages <= MiLowMemoryPages)
+    if (AvailablePages <= MiSystem.LowMemoryPages)
     {
         KeClearEvent(MiHighMemoryCondition);
         KeSetEvent(MiLowMemoryCondition, 0, FALSE);

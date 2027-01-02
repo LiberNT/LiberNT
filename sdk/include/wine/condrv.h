@@ -77,6 +77,9 @@
 /* ioctls used for communication between driver and host */
 #define IOCTL_CONDRV_INIT_OUTPUT           CTL_CODE(FILE_DEVICE_CONSOLE, 90, METHOD_BUFFERED, 0)
 #define IOCTL_CONDRV_CLOSE_OUTPUT          CTL_CODE(FILE_DEVICE_CONSOLE, 91, METHOD_BUFFERED, 0)
+#ifdef __LIBERNT__
+#define IOCTL_CONDRV_PROCESS_ATTACHED      CTL_CODE(FILE_DEVICE_CONSOLE, 92, METHOD_BUFFERED, 0)
+#endif
 
 /* console handle type */
 typedef unsigned int condrv_handle_t;
@@ -233,9 +236,10 @@ struct condrv_ctrl_event
 };
 
 /* Wine specific values for console inheritance (params->ConsoleHandle) */
-#define CONSOLE_HANDLE_ALLOC            LongToHandle(-1)
-#define CONSOLE_HANDLE_ALLOC_NO_WINDOW  LongToHandle(-2)
-#define CONSOLE_HANDLE_SHELL            LongToHandle(-3)
-#define CONSOLE_HANDLE_SHELL_NO_WINDOW  LongToHandle(-4)
+#define CONSOLE_HANDLE_DETACHED         LongToHandle(-1)
+#define CONSOLE_HANDLE_ALLOC            LongToHandle(-2)
+#define CONSOLE_HANDLE_ALLOC_NO_WINDOW  LongToHandle(-3)
+#define CONSOLE_HANDLE_SHELL            LongToHandle(-4)
+#define CONSOLE_HANDLE_SHELL_NO_WINDOW  LongToHandle(-5)
 
 #endif /* _INC_CONDRV */

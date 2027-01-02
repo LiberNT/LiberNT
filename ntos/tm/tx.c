@@ -160,13 +160,13 @@ TmpCompleteTransaction(
         return;
     }
 
-    Transaction->Flags |= KTRANSACTION_FLAG_COMPLETED;
+    InterlockedOr((PLONG)&Transaction->Flags, KTRANSACTION_FLAG_COMPLETED);
     if (Transaction->Flags & KTRANSACTION_FLAG_TIMER)
     {
         Cancelled = KeCancelTimer(&Transaction->RollbackTimer);
         if (Cancelled)
         {
-            Transaction->Flags &= ~KTRANSACTION_FLAG_TIMER;
+            InterlockedAnd((PLONG)&Transaction->Flags, ~KTRANSACTION_FLAG_TIMER);
         }
     }
 
@@ -225,7 +225,7 @@ TmpPumpTransaction(
         }
         Nested = TRUE;
     }
-    Transaction->Flags |= KTRANSACTION_FLAG_PUMPING;
+    InterlockedOr((PLONG)&Transaction->Flags, KTRANSACTION_FLAG_PUMPING);
 
     Pump.Transaction = Transaction;
     Pump.Thread = KeGetCurrentThread();
@@ -260,7 +260,7 @@ TmpPumpTransaction(
         {
             Transaction->State = KTransactionAborted;
             Transaction->Outcome = KTxOutcomeAborted;
-            Transaction->Flags &= ~KTRANSACTION_FLAG_SINGLE_PHASE;
+            InterlockedAnd((PLONG)&Transaction->Flags, ~KTRANSACTION_FLAG_SINGLE_PHASE);
             TmpRecordHistory(Transaction, KTransactionAborted, 0);
             Complete = TRUE;
             Count = TmpCollectPhase(Transaction,
@@ -293,7 +293,7 @@ TmpPumpTransaction(
                     Candidate = TmpSinglePhaseCandidate(Transaction);
                     if (Candidate != NULL && ObReferenceObjectSafe(Candidate))
                     {
-                        Transaction->Flags |= KTRANSACTION_FLAG_SINGLE_PHASE;
+                        InterlockedOr((PLONG)&Transaction->Flags, KTRANSACTION_FLAG_SINGLE_PHASE);
                         Candidate->State = KEnlistmentCommitRequested;
                         Deliveries[0].Enlistment = Candidate;
                         Deliveries[0].Notification = TRANSACTION_NOTIFY_SINGLE_PHASE_COMMIT;
@@ -336,14 +336,14 @@ TmpPumpTransaction(
                 case KTransactionPreparing:
                     if (Transaction->Flags & KTRANSACTION_FLAG_SINGLE_PHASE)
                     {
-                        Transaction->Flags &= ~KTRANSACTION_FLAG_SINGLE_PHASE;
+                        InterlockedAnd((PLONG)&Transaction->Flags, ~KTRANSACTION_FLAG_SINGLE_PHASE);
                         if (Transaction->Outcome == KTxOutcomeCommitted)
                         {
                             Transaction->State = KTransactionCommitted;
                         }
                         else
                         {
-                            Transaction->Flags |= KTRANSACTION_FLAG_NO_SINGLE_PHASE;
+                            InterlockedOr((PLONG)&Transaction->Flags, KTRANSACTION_FLAG_NO_SINGLE_PHASE);
                             Transaction->State = KTransactionActive;
                         }
                     }
@@ -417,7 +417,7 @@ Idle:
 
     if (!Nested)
     {
-        Transaction->Flags &= ~KTRANSACTION_FLAG_PUMPING;
+        InterlockedAnd((PLONG)&Transaction->Flags, ~KTRANSACTION_FLAG_PUMPING);
     }
     TmpReleaseMutex(&Transaction->Mutex);
     return Queued;
@@ -445,7 +445,7 @@ TmpRequestRollback(
     }
     else
     {
-        Transaction->Flags |= KTRANSACTION_FLAG_ROLLBACK_REQUESTED;
+        InterlockedOr((PLONG)&Transaction->Flags, KTRANSACTION_FLAG_ROLLBACK_REQUESTED);
     }
     TmpReleaseMutex(&Transaction->Mutex);
 
@@ -500,7 +500,7 @@ TmCommitTransaction(
     }
     else
     {
-        Transaction->Flags |= KTRANSACTION_FLAG_COMMIT_REQUESTED;
+        InterlockedOr((PLONG)&Transaction->Flags, KTRANSACTION_FLAG_COMMIT_REQUESTED);
     }
     TmpReleaseMutex(&Transaction->Mutex);
 
@@ -610,7 +610,7 @@ TmpSetTimeout(
     if (Timeout.QuadPart != 0 &&
         !(Transaction->Flags & (KTRANSACTION_FLAG_TIMER | KTRANSACTION_FLAG_COMPLETED)))
     {
-        Transaction->Flags |= KTRANSACTION_FLAG_TIMER;
+        InterlockedOr((PLONG)&Transaction->Flags, KTRANSACTION_FLAG_TIMER);
         ObReferenceObject(Transaction);
         KeSetTimer(&Transaction->RollbackTimer, Timeout, &Transaction->RollbackDpc);
     }

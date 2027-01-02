@@ -30,6 +30,18 @@ typedef struct _CLOSED_OUTPUT_TEST
     PCSTR Errors;
 } CLOSED_OUTPUT_TEST;
 
+typedef struct _REDIRECT_TEST
+{
+    PCWSTR Arguments;
+    PCSTR Input;
+    DWORD Size;
+    DWORD PipeResult;
+    PCSTR PipeOutput;
+    DWORD FileResult;
+    PCSTR FileOutput;
+    PCSTR PipeErrors;
+} REDIRECT_TEST;
+
 extern CHAR Output[64 * 1024];
 extern DWORD OutputLength;
 extern CHAR Errors[16 * 1024];
@@ -47,8 +59,12 @@ BOOL RunToolWithKeysAfter(PCWSTR Tool, PCWSTR Arguments, PCWSTR EarlyKeys, CHAR 
 VOID CheckTool(PCWSTR Tool, const TOOL_TEST *Tests, ULONG Count);
 BOOL RunToolClosedOutput(PCWSTR Tool, PCWSTR Arguments, PDWORD Result);
 VOID CheckClosedOutput(PCWSTR Tool, const CLOSED_OUTPUT_TEST *Tests, ULONG Count);
+VOID CheckRedirectedInput(PCWSTR Tool, const REDIRECT_TEST *Tests, ULONG Count);
+BOOL CreateTestFolderWithPrefix(PWSTR Folder, PCWSTR Prefix);
+BOOL CreateShortTestFolder(PWSTR Folder);
 BOOL CreateTestFolder(PWSTR Folder);
 VOID CreateTestFile(PCWSTR Folder, PCWSTR Name, PCSTR Text);
 VOID DeleteTestFolder(PCWSTR Folder);
-VOID EnterTestFolder(PCWSTR Folder);
+BOOL EnterTestFolder(PCWSTR Folder);
+BOOL TryEnterTestFolder(PCWSTR Folder);
 VOID LeaveTestFolder(VOID);

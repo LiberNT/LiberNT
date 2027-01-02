@@ -17,6 +17,8 @@
 typedef NTSTATUS (NTAPI *USER_CALL)(PVOID Argument, ULONG ArgumentLength);
 typedef VOID (NTAPI *WOW64_PREPARE_FOR_EXCEPTION)(PEXCEPTION_RECORD, PCONTEXT);
 
+extern PRTLP_UNHANDLED_EXCEPTION_FILTER RtlpUnhandledExceptionFilter;
+
 /* AMD64 dispatches exceptions in assembly and defines this there. */
 #if defined(_M_ARM64) || defined(_M_RISCV64)
 PVOID LdrpWow64PrepareForException = NULL;
@@ -92,6 +94,26 @@ KiRaiseUserExceptionDispatcher(VOID)
     return ExceptionCode;
 }
 
+static
+LONG
+KiUserCallbackExceptionFilter(
+    _In_ PEXCEPTION_POINTERS ExceptionPointers)
+{
+    PRTLP_UNHANDLED_EXCEPTION_FILTER Filter = RtlDecodePointer(RtlpUnhandledExceptionFilter);
+
+    ASSERT(ExceptionPointers != NULL);
+    ASSERT(ExceptionPointers->ExceptionRecord != NULL);
+
+    if (Filter != NULL && Filter(ExceptionPointers) == EXCEPTION_CONTINUE_EXECUTION)
+        return EXCEPTION_CONTINUE_EXECUTION;
+
+    DPRINT1("Exception %lx at %p left a user-mode callback, terminating the process\n",
+            ExceptionPointers->ExceptionRecord->ExceptionCode, ExceptionPointers->ExceptionRecord->ExceptionAddress);
+    NtTerminateProcess(NtCurrentProcess(), STATUS_FATAL_USER_CALLBACK_EXCEPTION);
+    ASSERT(FALSE);
+    return EXCEPTION_EXECUTE_HANDLER;
+}
+
 /*
  * @implemented
  */
@@ -101,9 +123,18 @@ KiUserCallbackDispatcher(ULONG Index,
                          PVOID Argument,
                          ULONG ArgumentLength)
 {
-    /* Return with the result of the callback function */
     USER_CALL *KernelCallbackTable = NtCurrentPeb()->KernelCallbackTable;
-    ZwCallbackReturn(NULL,
-                     0,
-                     KernelCallbackTable[Index](Argument, ArgumentLength));
+    NTSTATUS Status = STATUS_FATAL_USER_CALLBACK_EXCEPTION;
+
+    _SEH2_TRY
+    {
+        Status = KernelCallbackTable[Index](Argument, ArgumentLength);
+    }
+    _SEH2_EXCEPT(KiUserCallbackExceptionFilter(_SEH2_GetExceptionInformation()))
+    {
+        ASSERT(FALSE);
+    }
+    _SEH2_END;
+
+    ZwCallbackReturn(NULL, 0, Status);
 }

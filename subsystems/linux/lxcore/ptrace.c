@@ -270,8 +270,16 @@ LxPtraceSetMessage(
     ExAcquireFastMutex(&LxPtraceLock);
     Ptrace = Thread->Ptrace;
     if (Ptrace != NULL)
-        Ptrace->Message = MessageIsTid ? LxGlobalToNr(Ptrace->Tracer, (ULONG)Message) : Message;
+        LxPtraceReference(Ptrace);
     ExReleaseFastMutex(&LxPtraceLock);
+    if (Ptrace == NULL)
+        return;
+    if (MessageIsTid)
+        Message = LxGlobalToNr(Ptrace->Tracer, (ULONG)Message);
+    ExAcquireFastMutex(&LxPtraceLock);
+    Ptrace->Message = Message;
+    ExReleaseFastMutex(&LxPtraceLock);
+    LxPtraceDereference(Ptrace);
 }
 
 BOOLEAN
@@ -834,14 +842,16 @@ LxPtraceWaitFind(
         }
     }
     if (Found != NULL)
-    {
-        *Tid = LxGlobalToNr(Tracer, Found->Tid);
-        *Uid = LxProcessCred(Found->Process)->Uid[0];
-    }
+        LxPtraceReference(Found);
     ExReleaseFastMutex(&LxPtraceLock);
-    if ((Found != NULL) && Found->Exited && Consume && !(Options & LX_WNOWAIT))
+    if (Found == NULL)
+        return FALSE;
+    *Tid = LxGlobalToNr(Tracer, Found->Tid);
+    *Uid = LxProcessCred(Found->Process)->Uid[0];
+    if (!*Trapped && Consume && !(Options & LX_WNOWAIT))
         LxPtraceDereference(Found);
-    return Found != NULL;
+    LxPtraceDereference(Found);
+    return TRUE;
 }
 
 BOOLEAN

@@ -530,6 +530,7 @@ MergeDetectedProfiles(Settings &settings, const Profile &base, const DetectedPro
         Profile powershell = base;
         powershell.Name = L"Windows PowerShell";
         powershell.CommandLine = L"%SystemRoot%\\System32\\WindowsPowerShell\\v1.0\\powershell.exe";
+        powershell.AutoDiscovered = true;
         settings.Profiles.push_back(powershell);
     }
     if (!found.PowerShell.empty())
@@ -541,6 +542,7 @@ MergeDetectedProfiles(Settings &settings, const Profile &base, const DetectedPro
             Profile powershell = base;
             powershell.Name = L"PowerShell";
             powershell.CommandLine = L"\"" + found.PowerShell + L"\"";
+            powershell.AutoDiscovered = true;
             settings.Profiles.push_back(powershell);
         }
         else if (existing)
@@ -561,13 +563,14 @@ MergeDetectedProfiles(Settings &settings, const Profile &base, const DetectedPro
         Profile ubuntu = base;
         ubuntu.Name = L"Ubuntu";
         ubuntu.CommandLine = L"%SystemRoot%\\System32\\lxterm.exe";
+        ubuntu.AutoDiscovered = true;
         ubuntu.StartingDirectory = L"";
         settings.Profiles.push_back(ubuntu);
     }
 }
 
-Settings
-Defaults()
+static Settings
+DefaultsWithPrograms(const DetectedPrograms &found)
 {
     Settings settings;
     Profile cmd;
@@ -578,7 +581,7 @@ Defaults()
     cmd.ColorScheme = L"LiberNT Dark";
     cmd.FontFace = L"Lucida Console";
     settings.Profiles.push_back(cmd);
-    MergeDetectedProfiles(settings, cmd, DetectPrograms());
+    MergeDetectedProfiles(settings, cmd, found);
 
     for (const SchemeSource &source : BuiltInSchemes)
         settings.Schemes.push_back(SchemeFromSource(source));
@@ -626,6 +629,12 @@ Defaults()
     return settings;
 }
 
+Settings
+Defaults()
+{
+    return DefaultsWithPrograms(DetectPrograms());
+}
+
 FILETIME
 LastWrite()
 {
@@ -668,11 +677,10 @@ static void CreateParentDirectories(const std::wstring &path)
     }
 }
 
-Settings
-Load(std::wstring *error)
+static Settings
+LoadSettingsFile(const std::wstring &path, const Settings &defaults, const DetectedPrograms &found, std::wstring *error)
 {
-    Settings defaults = Defaults(), settings;
-    std::wstring path = FilePath();
+    Settings settings;
     std::string text;
     Json::Value root;
     int line = 0;
@@ -681,7 +689,7 @@ Load(std::wstring *error)
         error->clear();
     if (!ReadFileText(path, text))
     {
-        Save(defaults, NULL);
+        SaveToPath(path, defaults, NULL);
         return defaults;
     }
     if (!Json::Parse(text, root, &line) || !root.IsObject())
@@ -710,7 +718,7 @@ Load(std::wstring *error)
 
     if (const Json::Value *profiles = root.Find(U"profiles"))
     {
-        if (profiles->IsArray() && profiles->Size() > 0)
+        if (profiles->IsArray() && (profiles->Size() > 0 || root.Find(U"generatedProfiles")))
         {
             Profile base = defaults.Profiles.front();
 
@@ -736,9 +744,11 @@ Load(std::wstring *error)
                 if (!profile.Name.empty() && !profile.CommandLine.empty())
                     settings.Profiles.push_back(profile);
             }
+            if (settings.Profiles.empty() && profiles->Size() > 0)
+                settings.Profiles = defaults.Profiles;
+            MergeDetectedProfiles(settings, base, found);
             if (settings.Profiles.empty())
                 settings.Profiles = defaults.Profiles;
-            MergeDetectedProfiles(settings, base, DetectPrograms());
         }
     }
 
@@ -796,14 +806,28 @@ Load(std::wstring *error)
     return settings;
 }
 
+Settings
+LoadFromPath(const std::wstring &path, const DetectedPrograms &found, std::wstring *error)
+{
+    const Settings defaults = DefaultsWithPrograms(found);
+
+    return LoadSettingsFile(path, defaults, found, error);
+}
+
+Settings
+Load(std::wstring *error)
+{
+    return LoadFromPath(FilePath(), DetectPrograms(), error);
+}
+
 bool
-Save(const Settings &settings, std::wstring *error)
+SaveToPath(const std::wstring &path, const Settings &settings, std::wstring *error)
 {
     Json::Value root = Json::Value::MakeObject();
     Json::Value profiles = Json::Value::MakeArray();
     Json::Value schemes = Json::Value::MakeArray();
     Json::Value actions = Json::Value::MakeArray();
-    std::wstring path = FilePath(), temporary;
+    std::wstring temporary;
     std::string text;
     HANDLE file;
     DWORD written = 0;
@@ -819,13 +843,21 @@ Save(const Settings &settings, std::wstring *error)
     root.Set(U"wordDelimiters", Str(settings.WordDelimiters));
 
     for (const Profile &profile : settings.Profiles)
-        profiles.Append(WriteProfile(profile));
+    {
+        if (!profile.AutoDiscovered)
+            profiles.Append(WriteProfile(profile));
+    }
     root.Set(U"profiles", profiles);
     {
         Json::Value generated = Json::Value::MakeArray();
 
         for (const std::wstring &name : settings.GeneratedProfiles)
-            generated.Append(Str(name));
+        {
+            const Profile *profile = settings.FindProfile(name);
+
+            if (!profile || !profile->AutoDiscovered)
+                generated.Append(Str(name));
+        }
         root.Set(U"generatedProfiles", generated);
     }
 
@@ -876,6 +908,12 @@ Save(const Settings &settings, std::wstring *error)
         return false;
     }
     return true;
+}
+
+bool
+Save(const Settings &settings, std::wstring *error)
+{
+    return SaveToPath(FilePath(), settings, error);
 }
 
 std::wstring

@@ -1,8 +1,14 @@
+#
+# PROJECT:     LiberNT API tests
+# LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+# PURPOSE:     Build rules for the rpcss tests
+# COPYRIGHT:   Copyright 2026 xor2003 <1642627+xor2003@users.noreply.github.com>
+#
 
 include_directories(${CMAKE_CURRENT_BINARY_DIR})
 set(OLD_IDL_FLAGS ${IDL_FLAGS})
 set(IDL_FLAGS ${IDL_FLAGS} --prefix-server=s_ -Oicf)
-add_rpc_files(client ${REACTOS_SOURCE_DIR}/sdk/include/wine/epm.idl)
+add_rpc_files(client ${LIBERNT_SOURCE_DIR}/sdk/include/wine/epm.idl)
 set(IDL_FLAGS ${OLD_IDL_FLAGS})
 
 add_executable(rpcss_apitest

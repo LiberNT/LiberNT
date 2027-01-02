@@ -230,3 +230,194 @@ CountersForwardRequest(
     IoSetCompletionRoutine(Irp, CountersRequestCompletion, Request, TRUE, TRUE, TRUE);
     return IoCallDriver(Extension->LowerDevice, Irp);
 }
+
+VOID
+PartMgrInitializeUsage(
+    _Inout_ PDEVICE_OBJECT Device)
+{
+    PFDO_EXTENSION Extension = Device->DeviceExtension;
+    PPARTMGR_USAGE Usage = &Extension->Usage;
+
+    ASSERT(KeGetCurrentIrql() <= APC_LEVEL);
+    ASSERT(Extension->LowerDevice != NULL);
+    KeInitializeEvent(&Usage->Event, SynchronizationEvent, TRUE);
+    Usage->Pageable = (ReadULongAcquire(&Extension->LowerDevice->Flags) & DO_POWER_PAGABLE) != 0;
+    if (Usage->Pageable)
+        Device->Flags |= DO_POWER_PAGABLE;
+}
+
+static
+VOID
+PartMgrAcquireUsage(
+    _Inout_ PPARTMGR_USAGE Usage)
+{
+    ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
+    KeEnterCriticalRegion();
+    KeWaitForSingleObject(&Usage->Event, Executive, KernelMode, FALSE, NULL);
+    ASSERT(KeReadStateEvent(&Usage->Event) == 0);
+}
+
+static
+VOID
+PartMgrReleaseUsage(
+    _Inout_ PPARTMGR_USAGE Usage)
+{
+    ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
+    ASSERT(KeAreApcsDisabled());
+    ASSERT(KeReadStateEvent(&Usage->Event) == 0);
+    KeSetEvent(&Usage->Event, IO_NO_INCREMENT, FALSE);
+    KeLeaveCriticalRegion();
+}
+
+VOID
+PartMgrSetStarted(
+    _Inout_ PPARTMGR_USAGE Usage,
+    _In_ BOOLEAN Started)
+{
+    ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
+    PartMgrAcquireUsage(Usage);
+    Usage->Started = Started;
+    PartMgrReleaseUsage(Usage);
+}
+
+static
+ULONGLONG
+PartMgrUsageCount(
+    _In_ PPARTMGR_USAGE Usage)
+{
+    ASSERT(KeReadStateEvent(&Usage->Event) == 0);
+    ASSERT(Usage->Paging >= 0);
+    ASSERT(Usage->Hibernation >= 0);
+    ASSERT(Usage->Dump >= 0);
+    return (ULONGLONG)Usage->Paging + Usage->Hibernation + Usage->Dump;
+}
+
+BOOLEAN
+PartMgrInUse(
+    _Inout_ PPARTMGR_USAGE Usage)
+{
+    BOOLEAN InUse;
+
+    ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
+    PartMgrAcquireUsage(Usage);
+    InUse = PartMgrUsageCount(Usage) != 0;
+    PartMgrReleaseUsage(Usage);
+    return InUse;
+}
+
+static
+NTSTATUS
+PartMgrSendUsage(
+    _In_ PFDO_EXTENSION Extension,
+    _Inout_ PIRP Irp)
+{
+    PDEVICE_OBJECT Top;
+    PIO_STACK_LOCATION Stack;
+    IO_STATUS_BLOCK Result;
+    KEVENT Event;
+    NTSTATUS Status;
+    PIRP Request;
+
+    ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
+    ASSERT(KeAreApcsDisabled());
+    ASSERT(KeReadStateEvent(&Extension->Usage.Event) == 0);
+    if (Extension->IsFDO)
+    {
+        Irp->IoStatus.Status = STATUS_SUCCESS;
+        if (!IoForwardIrpSynchronously(Extension->LowerDevice, Irp))
+            return STATUS_UNSUCCESSFUL;
+        return Irp->IoStatus.Status;
+    }
+
+    Top = IoGetAttachedDeviceReference(Extension->LowerDevice);
+    KeInitializeEvent(&Event, NotificationEvent, FALSE);
+    Request = IoBuildSynchronousFsdRequest(IRP_MJ_PNP, Top, NULL, 0, NULL, &Event, &Result);
+    if (!Request)
+    {
+        ObDereferenceObject(Top);
+        return STATUS_INSUFFICIENT_RESOURCES;
+    }
+
+    Request->IoStatus.Status = STATUS_NOT_SUPPORTED;
+    Stack = IoGetNextIrpStackLocation(Request);
+    Stack->MinorFunction = IRP_MN_DEVICE_USAGE_NOTIFICATION;
+    Stack->Parameters.UsageNotification = IoGetCurrentIrpStackLocation(Irp)->Parameters.UsageNotification;
+    Status = IoCallDriver(Top, Request);
+    if (Status == STATUS_PENDING)
+    {
+        KeWaitForSingleObject(&Event, Executive, KernelMode, FALSE, NULL);
+        Status = Result.Status;
+    }
+    ObDereferenceObject(Top);
+    return Status;
+}
+
+NTSTATUS
+PartMgrNotifyUsage(
+    _In_ PDEVICE_OBJECT Device,
+    _Inout_ PIRP Irp)
+{
+    PFDO_EXTENSION Extension = Device->DeviceExtension;
+    PPARTMGR_USAGE Usage = &Extension->Usage;
+    PIO_STACK_LOCATION Stack = IoGetCurrentIrpStackLocation(Irp);
+    BOOLEAN Add = Stack->Parameters.UsageNotification.InPath;
+    PLONG Count;
+    BOOLEAN Restore;
+    NTSTATUS Status;
+
+    ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
+    ASSERT(Stack->MinorFunction == IRP_MN_DEVICE_USAGE_NOTIFICATION);
+    switch (Stack->Parameters.UsageNotification.Type)
+    {
+        case DeviceUsageTypePaging:
+            Count = &Usage->Paging;
+            break;
+        case DeviceUsageTypeHibernation:
+            Count = &Usage->Hibernation;
+            break;
+        case DeviceUsageTypeDumpFile:
+            Count = &Usage->Dump;
+            break;
+        default:
+            Count = NULL;
+            break;
+    }
+
+    /* A partition holds its own event across the parent request, never the disk's event. */
+    PartMgrAcquireUsage(Usage);
+    if (ReadAcquire(&Extension->Removed))
+        Status = STATUS_DEVICE_REMOVED;
+    else if (!Count)
+        Status = PartMgrSendUsage(Extension, Irp);
+    else if (Add && !Usage->Started)
+        Status = STATUS_DEVICE_NOT_READY;
+    else if (Add && *Count == MAXLONG)
+        Status = STATUS_INTEGER_OVERFLOW;
+    else if (!Add && !*Count)
+        Status = STATUS_INVALID_DEVICE_STATE;
+    else
+    {
+        Restore = !Add && PartMgrUsageCount(Usage) == 1 && Usage->Pageable &&
+                  !(ReadULongAcquire(&Device->Flags) & DO_POWER_INRUSH);
+        if (Restore)
+            InterlockedOr((PLONG)&Device->Flags, DO_POWER_PAGABLE);
+
+        Status = PartMgrSendUsage(Extension, Irp);
+        if (NT_SUCCESS(Status))
+        {
+            IoAdjustPagingPathCount(Count, Add);
+            ASSERT(*Count >= 0);
+            if (Add)
+                InterlockedAnd((PLONG)&Device->Flags, ~DO_POWER_PAGABLE);
+        }
+        else if (Restore)
+        {
+            InterlockedAnd((PLONG)&Device->Flags, ~DO_POWER_PAGABLE);
+        }
+    }
+
+    PartMgrReleaseUsage(Usage);
+    Irp->IoStatus.Status = Status;
+    IoCompleteRequest(Irp, IO_NO_INCREMENT);
+    return Status;
+}

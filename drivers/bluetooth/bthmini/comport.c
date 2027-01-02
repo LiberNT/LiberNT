@@ -539,7 +539,6 @@ BthComProcessRequest(
             if (Port->Incoming)
             {
                 Port->Events = 0;
-                Port->CleanupRequested = 0;
                 if (!Port->Dlc)
                 {
                     Port->RxHead = 0;
@@ -562,7 +561,6 @@ BthComProcessRequest(
             Port->RxHead = 0;
             Port->RxCount = 0;
             Port->Events = 0;
-            Port->CleanupRequested = 0;
             Port->PendingCreate = Request;
             Status = BthRfcommConnect(Dev, Remote, Port->ServerChannel, &BthComDlcCallbacks, Port, &Port->Dlc);
             if (Status == STATUS_PENDING)
@@ -619,6 +617,21 @@ BthComProcessRequest(
     WdfRequestCompleteWithInformation(Request, Status, NT_SUCCESS(Status) ? Information : 0);
 }
 
+static
+VOID
+BthComServiceCleanup(
+    _In_ PBTHMINI_DEVICE Dev,
+    _In_ PBTHMINI_COMPORT Port)
+{
+    if (!InterlockedExchange(&Port->CleanupRequested, 0))
+        return;
+    if (Port->Dlc)
+        BthRfcommDisconnect(Dev, Port->Dlc);
+    Port->Open = FALSE;
+    Port->RxHead = 0;
+    Port->RxCount = 0;
+}
+
 ULONG
 BthComProcess(
     _In_ PBTHMINI_DEVICE Dev)
@@ -631,16 +644,12 @@ BthComProcess(
         PBTHMINI_COMPORT Port = CONTAINING_RECORD(Entry, BTHMINI_COMPORT, Link);
         WDFREQUEST Request;
 
-        if (InterlockedExchange(&Port->CleanupRequested, 0))
-        {
-            if (Port->Dlc)
-                BthRfcommDisconnect(Dev, Port->Dlc);
-            Port->Open = FALSE;
-            Port->RxHead = 0;
-            Port->RxCount = 0;
-        }
+        BthComServiceCleanup(Dev, Port);
         while (NT_SUCCESS(WdfIoQueueRetrieveNextRequest(Port->Queue, &Request)))
+        {
+            BthComServiceCleanup(Dev, Port);
             BthComProcessRequest(Dev, Port, Request);
+        }
         if (Port->ReadDeadline)
         {
             if (Now >= Port->ReadDeadline)

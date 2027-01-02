@@ -213,13 +213,11 @@ CheckTool(PCWSTR Tool, const TOOL_TEST *Tests, ULONG Count)
     }
 }
 
-BOOL
-CreateTestFolder(PWSTR Folder)
+static BOOL
+GetLongTempPath(PWSTR Long)
 {
-    WCHAR Temp[MAX_PATH], Long[MAX_PATH];
+    WCHAR Temp[MAX_PATH];
     DWORD Length;
-    int Written;
-    BOOL Created;
 
     Length = GetTempPathW(ARRAYSIZE(Temp), Temp);
     if (!Length || Length >= ARRAYSIZE(Temp))
@@ -227,13 +225,25 @@ CreateTestFolder(PWSTR Folder)
         ok(0, "Invalid temporary path length %lu\n", Length);
         return FALSE;
     }
-    Length = GetLongPathNameW(Temp, Long, ARRAYSIZE(Long));
-    if (!Length || Length >= ARRAYSIZE(Long))
+    Length = GetLongPathNameW(Temp, Long, MAX_PATH);
+    if (!Length || Length >= MAX_PATH)
     {
         ok(0, "Invalid expanded path length %lu\n", Length);
         return FALSE;
     }
-    Written = _snwprintf(Folder, MAX_PATH, L"%lscmdutils%lu", Long, GetCurrentProcessId());
+    return TRUE;
+}
+
+BOOL
+CreateTestFolderWithPrefix(PWSTR Folder, PCWSTR Prefix)
+{
+    WCHAR Long[MAX_PATH];
+    int Written;
+    BOOL Created;
+
+    if (!GetLongTempPath(Long))
+        return FALSE;
+    Written = _snwprintf(Folder, MAX_PATH, L"%ls%ls%lu", Long, Prefix, GetCurrentProcessId());
     if (Written < 0 || Written >= MAX_PATH)
     {
         ok(0, "Test folder path is too long\n");
@@ -244,6 +254,38 @@ CreateTestFolder(PWSTR Folder)
     Created = CreateDirectoryW(Folder, NULL);
     ok(Created, "cannot create '%ls': %lu\n", Folder, GetLastError());
     return Created;
+}
+
+BOOL
+CreateShortTestFolder(PWSTR Folder)
+{
+    WCHAR Long[MAX_PATH];
+    int Written;
+    BOOL Created;
+
+    if (!GetLongTempPath(Long))
+        return FALSE;
+    if (Long[1] != L':' || Long[2] != L'\\')
+    {
+        ok(0, "Temporary path '%ls' has no volume root\n", Long);
+        return FALSE;
+    }
+    Written = _snwprintf(Folder, MAX_PATH, L"%lc%lc\\t%lu", Long[0], Long[1], GetCurrentProcessId());
+    if (Written < 0 || Written >= MAX_PATH)
+    {
+        ok(0, "Short test folder path is too long\n");
+        return FALSE;
+    }
+
+    Created = CreateDirectoryW(Folder, NULL);
+    ok(Created, "cannot create '%ls': %lu\n", Folder, GetLastError());
+    return Created;
+}
+
+BOOL
+CreateTestFolder(PWSTR Folder)
+{
+    return CreateTestFolderWithPrefix(Folder, L"cmdutils");
 }
 
 VOID
@@ -294,11 +336,20 @@ DeleteTestFolder(PCWSTR Folder)
     ok(RemoveDirectoryW(Folder), "cannot delete '%ls': %lu\n", Folder, GetLastError());
 }
 
-VOID
-EnterTestFolder(PCWSTR Folder)
+BOOL
+TryEnterTestFolder(PCWSTR Folder)
 {
     GetCurrentDirectoryW(ARRAYSIZE(Previous), Previous);
-    ok(SetCurrentDirectoryW(Folder), "cannot enter '%ls': %lu\n", Folder, GetLastError());
+    return SetCurrentDirectoryW(Folder) != FALSE;
+}
+
+BOOL
+EnterTestFolder(PCWSTR Folder)
+{
+    BOOL Entered = TryEnterTestFolder(Folder);
+
+    ok(Entered, "cannot enter '%ls': %lu\n", Folder, GetLastError());
+    return Entered;
 }
 
 VOID
@@ -642,5 +693,55 @@ CheckClosedOutput(PCWSTR Tool, const CLOSED_OUTPUT_TEST *Tests, ULONG Count)
         Shown[To] = 0;
         ok(!strcmp(Errors, Tests[Index].Errors), "closed %lu: %ls %ls reported '%s'\n", Index, Tool,
            Tests[Index].Arguments, Shown);
+    }
+}
+
+VOID
+CheckRedirectedInput(PCWSTR Tool, const REDIRECT_TEST *Tests, ULONG Count)
+{
+    SECURITY_ATTRIBUTES Security = { sizeof(Security), NULL, TRUE };
+    ULONG Index;
+    DWORD Written, Result;
+    HANDLE Read, Write;
+
+    for (Index = 0; Index < Count; ++Index)
+    {
+        const REDIRECT_TEST *Test = &Tests[Index];
+
+        if (!CreatePipe(&Read, &Write, &Security, Test->Size))
+        {
+            ok(FALSE, "Cannot create pipe for %ls: %lu\n", Tool, GetLastError());
+            return;
+        }
+        if (Test->Size && (!WriteFile(Write, Test->Input, Test->Size, &Written, NULL) || Written != Test->Size))
+        {
+            ok(FALSE, "Cannot write pipe for %ls: %lu\n", Tool, GetLastError());
+            CloseHandle(Write);
+            CloseHandle(Read);
+            return;
+        }
+        CloseHandle(Write);
+        Result = RunToolWithStdin(Tool, Test->Arguments, Read);
+        CloseHandle(Read);
+        ok(Result == Test->PipeResult, "%lu: %ls pipe returned %lu, expected %lu\n", Index, Tool, Result, Test->PipeResult);
+        if (Test->PipeErrors && !IsEnglish())
+            ok(Errors[0], "%lu: %ls pipe did not report an error\n", Index, Tool);
+        else
+            ok(!strcmp(Errors, Test->PipeErrors ? Test->PipeErrors : ""), "%lu: %ls pipe reported '%s'\n", Index, Tool, Errors);
+        ok(OutputLength == strlen(Test->PipeOutput) && !memcmp(Output, Test->PipeOutput, OutputLength),
+           "%lu: %ls pipe wrote %lu bytes '%s', expected '%s'\n", Index, Tool, OutputLength, Output, Test->PipeOutput);
+
+        Read = CreateStreamBytes(Test->Input, Test->Size);
+        if (Read == INVALID_HANDLE_VALUE)
+        {
+            ok(FALSE, "Cannot create file for %ls: %lu\n", Tool, GetLastError());
+            return;
+        }
+        Result = RunToolWithStdin(Tool, Test->Arguments, Read);
+        CloseHandle(Read);
+        ok(Result == Test->FileResult, "%lu: %ls file returned %lu, expected %lu\n", Index, Tool, Result, Test->FileResult);
+        ok(!Errors[0], "%lu: %ls file reported '%s'\n", Index, Tool, Errors);
+        ok(OutputLength == strlen(Test->FileOutput) && !memcmp(Output, Test->FileOutput, OutputLength),
+           "%lu: %ls file wrote %lu bytes '%s', expected '%s'\n", Index, Tool, OutputLength, Output, Test->FileOutput);
     }
 }

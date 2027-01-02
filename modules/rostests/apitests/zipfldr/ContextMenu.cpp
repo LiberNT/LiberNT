@@ -144,7 +144,7 @@ static void test_ItemVerb(IShellFolder *pFolder, PCUITEMID_CHILD child, LPCSTR V
         if (SUCCEEDED(hr))
         {
             DWORD *pEffect = (DWORD *)GlobalLock(medium.hGlobal);
-            ok(pEffect && *pEffect == (strcmp(Verb, "cut") ? DROPEFFECT_COPY : DROPEFFECT_MOVE),
+            ok(pEffect && *pEffect == (strcmp(Verb, "cut") ? DROPEFFECT_COPY | DROPEFFECT_LINK : DROPEFFECT_MOVE),
                "%s: drop effect %lu\n", Verb, pEffect ? *pEffect : 0);
             GlobalUnlock(medium.hGlobal);
             ReleaseStgMedium(&medium);

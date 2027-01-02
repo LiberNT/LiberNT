@@ -1,7 +1,7 @@
 macro(add_sdk_compat_header _source)
     get_filename_component(_name ${_source} NAME)
-    set(_src ${REACTOS_SOURCE_DIR}/${_source})
-    set(_dst ${REACTOS_BINARY_DIR}/sdk/include/${_name})
+    set(_src ${LIBERNT_SOURCE_DIR}/${_source})
+    set(_dst ${LIBERNT_BINARY_DIR}/sdk/include/${_name})
     add_custom_command(
         OUTPUT ${_dst}
         COMMAND ${CMAKE_COMMAND} -E copy_if_different ${_src} ${_dst}
@@ -10,8 +10,8 @@ macro(add_sdk_compat_header _source)
 endmacro()
 
 macro(add_sdk_compat_header_path _source _relative_destination)
-    set(_src ${REACTOS_SOURCE_DIR}/${_source})
-    set(_dst ${REACTOS_BINARY_DIR}/sdk/include/${_relative_destination})
+    set(_src ${LIBERNT_SOURCE_DIR}/${_source})
+    set(_dst ${LIBERNT_BINARY_DIR}/sdk/include/${_relative_destination})
     get_filename_component(_dst_dir ${_dst} DIRECTORY)
     add_custom_command(
         OUTPUT ${_dst}

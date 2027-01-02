@@ -9,12 +9,12 @@ add_dependencies(msvcp140_threaddll psdk)
 add_importlibs(msvcp140_threaddll kernel32)
 
 get_property(INCLUDE_DIRS DIRECTORY . PROPERTY INCLUDE_DIRECTORIES)
-list(REMOVE_ITEM INCLUDE_DIRS "${REACTOS_SOURCE_DIR}/sdk/include/crt")
+list(REMOVE_ITEM INCLUDE_DIRS "${LIBERNT_SOURCE_DIR}/sdk/include/crt")
 set_property(DIRECTORY . PROPERTY INCLUDE_DIRECTORIES ${INCLUDE_DIRS})
-include_directories(${REACTOS_SOURCE_DIR}/sdk/include/ucrt)
+include_directories(${LIBERNT_SOURCE_DIR}/sdk/include/ucrt)
 
 add_definitions(-DWINETEST_USE_DBGSTR_LONGLONG)
-add_compile_options(-include ${REACTOS_SOURCE_DIR}/dll/win32/msvcp140/msvcp140_crt.h)
+add_compile_options(-include ${LIBERNT_SOURCE_DIR}/dll/win32/msvcp140/msvcp140_crt.h)
 
 list(APPEND SOURCE
     msvcp140.c

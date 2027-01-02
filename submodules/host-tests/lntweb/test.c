@@ -207,6 +207,11 @@ NativeFetch(JSContext *Context, JSValueConst This, int Count, JSValueConst *Argu
     CopyString(Context, Arguments[0], Url, sizeof(Url));
     if (strcmp(Url, "https://portal.example/js/app.js") == 0)
         return JS_NewString(Context, "window.appLoaded = document.currentScript.getAttribute('data-app');");
+    if (strcmp(Url, "https://portal.example/css/slide.css") == 0)
+        return JS_NewString(Context, "/* sheet */html[dir=ltr] .animate.out{animation-name:hide;-webkit-animation-name:hide}"
+                                     ".animate{color:red;animation-duration:.25s}@keyframes hide{from{left:0}to{left:-200px}}");
+    if (strcmp(Url, "https://portal.example/css/print.css") == 0)
+        return JS_NewString(Context, ".paper{animation:hide .1s}");
     return JS_NULL;
 }
 
@@ -410,7 +415,7 @@ static JSContext *
 Open(JSRuntime **Runtime, const char *Library, size_t LibraryLength, const char *Bootstrap, size_t BootstrapLength)
 {
     static const char *const Unused[] = { "discarded", "jscriptFunctions", "legacyScript", "limitScripts", "messageHandled",
-                                          "messagePosted", "scroll", "storage", "stylesheet", "syncSend" };
+                                          "messagePosted", "plainProtoLiterals", "scroll", "storage", "stylesheet", "syncSend" };
     JSContext *Context;
     JSValue Global, Native;
 
@@ -790,6 +795,139 @@ TestScriptError(const char *Library, size_t LibraryLength, const char *Bootstrap
 }
 
 
+static void
+TestReplacedFunctions(const char *Library, size_t LibraryLength, const char *Bootstrap, size_t BootstrapLength)
+{
+    static const char Page[] =
+        "<!DOCTYPE html><html><head><meta http-equiv=\"X-UA-Compatible\" content=\"IE=edge\"><title>wait</title><script>"
+        "var define = Object.defineProperty;"
+        "Object.defineProperty = function (o, k, d) { if (typeof k !== 'string') throw new Error('page'); return define(o, k, d); };"
+        "Object.keys = Object.getOwnPropertyNames = Array.from = function () { throw new Error('page'); };"
+        "var request = new XMLHttpRequest(), states = '';"
+        "request.open('GET', '/api/none');"
+        "request.onreadystatechange = function () { states += request.readyState; };"
+        "request.send();"
+        "</script></head><body><p id=\"text\">text</p></body></html>";
+    JSRuntime *Runtime;
+    JSContext *Context = Open(&Runtime, Library, LibraryLength, Bootstrap, BootstrapLength);
+    char *Text;
+
+    Load(Runtime, Context, Page, "https://portal.example/replaced");
+    CHECK(Reports == 0, "%d reports with replaced functions", Reports);
+    Text = Query(Context, "states");
+    CHECK(strcmp(Text, "4") == 0, "the request went through the states %s", Text);
+    free(Text);
+    Text = Query(Context, "String(__lntSerialize().indexOf('text</p>') > 0)");
+    CHECK(strcmp(Text, "true") == 0, "the page did not serialize with replaced functions");
+    free(Text);
+    Text = Query(Context, "(function () { try { Object.keys({}); } catch (e) { return e.message; } })()");
+    CHECK(strcmp(Text, "page") == 0, "the page lost its own Object.keys: %s", Text);
+    free(Text);
+    Text = Query(Context, "document.querySelectorAll('p').item(0).id + document.body.childNodes.item(0).id");
+    CHECK(strcmp(Text, "texttext") == 0, "the items of a node list: %s", Text);
+    free(Text);
+    Close(Runtime, Context);
+}
+
+static void
+TestSupportedLocales(const char *Library, size_t LibraryLength, const char *Bootstrap, size_t BootstrapLength)
+{
+    static const char Page[] =
+        "<!DOCTYPE html><html><head><meta http-equiv=\"X-UA-Compatible\" content=\"IE=edge\"></head><body><script>"
+        "function failure(f) { try { f(); return 'none'; } catch (e) { return e.name; } }"
+        "var out = [];"
+        "['Collator', 'DateTimeFormat', 'NumberFormat'].forEach(function (name) {"
+        "    var c = Intl[name];"
+        "    out.push(c.supportedLocalesOf().length, c.supportedLocalesOf('en-us').join(), c.supportedLocalesOf([]).length,"
+        "             c.supportedLocalesOf(['en', 'zz-ZZ', 'en-GB', 'en']).join('+'), failure(function () { c.supportedLocalesOf('e'); }),"
+        "             failure(function () { c.supportedLocalesOf(null); }), failure(function () { c.supportedLocalesOf([1]); }));"
+        "});"
+        "</script></body></html>";
+    static const char Expected[] = "0,en-US,0,en+en-GB,RangeError,TypeError,TypeError";
+    char Text3[3 * sizeof(Expected)];
+    JSRuntime *Runtime;
+    JSContext *Context = Open(&Runtime, Library, LibraryLength, Bootstrap, BootstrapLength);
+    char *Text;
+
+    snprintf(Text3, sizeof(Text3), "%s,%s,%s", Expected, Expected, Expected);
+    Load(Runtime, Context, Page, "https://portal.example/locales");
+    Text = Query(Context, "out.join()");
+    CHECK(strcmp(Text, Text3) == 0, "supportedLocalesOf: %s", Text);
+    free(Text);
+    Text = Query(Context, "typeof ErrorEvent + '|' + (new Error('x') instanceof ErrorEvent) + '|' + (Object.getPrototypeOf(ErrorEvent.prototype) === Event.prototype)");
+    CHECK(strcmp(Text, "object|false|true") == 0, "ErrorEvent: %s", Text);
+    free(Text);
+    Close(Runtime, Context);
+}
+
+static void
+TestInsertedRules(const char *Library, size_t LibraryLength, const char *Bootstrap, size_t BootstrapLength)
+{
+    static const char Page[] =
+        "<!DOCTYPE html><html><head><meta http-equiv=\"X-UA-Compatible\" content=\"IE=edge\"><style>.first { color: red; }</style>"
+        "</head><body><div id=\"box\">box</div><script>"
+        "var ends = [], box = document.getElementById('box'), style = document.createElement('style'), sheet;"
+        "document.head.appendChild(style); sheet = style.sheet;"
+        "sheet.insertRule('.unused{top:3px;}', 0);"
+        "sheet.insertRule('.timed{animation-duration:0.25s;}', 0);"
+        "sheet.insertRule('.named{animation-name:slide;}', 1);"
+        "sheet.insertRule('@keyframes slide{from{left:9px;}to{left:0px;}}', 0);"
+        "sheet.deleteRule(3);"
+        "box.addEventListener('animationend', function (e) { ends.push(e.animationName); });"
+        "box.className = 'timed named';"
+        "</script></body></html>";
+    JSRuntime *Runtime;
+    JSContext *Context = Open(&Runtime, Library, LibraryLength, Bootstrap, BootstrapLength);
+    char *Text;
+
+    Load(Runtime, Context, Page, "https://portal.example/rules");
+    Text = Query(Context, "sheet.cssRules.length");
+    CHECK(strcmp(Text, "3") == 0, "the sheet has %s rules", Text);
+    free(Text);
+    Text = Query(Context, "/<style data-lntid=\"\\d+\">([^<]*)<\\/style><\\/head>/.exec(__lntSerialize())[1].replace(/\\s/g, '')");
+    CHECK(strcmp(Text, "@keyframesslide{0%{left:9px;}100%{left:0px;}}.timed{animation-duration:0.25s;}.named{animation-name:slide;}") == 0,
+          "the rules the view gets: %s", Text);
+    free(Text);
+    Text = Query(Context, "/<style data-lntid=\"\\d+\">([^<]*)<\\/style>/.exec(__lntSerialize())[1]");
+    CHECK(strcmp(Text, ".first { color: red; }") == 0, "the untouched sheet: %s", Text);
+    free(Text);
+    Text = Query(Context, "style.textContent + '|' + ends.join()");
+    CHECK(strcmp(Text, "|slide") == 0, "the element's own text and the ended animations: %s", Text);
+    free(Text);
+    Text = Query(Context, "sheet.insertRule('#box{color:lime;}', 3), box.currentStyle ? box.currentStyle.color : getComputedStyle(box).color");
+    CHECK(strcmp(Text, "lime") == 0 || strcmp(Text, "rgb(0, 255, 0)") == 0, "the colour of an inserted rule: %s", Text);
+    free(Text);
+    Run(Context, "sheet.deleteRule(3);");
+    Run(Context, "__lntRenderCheck(); __lntRenderCheck();");
+    Text = Query(Context, "__lntRenderCheck() + '|' + (sheet.deleteRule(2), sheet.insertRule('.other{top:1px;}', 2), __lntRenderCheck())");
+    CHECK(strcmp(Text, "false|true") == 0, "a replaced rule asks for a new layout: %s", Text);
+    free(Text);
+    Close(Runtime, Context);
+}
+
+static void
+TestLinkedAnimation(const char *Library, size_t LibraryLength, const char *Bootstrap, size_t BootstrapLength)
+{
+    static const char Page[] =
+        "<!DOCTYPE html><html dir=\"ltr\"><head><meta http-equiv=\"X-UA-Compatible\" content=\"IE=edge\">"
+        "<link rel=\"stylesheet\" href=\"/css/slide.css\"><link rel=\"stylesheet\" media=\"print\" href=\"/css/print.css\">"
+        "<link rel=\"icon\" href=\"/css/print.css\"></head><body><div id=\"box\">box</div><div id=\"sheet\">sheet</div><script>"
+        "var ends = [];"
+        "document.addEventListener('animationend', function (e) { ends.push(e.target.id + ':' + e.animationName); });"
+        "document.getElementById('box').className = 'animate out';"
+        "document.getElementById('sheet').className = 'paper';"
+        "</script></body></html>";
+    JSRuntime *Runtime;
+    JSContext *Context = Open(&Runtime, Library, LibraryLength, Bootstrap, BootstrapLength);
+    char *Text;
+
+    Load(Runtime, Context, Page, "https://portal.example/linked");
+    Text = Query(Context, "ends.join()");
+    CHECK(strcmp(Text, "box:hide") == 0, "the ended animations of the linked sheets: %s", Text);
+    free(Text);
+    Close(Runtime, Context);
+}
+
 int
 main(int argc, char **argv)
 {
@@ -815,6 +953,10 @@ main(int argc, char **argv)
     TestEmptyPage(Library, LibraryLength, Bootstrap, BootstrapLength);
     TestScriptError(Library, LibraryLength, Bootstrap, BootstrapLength);
     TestStyleChange(Library, LibraryLength, Bootstrap, BootstrapLength);
+    TestReplacedFunctions(Library, LibraryLength, Bootstrap, BootstrapLength);
+    TestInsertedRules(Library, LibraryLength, Bootstrap, BootstrapLength);
+    TestLinkedAnimation(Library, LibraryLength, Bootstrap, BootstrapLength);
+    TestSupportedLocales(Library, LibraryLength, Bootstrap, BootstrapLength);
     free(Library);
     free(Bootstrap);
     free(Layout);

@@ -461,7 +461,7 @@ SamValidateNormalUser(
     }
 
     if (!PwdData->IsNetwork &&
-        !PwdData->TrustedClient &&
+        !PwdData->ConsoleLogon &&
         !UserInfo->All.NtPasswordPresent &&
         MsvpLimitBlankPasswordUse())
     {

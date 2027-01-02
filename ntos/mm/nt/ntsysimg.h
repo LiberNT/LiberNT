@@ -15,6 +15,8 @@
 
 #define MI_EXPORT_FORWARD_DEPTH 8
 
+#define MI_LOAD_IMAGE_IN_SESSION 0x1
+
 extern BOOLEAN MmEnforceWriteProtection;
 
 VOID
@@ -34,6 +36,10 @@ MiPublishSystemImage(
 
 VOID
 MiWithdrawSystemImage(
+    _In_ PKLDR_DATA_TABLE_ENTRY Entry);
+
+VOID
+MiRememberUnloadedDriver(
     _In_ PKLDR_DATA_TABLE_ENTRY Entry);
 
 PKLDR_DATA_TABLE_ENTRY

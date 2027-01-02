@@ -582,6 +582,10 @@ MiInitializePhase0(
     if (SystemPteBytes > InitialPteBytes)
         MiSystemPtesAllowGrowth(&MiSystem, SystemPteBytes >> PAGE_SHIFT, MI_SYSPTE_32BIT_GROW_BYTES >> PAGE_SHIFT);
 
+    Status = MiSystemImagesInitialize(&MiSystem, MI_SYSTEM_IMAGE_BYTES >> PAGE_SHIFT);
+    if (!NT_SUCCESS(Status))
+        KeBugCheckEx(MEMORY_MANAGEMENT, 0x53494D47, (ULONG_PTR)Status, 0, 0);
+
     Status = MiPrepareDirectMap();
     if (!NT_SUCCESS(Status))
         KeBugCheckEx(MEMORY_MANAGEMENT, 0x53505445, (ULONG_PTR)Status, 0, 0);
@@ -698,10 +702,13 @@ MiInitializePhase0(
         KPROCESS_DTB1(&PsIdleProcess->Pcb) = KPROCESS_DTB1(&Process->Pcb);
     }
 
+    /* FIXME: the entries are laid out as MI_PFN, not as the Windows MMPFN. */
+    MmPfnDatabase = (PMMPFN)MiSystem.Pfn.Pfn;
     MmAvailablePages = (PFN_NUMBER)MiPfnAvailablePages(&MiSystem.Pfn);
     MmResidentAvailablePages = MmAvailablePages;
     MiSystem.CommitLimit = (LONG64)MmAvailablePages + MI_ATOMIC_READ64(&MiSystem.CommittedPages);
-    MiSystem.UnusedSegmentLimit = MI_NT_UNUSED_SEGMENT_LIMIT;
+    MiSystem.UnusedSegmentLimit =
+        (ULONG)(min(PhysicalBytes, min(NonPagedBytes, PagedBytes)) / MI_NT_BYTES_PER_UNUSED_SEGMENT);
     MiSystem.ChargeOwnerCommit = MiChargeProcessCommit;
     MiSystem.ReturnOwnerCommit = MiReturnProcessCommit;
     MiSystem.OwnerProcessors = MiProcessTlbProcessors;

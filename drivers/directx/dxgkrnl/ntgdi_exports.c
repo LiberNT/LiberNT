@@ -9,7 +9,7 @@
 #include <libernt/rddm/rxgkntgdi.h>
 
 /*
- * Windows keeps these syscall entry points in dxgkrnl.  ReactOS keeps user
+ * Windows keeps these syscall entry points in dxgkrnl.  LiberNT keeps user
  * capture and nested-buffer marshalling in win32k, so each exported entry
  * returns through the registered win32k dispatcher before it reaches the
  * existing dxgkrnl core.  That preserves the native public ABI without

@@ -352,7 +352,7 @@ CCabinetWindow::RefreshGlyphs()
     };
     static const LPCWSTR ViewGlyphs[] = { L"text_bullet_list_ltr_16_regular", L"grid_16_regular" };
     static const LPCWSTR DropGlyphs[] = { L"chevron_down_12_regular" };
-    static const LPCWSTR PinGlyphs[] = { L"pin_16_regular" };
+    static const LPCWSTR PinGlyphs[] = { L"pin_16_regular", L"pin_off_16_regular" };
     static const LPCWSTR ChevronGlyphs[] = { L"chevron_right_16_regular", L"chevron_down_16_regular" };
     static const struct { int Image; ShellFrame::GlyphTone Accent; } Tones[] =
     {
@@ -735,6 +735,8 @@ void
 CCabinetWindow::ExtendFrame()
 {
     MARGINS margins = { 0, 0, ClientCaption() ? TabStripHeight() : 0, 0 };
+    CabinetPalette palette;
+    BOOL dark;
 
     if (m_Spec && ClientCaption())
     {
@@ -744,6 +746,9 @@ CCabinetWindow::ExtendFrame()
 
     SetPropW(m_hwnd, DWM_PROP_OPAQUE_FRAME_PAINT, (HANDLE)1);
     DwmExtendFrameIntoClientArea(m_hwnd, &margins);
+    CabinetGetPalette(&palette);
+    dark = GetRValue(palette.Body) * 299 + GetGValue(palette.Body) * 587 + GetBValue(palette.Body) * 114 < 128000;
+    DwmSetWindowAttribute(m_hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE, &dark, sizeof(dark));
 }
 
 BOOL
@@ -2559,6 +2564,7 @@ CCabinetWindow::ReloadNavigationRoots()
 
     if (!m_Navigation || (m_QuickAccess == QuickAccessEnabled() && m_NavigationSpec == m_Spec))
         return;
+    CancelPinGesture();
     m_Navigation->RemoveAllRoots();
     for (UINT i = 0; i < m_NavigationRootCount; i++)
         m_NavigationRoots[i]->Release();
@@ -2585,6 +2591,7 @@ CCabinetWindow::ReloadNavigationPins()
 
     if (!m_Navigation)
         return;
+    CancelPinGesture();
     for (UINT i = m_PinStart; i < m_PinnedCount; i++)
     {
         m_Navigation->RemoveRoot(m_NavigationRoots[i]);
@@ -2778,7 +2785,7 @@ CCabinetWindow::NavigationGlassProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM l
     CCabinetWindow *window = (CCabinetWindow *)data;
 
     UNREFERENCED_PARAMETER(id);
-    if (!window->m_Spec && window->NavigationMouse(hwnd, msg, lParam))
+    if ((!window->m_Spec || window->m_PinGesture.Tree) && window->NavigationMouse(hwnd, msg, wParam, lParam))
         return 0;
     if (msg == WM_ERASEBKGND && window->GlassNavigation())
         return 1;
@@ -3845,6 +3852,7 @@ CCabinetWindow::DrawNavigationItem(HDC dc, const RECT &rc, const NSTCCUSTOMDRAW 
     if ((item->uItemState & CDIS_FOCUS) && tree && GetFocus() == tree &&
         !(SendMessageW(m_hwnd, WM_QUERYUISTATE, 0, 0) & UISF_HIDEFOCUS))
         DrawFocusRect(dc, &plate);
+    DrawPinMark(dc, plate, index, palette.GlyphAccent);
     return TRUE;
 }
 
@@ -3938,7 +3946,8 @@ CCabinetWindow::DrawPlainNavigationItem(HDC dc, const RECT &rc, const NSTCCUSTOM
     index = item->iLevel ? -1 : NavigationRoot(item->psi);
     if (index >= (int)m_PinStart && index < (int)m_PinnedCount && m_Images[7])
     {
-        ImageList_Draw(m_Images[7], 0, dc, row.right - size, (row.top + row.bottom - size) / 2, ILD_TRANSPARENT);
+        ImageList_Draw(m_Images[7], hot && m_PinHot ? 1 : 0, dc, row.right - size,
+                       (row.top + row.bottom - size) / 2, ILD_TRANSPARENT);
         label.right = row.right - size - Scale(4);
     }
     NavigationText(dc, item->pszText ? item->pszText : L"", label, (HFONT)SendMessageW(tree, WM_GETFONT, 0, 0), ink,
@@ -3946,32 +3955,36 @@ CCabinetWindow::DrawPlainNavigationItem(HDC dc, const RECT &rc, const NSTCCUSTOM
     if ((item->uItemState & CDIS_FOCUS) && GetFocus() == tree &&
         !(SendMessageW(m_hwnd, WM_QUERYUISTATE, 0, 0) & UISF_HIDEFOCUS))
         DrawFocusRect(dc, &row);
+    DrawPinMark(dc, row, index, palette.GlyphAccent);
     return TRUE;
 }
 
 void
-CCabinetWindow::SetNavigationHot(HWND tree, HTREEITEM item)
+CCabinetWindow::SetNavigationHot(HWND tree, HTREEITEM item, bool pin)
 {
     RECT rc;
 
-    if (item == m_NavigationHot)
+    if (item == m_NavigationHot && pin == m_PinHot)
         return;
     if (m_NavigationHot && TreeView_GetItemRect(tree, m_NavigationHot, &rc, FALSE))
         InvalidateRect(tree, &rc, FALSE);
     m_NavigationHot = item;
+    m_PinHot = pin;
     if (item && TreeView_GetItemRect(tree, item, &rc, FALSE))
         InvalidateRect(tree, &rc, FALSE);
 }
 
 BOOL
-CCabinetWindow::NavigationMouse(HWND tree, UINT msg, LPARAM lParam)
+CCabinetWindow::NavigationMouse(HWND tree, UINT msg, WPARAM wParam, LPARAM lParam)
 {
     TVHITTESTINFO hit = { { GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam) } };
     TVITEMEXW data = { TVIF_CHILDREN | TVIF_INTEGRAL };
     HTREEITEM parent;
-    RECT row;
-    int left;
+    RECT row, client, button;
+    int left, index = -1;
 
+    if (m_PinGesture.Tree && TrackPinGesture(msg, wParam, hit.pt))
+        return TRUE;
     if (msg == WM_MOUSELEAVE)
         SetNavigationHot(tree, NULL);
     if (msg != WM_MOUSEMOVE && msg != WM_LBUTTONDOWN && msg != WM_LBUTTONDBLCLK && msg != WM_RBUTTONDOWN)
@@ -3985,13 +3998,28 @@ CCabinetWindow::NavigationMouse(HWND tree, UINT msg, LPARAM lParam)
     }
     if (data.iIntegral > 1)
         row.top = row.bottom - TreeView_GetItemHeight(tree);
+    GetClientRect(tree, &client);
+    int middle = (row.top + row.bottom) / 2;
+    SetRect(&button, client.right - Scale(20), middle - Scale(10), client.right, middle + Scale(10));
+    bool pin = m_Images[7] && PtInRect(&button, hit.pt);
+    if ((pin || msg == WM_LBUTTONDOWN) && hit.pt.y >= row.top && !TreeView_GetParent(tree, data.hItem))
+    {
+        UINT i = 0;
+        for (HTREEITEM prev = TreeView_GetPrevSibling(tree, data.hItem); prev; prev = TreeView_GetPrevSibling(tree, prev))
+            ++i;
+        if (i >= m_PinStart && i < m_PinnedCount)
+            index = i;
+    }
+    pin = pin && index >= 0;
     if (msg == WM_MOUSEMOVE)
     {
         TRACKMOUSEEVENT track = { sizeof(track), TME_LEAVE, tree, 0 };
 
-        SetNavigationHot(tree, hit.pt.y >= row.top ? data.hItem : NULL);
+        SetNavigationHot(tree, hit.pt.y >= row.top ? data.hItem : NULL, pin);
         TrackMouseEvent(&track);
-        return FALSE;
+        if (pin)
+            SetCursor(LoadCursorW(NULL, IDC_HAND));
+        return pin;
     }
     if (hit.pt.y < row.top)
         return TRUE;
@@ -4003,6 +4031,18 @@ CCabinetWindow::NavigationMouse(HWND tree, UINT msg, LPARAM lParam)
     if (data.cChildren && hit.pt.x >= left && hit.pt.x < left + Scale(28))
     {
         TreeView_Expand(tree, data.hItem, TVE_TOGGLE);
+        return TRUE;
+    }
+    if (index >= 0)
+    {
+        if (msg == WM_LBUTTONDBLCLK)
+            return pin;
+        row.left = client.left;
+        row.right = client.right;
+        m_PinGesture = { tree, hit.pt, pin ? button : row, index, pin, false };
+        SetCapture(tree);
+        if (GetCapture() != tree)
+            CancelPinGesture();
         return TRUE;
     }
     return FALSE;
@@ -5237,6 +5277,11 @@ CCabinetWindow::TranslateAcceleratorMessage(MSG *msg)
 
     if (!m_hwnd || (msg->hwnd != m_hwnd && !IsChild(m_hwnd, msg->hwnd)))
         return FALSE;
+    if (m_PinGesture.Tree && msg->message == WM_KEYDOWN && msg->wParam == VK_ESCAPE)
+    {
+        CancelPinGesture();
+        return TRUE;
+    }
     if (msg->message == WM_KEYDOWN && msg->wParam == VK_F6)
     {
         CycleFocus();

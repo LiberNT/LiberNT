@@ -477,6 +477,9 @@ void WCMD_HandleTildeModifiers(WCHAR **start, BOOL atExecute)
   BOOL  exists          = TRUE;
   BOOL  skipFileParsing = FALSE;
   BOOL  doneModifier    = FALSE;
+#ifdef __LIBERNT__
+  BOOL  batchParameter  = FALSE;
+#endif
 
   /* Search forwards until find invalid character modifier */
   for (; *lastModifier && wcschr(validmodifiers, towlower(*lastModifier)); lastModifier = pos++) {
@@ -491,7 +494,12 @@ void WCMD_HandleTildeModifiers(WCHAR **start, BOOL atExecute)
     WINE_TRACE("Looking backwards for parameter id: %s\n",
                wine_dbgstr_w(lastModifier));
 
+#ifdef __LIBERNT__
+    if (!atExecute && WCMD_is_in_context(NULL) && *lastModifier >= '0' && *lastModifier <= '9') {
+      batchParameter = TRUE;
+#else
     if (!atExecute && context && (*lastModifier >= '0' && *lastModifier <= '9')) {
+#endif
       /* Its a valid parameter identifier - OK */
       break;
 
@@ -518,6 +526,12 @@ void WCMD_HandleTildeModifiers(WCHAR **start, BOOL atExecute)
      Special case param 0 - With %~0 you get the batch label which was called
      whereas if you start applying other modifiers to it, you get the filename
      the batch label is in                                                     */
+#ifdef __LIBERNT__
+  /* A digit can also name a FOR variable at execution time. */
+  if (!batchParameter) {
+    lstrcpyW(outputparam, forloopcontext->variable[*lastModifier]);
+  } else
+#endif
   if (*lastModifier == '0' && modifierLen > 1 && context->batch_file) {
     lstrcpyW(outputparam, context->batch_file->path_name);
   } else if ((*lastModifier >= '0' && *lastModifier <= '9')) {

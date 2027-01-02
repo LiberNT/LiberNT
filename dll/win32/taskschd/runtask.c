@@ -65,29 +65,46 @@ static HRESULT WINAPI runtask_QueryInterface(IRunningTask *iface, REFIID riid, v
 
 static HRESULT WINAPI runtask_GetTypeInfoCount(IRunningTask *iface, UINT *count)
 {
+#ifdef __LIBERNT__
+    return dispatch_get_type_info_count(count);
+#else
     FIXME("%p,%p: stub\n", iface, count);
     return E_NOTIMPL;
+#endif
 }
 
 static HRESULT WINAPI runtask_GetTypeInfo(IRunningTask *iface, UINT index, LCID lcid, ITypeInfo **info)
 {
+#ifdef __LIBERNT__
+    return dispatch_get_type_info(&IID_IRunningTask, index, info);
+#else
     FIXME("%p,%u,%lu,%p: stub\n", iface, index, lcid, info);
     return E_NOTIMPL;
+#endif
 }
 
 static HRESULT WINAPI runtask_GetIDsOfNames(IRunningTask *iface, REFIID riid, LPOLESTR *names, UINT count,
                                             LCID lcid, DISPID *dispid)
 {
+#ifdef __LIBERNT__
+    return dispatch_get_ids_of_names(&IID_IRunningTask, names, count, dispid);
+#else
     FIXME("%p,%s,%p,%u,%lu,%p: stub\n", iface, debugstr_guid(riid), names, count, lcid, dispid);
     return E_NOTIMPL;
+#endif
 }
 
 static HRESULT WINAPI runtask_Invoke(IRunningTask *iface, DISPID dispid, REFIID riid, LCID lcid, WORD flags,
                                      DISPPARAMS *params, VARIANT *result, EXCEPINFO *excepinfo, UINT *argerr)
 {
+#ifdef __LIBERNT__
+    TRACE("%p,%ld,%04x\n", iface, dispid, flags);
+    return dispatch_invoke(iface, &IID_IRunningTask, dispid, flags, params, result, excepinfo, argerr);
+#else
     FIXME("%p,%ld,%s,%04lx,%04x,%p,%p,%p,%p: stub\n", iface, dispid, debugstr_guid(riid), lcid, flags,
           params, result, excepinfo, argerr);
     return E_NOTIMPL;
+#endif
 }
 
 static HRESULT WINAPI runtask_get_Name(IRunningTask *iface, BSTR *name)

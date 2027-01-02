@@ -336,8 +336,11 @@ ExpQueryModuleInformationWorker(
     ANSI_STRING Ansi;
     NTSTATUS Status = STATUS_SUCCESS;
 
+    ASSERT(KeGetCurrentIrql() <= APC_LEVEL);
+    ASSERT(ReturnLength != NULL);
     KeEnterCriticalRegion();
     ExAcquireResourceSharedLite(&PsLoadedModuleResource, TRUE);
+    ASSERT(ExIsResourceAcquiredSharedLite(&PsLoadedModuleResource) != 0);
 
     for (Entry = PsLoadedModuleList.Flink;
          Entry != &PsLoadedModuleList;
@@ -362,6 +365,7 @@ ExpQueryModuleInformationWorker(
     Fit = min(Count,
               (Length - FIELD_OFFSET(RTL_PROCESS_MODULES, Modules)) /
                   (ULONG)sizeof(RTL_PROCESS_MODULE_INFORMATION));
+    ASSERT(Fit <= Count);
     if (Fit != Count) Status = STATUS_INFO_LENGTH_MISMATCH;
 
     Modules->NumberOfModules = Count;
@@ -374,16 +378,15 @@ ExpQueryModuleInformationWorker(
 
         Module = CONTAINING_RECORD(Entry, KLDR_DATA_TABLE_ENTRY, InLoadOrderLinks);
 
-        RtlZeroMemory(Info, sizeof(*Info));
-
-        Info->Section = 0;
-        Info->MappedBase = NULL;
+        /* Windows leaves Section and MappedBase untouched. */
         Info->ImageBase = Module->DllBase;
         Info->ImageSize = Module->SizeOfImage;
         Info->Flags = Module->Flags;
         Info->LoadOrderIndex = (USHORT)Index;
         Info->InitOrderIndex = 0;
         Info->LoadCount = Module->LoadCount;
+        Info->OffsetToFileName = 0;
+        RtlZeroMemory(Info->FullPathName, sizeof(Info->FullPathName));
 
         Ansi.Buffer = Info->FullPathName;
         Ansi.Length = 0;
@@ -500,7 +503,7 @@ NTSTATUS NTAPI ExpQueryProcessInformation(_Out_opt_ PVOID, _In_ ULONG,
 NTSTATUS NTAPI ExpQueryProcessIdInformation(
     _Inout_ PSYSTEM_PROCESS_ID_INFORMATION);
 NTSTATUS NTAPI ExpQuerySessionProcessInformation(
-    _Inout_ PSYSTEM_SESSION_PROCESS_INFORMATION, _Out_ PULONG);
+    _In_ PSYSTEM_SESSION_PROCESS_INFORMATION, _Out_ PULONG);
 NTSTATUS NTAPI ExpQueryHandleInformation(_Out_opt_ PVOID, _In_ ULONG,
     _Out_ PULONG, _In_ BOOLEAN);
 NTSTATUS NTAPI ExpQueryObjectInformation(_Out_opt_ PVOID, _In_ ULONG,
@@ -1363,8 +1366,7 @@ NtQuerySystemInformation(
                     break;
                 }
 
-                /* TODO: kernel-mode code integrity is not enforced, so no option is reported */
-                ((PSYSTEM_CODEINTEGRITY_INFORMATION)SystemInformation)->CodeIntegrityOptions = 0;
+                ((PSYSTEM_CODEINTEGRITY_INFORMATION)SystemInformation)->CodeIntegrityOptions = MmQueryCodeIntegrityOptions();
                 Status = STATUS_SUCCESS;
                 break;
             }
@@ -2291,21 +2293,12 @@ NtSetSystemInformation(
 
             case SystemMemoryListInformation:
             {
-                if (Length != sizeof(ULONG))
-                {
+                if (Length < sizeof(ULONG))
                     Status = STATUS_INFO_LENGTH_MISMATCH;
-                    break;
-                }
-
-                if (!SeSinglePrivilegeCheck(SeProfileSingleProcessPrivilege,
-                                            PreviousMode))
-                {
-                    Status = STATUS_ACCESS_DENIED;
-                    break;
-                }
-
-                /* TODO: the page lists cannot be emptied on request. */
-                Status = STATUS_NOT_IMPLEMENTED;
+                else if (SystemInformation == NULL)
+                    Status = STATUS_ACCESS_VIOLATION;
+                else
+                    Status = MmSetMemoryListInformation(*(PULONG)SystemInformation, PreviousMode);
                 break;
             }
 
@@ -2313,6 +2306,7 @@ NtSetSystemInformation(
             {
                 SECURITY_SUBJECT_CONTEXT Subject;
                 BOOLEAN Administrator;
+                PTOKEN Token;
 
                 if (Length != sizeof(ULONG))
                 {
@@ -2324,7 +2318,8 @@ NtSetSystemInformation(
                 {
                     SeCaptureSubjectContext(&Subject);
                     SeLockSubjectContext(&Subject);
-                    Administrator = SeTokenIsAdmin(SeQuerySubjectContextToken(&Subject));
+                    Token = SepQueryDecidingToken(&Subject);
+                    Administrator = Token != NULL && SeTokenIsAdmin(Token);
                     SeUnlockSubjectContext(&Subject);
                     SeReleaseSubjectContext(&Subject);
                     if (!Administrator)

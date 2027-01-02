@@ -236,6 +236,10 @@ static HRESULT enum_key( HKEY root, const WCHAR *subkey, VARIANT *names, IWbemCo
         hr = to_bstr_array( strings, i, names );
         free_bstr_array( strings, i );
     }
+#ifdef __LIBERNT__
+    else if (i > 0)
+        free_bstr_array( strings, i );
+#endif
     set_variant( VT_UI4, res, NULL, retval );
     RegCloseKey( hkey );
     free( strings );
@@ -306,8 +310,8 @@ static HRESULT enum_values( HKEY root, const WCHAR *subkey, VARIANT *names, VARI
 {
     HKEY hkey = NULL;
     HRESULT hr = S_OK;
-    BSTR *value_names = NULL;
-    DWORD count, buflen, len, *value_types = NULL;
+    BSTR *value_names = NULL, *tmp_names;
+    DWORD count, buflen, len, *value_types = NULL, *tmp_types;
     LONG res, i = 0;
     WCHAR *buf = NULL;
 
@@ -317,6 +321,9 @@ static HRESULT enum_values( HKEY root, const WCHAR *subkey, VARIANT *names, VARI
     if ((res = RegQueryInfoKeyW( hkey, NULL, NULL, NULL, NULL, NULL, NULL, &count, &buflen, NULL, NULL, NULL )))
         goto done;
 
+#ifdef __LIBERNT__
+    if (!count) count = 1;
+#endif
     hr = E_OUTOFMEMORY;
     if (!(buf = malloc( (buflen + 1) * sizeof(WCHAR) ))) goto done;
     if (!(value_names = malloc( count * sizeof(BSTR) ))) goto done;
@@ -325,6 +332,14 @@ static HRESULT enum_values( HKEY root, const WCHAR *subkey, VARIANT *names, VARI
     hr = S_OK;
     for (;;)
     {
+        if (i >= count)
+        {
+            count *= 2;
+            if (!(tmp_names = realloc( value_names, count * sizeof(*tmp_names) ))) { hr = E_OUTOFMEMORY; break; }
+            value_names = tmp_names;
+            if (!(tmp_types = realloc( value_types, count * sizeof(*tmp_types) ))) { hr = E_OUTOFMEMORY; break; }
+            value_types = tmp_types;
+        }
         len = buflen + 1;
         res = RegEnumValueW( hkey, i, buf, &len, NULL, &value_types[i], NULL, NULL );
         if (res == ERROR_NO_MORE_ITEMS)
@@ -355,6 +370,10 @@ static HRESULT enum_values( HKEY root, const WCHAR *subkey, VARIANT *names, VARI
         free_bstr_array( value_names, i );
         if (hr == S_OK) hr = to_i4_array( value_types, i, types );
     }
+#ifdef __LIBERNT__
+    else if (i > 0)
+        free_bstr_array( value_names, i );
+#endif
 
 done:
     set_variant( VT_UI4, res, NULL, retval );

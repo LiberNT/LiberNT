@@ -1,11 +1,13 @@
 
 list(APPEND SOURCE
     ../include/msgtrace.c
+    AnimateFrameSize.c
     button.c
     ButtonBoxPlacement.c
     ButtonClickPoint.c
     ButtonIdealFont.c
     ButtonImeContext.c
+    ButtonThemeHandle.c
     ClassModule.c
     ComboCloseSelect.c
     ControlBackground.c
@@ -16,17 +18,22 @@ list(APPEND SOURCE
     EditImeContext.c
     EditMirroring.c
     imagelist.c
+    ListBoxScrollTimer.c
     ListViewActivate.c
     ListViewEmptyMarkup.c
     ListViewArrangeScroll.c
     ListViewFirstPaint.c
     ListViewFocusCues.c
+    MonthCalGridInfo.c
     StatusBarHeight.c
+    ListViewGroupCells.c
     ListViewGroups.c
     ListViewHeaderSync.c
     ListViewHover.c
     ListViewIconLabel.c
+    ListViewTextMetrics.c
     ListViewLabelEdit.c
+    ListViewRename.c
     ListViewListMode.c
     ListViewRedrawHeader.c
     ListViewSnapToGrid.c
@@ -40,12 +47,17 @@ list(APPEND SOURCE
     PropSheetTitle.c
     PropSheetWizardInit.c
     RebarColors.c
+    RebarRowHeight.c
+    RtlReading.c
     ScrollBarControl.c
     TabControlKeys.c
+    TabItemExtra.c
     StatusBarResize.c
     SysLinkIdealSize.c
     TaskDialogFont.c
+    TaskDialogLink.c
     TaskDialogTitle.c
+    TrackbarRangeThumb.c
     TreeViewItemOffset.c
     TreeViewItemRect.c
     TreeViewLabelEdit.c

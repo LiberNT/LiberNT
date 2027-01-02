@@ -15,7 +15,9 @@ list(APPEND SOURCE
     NetModules.c
     ObjectPath.c
     PhysicalMemory.c
+    PlainString.c
     PnPEntity.c
+    DeviceClasses.c
     ProcessCommandLine.c
     ProcessMethod.c
     ProcessProperty.c

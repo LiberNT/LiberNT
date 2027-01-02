@@ -1,12 +1,18 @@
 /*
  * PROJECT:     LiberNT host-native tests
  * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
- * PURPOSE:     An automatically placed GPU mapping has the alignment that the driver asked for its allocation
+ * PURPOSE:     Check GPU address placement, alignment and conflicts with existing ranges
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
 #include "drivers/directx/dxgkrnl/gpuva.c"
 #include <hostrt.h>
+
+VOID
+DxgkSyncDetachProcessFenceStorage(PDXGKRNL_PROCESS Process)
+{
+    HOST_CHECK(IsListEmpty(&Process->FenceStoragePageList));
+}
 
 #define LEVELS 4
 #define INDEX_BITS 9
@@ -28,6 +34,12 @@ MmAllocateContiguousMemorySpecifyCache(SIZE_T Bytes, PHYSICAL_ADDRESS Low, PHYSI
 {
     HOST_CHECK(Bytes == PAGE_SIZE && TablesUsed < TABLES);
     return Tables[TablesUsed++];
+}
+
+VOID NTAPI
+MmFreeContiguousMemorySpecifyCache(PVOID Base, SIZE_T Bytes, MEMORY_CACHING_TYPE CacheType)
+{
+    HOST_CHECK(Bytes == PAGE_SIZE && (ULONG_PTR)Base - (ULONG_PTR)Tables < TablesUsed * PAGE_SIZE);
 }
 
 PHYSICAL_ADDRESS NTAPI
@@ -74,9 +86,11 @@ Start(VOID)
     Process.Adapter = &Adapter;
     Process.GpuVaPageTableBudget = 1ULL << 30;
     InitializeListHead(&Process.GpuVaPinList);
+    InitializeListHead(&Process.FenceStoragePageList);
     InitializeListHead(&Process.GpuVaPageTableList);
     InitializeListHead(&Process.GpuVaChangedTableList);
     ExInitializeFastMutex(&Process.GpuVaLock);
+    ExInitializeFastMutex(&Adapter.RetiredBackingLock);
     GpuVaInitializeRanges(&Process);
 }
 
@@ -127,6 +141,44 @@ TestWindow(VOID)
     HOST_CHECK(Second == WINDOW_START + 4 * UNIT);
 }
 
+static NTSTATUS
+Reserve(D3DGPU_VIRTUAL_ADDRESS Base, D3DGPU_VIRTUAL_ADDRESS Min, D3DGPU_VIRTUAL_ADDRESS Max, D3DGPU_VIRTUAL_ADDRESS *Address)
+{
+    return DxgkGpuVaReserve(&Process, Base, Min, Max, UNIT, D3DDDIGPUVIRTUALADDRESS_RESERVE_NO_ACCESS, 0, Address);
+}
+
+static VOID
+TestFixedBase(VOID)
+{
+    const D3DGPU_VIRTUAL_ADDRESS Base = UNIT, Fixed = 0x100000000ULL;
+    D3DGPU_VIRTUAL_ADDRESS First, Second, Address;
+    PDXGKRNL_GPUVA_RANGE Range;
+    static DECLSPEC_ALIGN(4096) UCHAR Fence[PAGE_SIZE];
+
+    Start();
+    HOST_CHECK(Reserve(0, 0, 0, &First) == STATUS_SUCCESS && First == Base);
+    HOST_CHECK(Reserve(0, 0, 0, &Second) == STATUS_SUCCESS && Second == Base + UNIT);
+    HOST_CHECK(Reserve(0, 0, 2 * UNIT, &Address) == STATUS_NO_MEMORY && Address == 0);
+    HOST_CHECK(Reserve(Fixed, 0, 0, &Address) == STATUS_SUCCESS && Address == Fixed);
+    HOST_CHECK(Reserve(Base, 0, 0, &Address) == STATUS_CONFLICTING_ADDRESSES && Address == 0);
+    HOST_CHECK(Process.GpuVaRangeCount == 3 && Process.GpuVaTotalReserved == 3 * UNIT && Process.GpuVaTotalMapped == 0);
+    HOST_CHECK(DxgkGpuVaFree(&Process, First, UNIT) == STATUS_SUCCESS);
+    HOST_CHECK(Reserve(Base, UNIT, 2 * UNIT, &Address) == STATUS_SUCCESS && Address == Base);
+    HOST_CHECK(DxgkGpuVaFree(&Process, Second, UNIT) == STATUS_SUCCESS);
+    HOST_CHECK(DxgkGpuVaFree(&Process, Base, UNIT) == STATUS_SUCCESS);
+    HOST_CHECK(DxgkGpuVaFree(&Process, Fixed, UNIT) == STATUS_SUCCESS);
+    HOST_CHECK(Process.GpuVaRangeCount == 0 && Process.GpuVaTotalReserved == 0);
+
+    HOST_CHECK(DxgkGpuVaMapFencePage(&Adapter, &Process, Fence, &First) == STATUS_SUCCESS && First == Base);
+    HOST_CHECK(Reserve(Base, 0, 0, &Address) == STATUS_CONFLICTING_ADDRESSES && Address == 0);
+    HOST_CHECK(Process.GpuVaRangeCount == 1 && Process.GpuVaTotalReserved == PAGE_SIZE && Process.GpuVaTotalMapped == PAGE_SIZE);
+    ExAcquireFastMutex(&Process.GpuVaLock);
+    Range = GpuVaFindOverlapping(&Process, Base, UNIT);
+    HOST_CHECK(Range != NULL && Range->Protection.SystemUseOnly && Range->State == GpuVaStateMapped);
+    ExReleaseFastMutex(&Process.GpuVaLock);
+    DxgkGpuVaDestroyProcess(&Adapter, &Process);
+}
+
 int
 main(void)
 {
@@ -134,8 +186,14 @@ main(void)
     ULONG i;
 
     for (i = 0; i < RTL_NUMBER_OF(Alignments); i++)
+    {
         TestAlignment(Alignments[i]);
-    References = 0;
+        DxgkGpuVaDestroyProcess(&Adapter, &Process);
+    }
     TestWindow();
+    DxgkGpuVaDestroyProcess(&Adapter, &Process);
+    TestFixedBase();
+    HOST_CHECK(References == 0);
+    HOST_CHECK(HostPoolAllocations == HostPoolFrees);
     return HOST_CHECK_DONE();
 }

@@ -1746,7 +1746,17 @@ static void record_key_input( struct console *console, BOOL down, WPARAM wparam,
     if (wparam == VK_PACKET)
     {
         ir.Event.KeyEvent.wVirtualScanCode  = 0;
+#ifdef __LIBERNT__
+        {
+            MSG msg = { console->win, WM_KEYDOWN, wparam, lparam };
+
+            TranslateMessage( &msg );
+            if (PeekMessageW( &msg, console->win, WM_CHAR, WM_CHAR, PM_REMOVE ))
+                ir.Event.KeyEvent.uChar.UnicodeChar = msg.wParam;
+        }
+#else
         ir.Event.KeyEvent.uChar.UnicodeChar = HIWORD(lparam);
+#endif
         write_console_input( console, &ir, 1, TRUE );
         return;
     }
@@ -2689,7 +2699,7 @@ typedef struct
 
 NTSTATUS WINAPI ConsoleControl( ULONG command, void *info, DWORD length );
 
-static void set_processes_foreground( struct console *console, BOOL foreground )
+void set_processes_foreground( struct console *console, BOOL foreground )
 {
     CONSOLESETFOREGROUND info;
     DWORD *pids, size = 64 * sizeof(DWORD);
@@ -2719,6 +2729,9 @@ static void set_processes_foreground( struct console *console, BOOL foreground )
         }
     }
     free( pids );
+    info.hProcess = GetCurrentProcess();
+    info.bForeground = foreground;
+    ConsoleControl( ConsoleSetForeground, &info, sizeof(info) );
 }
 
 #endif
@@ -3048,6 +3061,7 @@ static LRESULT WINAPI window_proc( HWND hwnd, UINT msg, WPARAM wparam, LPARAM lp
         }
 #ifdef __LIBERNT__
         if (console->window) vt_focus_event( console, TRUE );
+        console->has_focus = TRUE;
         set_processes_foreground( console, TRUE );
 #endif
         break;
@@ -3057,6 +3071,7 @@ static LRESULT WINAPI window_proc( HWND hwnd, UINT msg, WPARAM wparam, LPARAM lp
             DestroyCaret();
 #ifdef __LIBERNT__
         if (console->window) vt_focus_event( console, FALSE );
+        console->has_focus = FALSE;
         set_processes_foreground( console, FALSE );
 #endif
         break;
@@ -3404,7 +3419,11 @@ BOOL init_window( struct console *console )
     wndclass.hCursor       = LoadCursorW( 0, (const WCHAR *)IDC_ARROW );
     wndclass.hbrBackground = GetStockObject( BLACK_BRUSH );
     wndclass.lpszMenuName  = NULL;
+#ifdef __LIBERNT__
+    wndclass.lpszClassName = L"ConsoleWindowClass";
+#else
     wndclass.lpszClassName = L"WineConsoleClass";
+#endif
     RegisterClassW(&wndclass);
 
     if (!CreateWindowW( wndclass.lpszClassName, NULL,
@@ -3441,7 +3460,11 @@ void init_message_window( struct console *console )
     wndclass.hCursor       = 0;
     wndclass.hbrBackground = GetStockObject( BLACK_BRUSH );
     wndclass.lpszMenuName  = NULL;
+#ifdef __LIBERNT__
+    wndclass.lpszClassName = L"PseudoConsoleWindow";
+#else
     wndclass.lpszClassName = L"WineConsoleClass";
+#endif
     RegisterClassW(&wndclass);
 
     CreateWindowW( wndclass.lpszClassName, NULL,

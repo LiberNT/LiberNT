@@ -171,6 +171,22 @@ static BOOL file_in_list(struct FILELIST *pNode, LPCSTR szFilename,
     return FALSE;
 }
 
+#ifdef __LIBERNT__
+static BOOL has_parent_folder(LPCSTR name)
+{
+    for (;; name++)
+    {
+        size_t len = strcspn(name, "\\/");
+
+        if (len == 2 && name[0] == '.' && name[1] == '.')
+            return TRUE;
+        name += len;
+        if (!*name)
+            return FALSE;
+    }
+}
+#endif
+
 static INT_PTR CDECL fdi_notify_extract(FDINOTIFICATIONTYPE fdint, PFDINOTIFICATION pfdin)
 {
     switch (fdint)
@@ -207,7 +223,11 @@ static INT_PTR CDECL fdi_notify_extract(FDINOTIFICATIONTYPE fdint, PFDINOTIFICAT
                 fileList->DoExtract = TRUE;
                 fileList->next = pDestination->FileList;
                 pDestination->FileList = fileList;
+#ifdef __LIBERNT__
+                lstrcpynA(pDestination->CurrentFile, szFullPath, sizeof(pDestination->CurrentFile));
+#else
                 lstrcpyA(pDestination->CurrentFile, szFullPath);
+#endif
                 pDestination->FileCount++;
             }
 
@@ -223,6 +243,16 @@ static INT_PTR CDECL fdi_notify_extract(FDINOTIFICATIONTYPE fdint, PFDINOTIFICAT
                     HeapFree(GetProcessHeap(), 0, szDirectory);
                     return 0;
                 }
+
+#ifdef __LIBERNT__
+                if (has_parent_folder(pfdin->psz1))
+                {
+                    HeapFree(GetProcessHeap(), 0, szFullPath);
+                    HeapFree(GetProcessHeap(), 0, szDirectory);
+                    SetLastError(ERROR_BAD_PATHNAME);
+                    return -1;
+                }
+#endif
 
                 /* create the destination directory if it doesn't exist */
                 if (GetFileAttributesA(szDirectory) == INVALID_FILE_ATTRIBUTES)
@@ -270,6 +300,11 @@ static INT_PTR CDECL fdi_notify_extract(FDINOTIFICATIONTYPE fdint, PFDINOTIFICAT
             CloseHandle(handle);
             return TRUE;
         }
+
+#ifdef __LIBERNT__
+        case fdintNEXT_CABINET:
+            return pfdin->fdie == FDIERROR_NONE ? 0 : -1;
+#endif
 
         default:
             return 0;
@@ -373,7 +408,15 @@ HRESULT WINAPI Extract(SESSION *dest, LPCSTR szCabName)
 
     if (!FDICopy(hfdi, name, path, 0,
          fdi_notify_extract, NULL, dest))
+    {
+#ifdef __LIBERNT__
         res = HRESULT_FROM_WIN32(GetLastError());
+        if (dest->Error.erfOper == FDIERROR_CORRUPT_CABINET || SUCCEEDED(res))
+            res = E_FAIL;
+#else
+        res = HRESULT_FROM_WIN32(GetLastError());
+#endif
+    }
 
 end:
     HeapFree(GetProcessHeap(), 0, path);

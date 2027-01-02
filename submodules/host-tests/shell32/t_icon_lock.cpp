@@ -72,6 +72,61 @@ static PVOID Pointers[16];
 static INT RacingIndex = -2;
 static BOOL Race, Missing;
 
+static const WCHAR Location[] = L"file:///C:/test.ico";
+static DWORD Stamp;
+static INT Replacements;
+static BOOL Update;
+
+extern "C"
+{
+BOOL WINAPI UrlIsW(LPCWSTR Url, URLIS Type) { return Type == URLIS_FILEURL && !wcscmp(Url, Location); }
+BOOL WINAPI PathIsRelativeW(LPCWSTR Path) { return FALSE; }
+HRESULT WINAPI PathCreateFromUrlW(LPCWSTR Url, LPWSTR Path, DWORD *Length, DWORD Flags)
+{
+    wcscpy(Path, L"C:\\test.ico");
+    *Length = wcslen(Path);
+    return S_OK;
+}
+
+BOOL WINAPI GetFileAttributesExW(LPCWSTR File, GET_FILEEX_INFO_LEVELS Level, LPVOID Data)
+{
+    HOST_CHECK(!Locked);
+    ((WIN32_FILE_ATTRIBUTE_DATA *)Data)->ftLastWriteTime = {Stamp, 0};
+    return TRUE;
+}
+
+LONG WINAPI CompareFileTime(const FILETIME *First, const FILETIME *Second)
+{
+    return First->dwLowDateTime - Second->dwLowDateTime;
+}
+}
+
+class IconHandler : public IExtractIconW
+{
+public:
+    STDMETHODIMP QueryInterface(REFIID, void **) override { return E_NOINTERFACE; }
+    STDMETHODIMP_(ULONG) AddRef() override { return 2; }
+    STDMETHODIMP_(ULONG) Release() override { return 1; }
+    STDMETHODIMP GetIconLocation(UINT, LPWSTR, UINT, INT *, UINT *) override { return E_NOTIMPL; }
+    STDMETHODIMP Extract(LPCWSTR Url, UINT Index, HICON *Large, HICON *, UINT Size) override
+    {
+        HOST_CHECK(!Locked && !wcscmp(Url, Location) && !Index);
+        Reads++;
+        if (Missing)
+            return S_FALSE;
+
+        Icons++;
+        *Large = (HICON)(ULONG_PTR)LOWORD(Size);
+        if (Update && LOWORD(Size) == 256)
+        {
+            Update = FALSE;
+            Stamp++;
+            RacingIndex = SIC_GetHandlerIconIndex(this, Url, Index, GIL_NOTFILENAME, 0);
+        }
+        return S_OK;
+    }
+};
+
 extern "C"
 {
 WINBASEAPI VOID WINAPI EnterCriticalSection(LPCRITICAL_SECTION Section) { Locked++; }
@@ -124,6 +179,12 @@ int WINAPI ImageList_ReplaceIcon(HIMAGELIST List, int Index, HICON Icon)
     static const INT Sizes[] = { 0, 16, 32, 256 };
 
     HOST_CHECK((ULONG_PTR)Icon == (ULONG_PTR)Sizes[(ULONG_PTR)List]);
+    if (Index >= 0)
+    {
+        HOST_CHECK(Index < Images[(ULONG_PTR)List]);
+        Replacements++;
+        return Index;
+    }
     return Images[(ULONG_PTR)List]++;
 }
 BOOL WINAPI ImageList_Remove(HIMAGELIST List, int Index) { Images[(ULONG_PTR)List]--; return TRUE; }
@@ -194,5 +255,29 @@ int main(void)
     HOST_CHECK(SIC_GetIconIndex(L"C:\\none.exe", 0, 0) == INVALID_INDEX);
     HOST_CHECK(Reads == 1 && !ReadsLocked && !Icons && !Locked);
     CheckLists(2);
+
+    IconHandler Handler;
+    Reads = 0;
+    HOST_CHECK(SIC_GetHandlerIconIndex(&Handler, Location, 0, GIL_NOTFILENAME, 0) == INVALID_INDEX);
+    HOST_CHECK(Reads == 1 && !Icons && !Locked);
+    CheckLists(2);
+
+    Missing = FALSE;
+    Stamp = 1;
+    Update = TRUE;
+    Reads = 0;
+    INT Third = SIC_GetHandlerIconIndex(&Handler, Location, 0, GIL_NOTFILENAME, 0);
+    HOST_CHECK(Third == 2 && RacingIndex == Third);
+    HOST_CHECK(Reads == 6 && !Replacements && !Icons && !Locked);
+    CheckLists(3);
+    Reads = 0;
+    HOST_CHECK(SIC_GetHandlerIconIndex(&Handler, Location, 0, GIL_NOTFILENAME, 0) == Third);
+    HOST_CHECK(!Reads && !Replacements);
+
+    Stamp++;
+    Reads = Replacements = 0;
+    HOST_CHECK(SIC_GetHandlerIconIndex(&Handler, Location, 0, GIL_NOTFILENAME, 0) == Third);
+    HOST_CHECK(Reads == 3 && Replacements == 3 && !Icons && !Locked);
+    CheckLists(3);
     return HOST_CHECK_DONE();
 }

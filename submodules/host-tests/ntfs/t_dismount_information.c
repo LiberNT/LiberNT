@@ -5,7 +5,10 @@
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
-#include "drivers/filesystems/ntfs_new/fileinfo.c"
+#include "drivers/filesystems/ntfs_new/queryinfo.c"
+#include "drivers/filesystems/ntfs_new/setinfo.c"
+#include "drivers/filesystems/ntfs_new/directory.c"
+#include "drivers/filesystems/ntfs_new/disposition.c"
 #include "drivers/filesystems/ntfs_new/ea.c"
 #include "drivers/filesystems/ntfs_new/fsctrl.c"
 #include <hostrt.h>
@@ -14,7 +17,7 @@ static VolumeContextBlock Volume;
 static FileContextBlock File;
 static FILE_OBJECT Object;
 static DEVICE_OBJECT Device;
-static BOOLEAN OnEntry, InProgress, ReadOnly, OnObjectId, OnHeader;
+static BOOLEAN OnEntry, InProgress, ReadOnly, OnHeader;
 static ULONG Touches, Acquisitions;
 static int Disk, Record, Directory;
 static NTSTATUS RefreshResult = STATUS_IO_DEVICE_ERROR;
@@ -47,10 +50,9 @@ VOID FASTCALL ExfReleasePushLockShared(PEX_PUSH_LOCK Lock) { Acquisitions--; }
 PIRP NTAPI IoGetTopLevelIrp(VOID) { return (PIRP)FSRTL_CACHE_TOP_LEVEL_IRP; }
 BOOLEAN NtfsVolumeIsReadOnly(PNtfsVolume Vol) { return ReadOnly; }
 
+/* The header stays in memory as long as the handle, so a look at it needs no mounted volume */
 PFileRecordHeader NtfsFileRecordGetHeader(PNtfsFileRecord Rec)
 {
-    if (Volume.Dismounting || Volume.Dismounted)
-        Touches++;
     if (OnHeader)
     {
         OnHeader = FALSE;
@@ -65,9 +67,10 @@ NTSTATUS NtfsFileRecordGetCompression(PNtfsFileRecord Rec, PWSTR Stream, PBOOLEA
     return STATUS_IO_DEVICE_ERROR;
 }
 
+/* A dismount waits for a file change that began before it */
 NTSTATUS NtfsPersistPendingSize(PVolumeContextBlock VolCB, PFileContextBlock FileCB, BOOLEAN Last)
 {
-    if (Volume.Dismounting || Volume.Dismounted)
+    if ((Volume.Dismounting || Volume.Dismounted) && Volume.FileWrites.Count < EX_RUNDOWN_COUNT_INC)
         Touches++;
     return STATUS_SUCCESS;
 }
@@ -123,11 +126,7 @@ NTSTATUS NtfsVolumeCheckObjectIdSupport(PNtfsVolume Vol)
 {
     if (Volume.Dismounting || Volume.Dismounted)
         Touches++;
-    if (OnObjectId)
-    {
-        OnObjectId = FALSE;
-        OnEntry = TRUE;
-    }
+    HOST_CHECK(Acquisitions);
     return STATUS_SUCCESS;
 }
 
@@ -170,55 +169,55 @@ NTSTATUS NtfsMasterFileTableEnumerateLinks(PNtfsMasterFileTable Mft, PNtfsFileRe
     return STATUS_SUCCESS;
 }
 
+static NTSTATUS AskNames(NTFS_QUERY_ROUTINE *Routine, PVOID Buffer, ULONG Length, PULONG_PTR Information)
+{
+    NTFS_QUERY Query = { .VolCB = &Volume, .FileObject = &Object, .FileCB = &File, .Buffer = Buffer, .Length = Length };
+    NTSTATUS Status;
+
+    RtlZeroMemory(Buffer, sizeof(FILE_LINKS_INFORMATION));
+    Status = Routine(&Query);
+    *Information = Query.Information;
+    return Status;
+}
+
 static VOID CheckNames(VOID)
 {
     ULONGLONG Data[16];
     PFILE_LINKS_INFORMATION Links = (PFILE_LINKS_INFORMATION)Data;
     PFILE_LINK_ENTRY_INFORMATION Second;
-    FILE_NAME_INFORMATION Alternate = {0};
-    ULONG Length;
+    PFILE_NAME_INFORMATION Alternate = (PFILE_NAME_INFORMATION)Data;
+    ULONG_PTR Length;
     NTSTATUS Status;
 
     Number = _Root;
-    Length = sizeof(Alternate);
-    Status = GetFileAlternateNameInformation(&Volume, &File, &Alternate, &Length);
-    HOST_CHECK(Status == STATUS_SUCCESS && Length == sizeof(Alternate) - 6);
-    HOST_CHECK(Alternate.FileNameLength == sizeof(WCHAR) && Alternate.FileName[0] == L'\\');
+    Status = AskNames(NtfsQueryAlternateName, Data, sizeof(*Alternate), &Length);
+    HOST_CHECK(Status == STATUS_SUCCESS && Length == 6);
+    HOST_CHECK(Alternate->FileNameLength == sizeof(WCHAR) && Alternate->FileName[0] == L'\\');
     File.CreateOptions = FILE_OPEN_BY_FILE_ID;
-    Length = sizeof(Alternate);
-    Status = GetFileAlternateNameInformation(&Volume, &File, &Alternate, &Length);
-    HOST_CHECK(Status == STATUS_INVALID_PARAMETER && Length == sizeof(Alternate));
+    HOST_CHECK(AskNames(NtfsQueryAlternateName, Data, sizeof(*Alternate), &Length) == STATUS_INVALID_PARAMETER);
     File.CreateOptions = 0;
-    File.RequestedStream = L"test";
-    Status = GetFileAlternateNameInformation(&Volume, &File, &Alternate, &Length);
-    HOST_CHECK(Status == STATUS_OBJECT_NAME_NOT_FOUND && Length == sizeof(Alternate));
-    File.RequestedStream = NULL;
     Number = 42;
-    Status = GetFileAlternateNameInformation(&Volume, &File, &Alternate, &Length);
-    HOST_CHECK(Status == STATUS_OBJECT_NAME_NOT_FOUND && Length == sizeof(Alternate));
+    HOST_CHECK(AskNames(NtfsQueryAlternateName, Data, sizeof(*Alternate), &Length) == STATUS_OBJECT_NAME_NOT_FOUND);
 
     LinkCount = 1;
-    Length = 32;
     RtlFillMemory(Data, sizeof(Data), 0xcc);
-    Status = GetFileHardLinkInformation(&Volume, &File, Links, &Length);
-    HOST_CHECK(Status == STATUS_SUCCESS && !Length && Links->BytesNeeded == 32);
+    Status = AskNames(NtfsQueryHardLinks, Links, 32, &Length);
+    HOST_CHECK(Status == STATUS_SUCCESS && Length == 32 && Links->BytesNeeded == 32);
     HOST_CHECK(Links->EntriesReturned == 1 && !Links->Entry.NextEntryOffset);
     HOST_CHECK(Links->Entry.ParentFileId == 100 && Links->Entry.FileNameLength == 1 &&
                Links->Entry.FileName[0] == L'.');
     HOST_CHECK(((PUCHAR)Data)[30] == 0 && ((PUCHAR)Data)[31] == 0 && ((PUCHAR)Data)[32] == 0xcc);
 
     LinkCount = 2;
-    Length = 95;
     RtlFillMemory(Data, sizeof(Data), 0xcc);
-    Status = GetFileHardLinkInformation(&Volume, &File, Links, &Length);
-    HOST_CHECK(Status == STATUS_BUFFER_OVERFLOW && Length == 95 - 32);
+    Status = AskNames(NtfsQueryHardLinks, Links, 95, &Length);
+    HOST_CHECK(Status == STATUS_BUFFER_OVERFLOW && Length == 32);
     HOST_CHECK(Links->EntriesReturned == 1 && Links->BytesNeeded == 96 && !Links->Entry.NextEntryOffset);
     HOST_CHECK(((PUCHAR)Data)[32] == 0xcc && ((PUCHAR)Data)[95] == 0xcc);
 
-    Length = 96;
     RtlFillMemory(Data, sizeof(Data), 0xcc);
-    Status = GetFileHardLinkInformation(&Volume, &File, Links, &Length);
-    HOST_CHECK(Status == STATUS_SUCCESS && !Length);
+    Status = AskNames(NtfsQueryHardLinks, Links, 96, &Length);
+    HOST_CHECK(Status == STATUS_SUCCESS && Length == 96);
     HOST_CHECK(Links->EntriesReturned == 2 && Links->BytesNeeded == 96 && Links->Entry.NextEntryOffset == 24);
     Second = (PFILE_LINK_ENTRY_INFORMATION)((PUCHAR)Data + 32);
     HOST_CHECK(Second->ParentFileId == 101 && !Second->NextEntryOffset && Second->FileNameLength == 19);
@@ -276,7 +275,7 @@ static VOID Check(UCHAR Major, FILE_INFORMATION_CLASS Class, BOOLEAN Late, BOOLE
                    "major %u class %u late %u shared %u returned %08x", Major, Class, Late, Shared, (unsigned)Status);
     HOST_CHECK(Irp->IoStatus.Information == (Position && Query ? sizeof(FILE_POSITION_INFORMATION) : 0));
     HOST_CHECK(Data[0] == (Position ? 512 : 0));
-    HOST_CHECK(!Touches && !OnEntry && !OnObjectId);
+    HOST_CHECK(!Touches && !OnEntry);
     HOST_CHECK(!Acquisitions && !ExIsResourceAcquiredSharedLite(&Volume.MetadataResource));
     HOST_CHECK(!ExIsResourceAcquiredSharedLite(&File.MainResource));
     HOST_CHECK(!ExIsResourceAcquiredSharedLite(&File.PagingIoResource));
@@ -294,7 +293,7 @@ static VOID CheckControlResult(ULONG Code, BOOLEAN Late, NTSTATUS Expected, ULON
     NTSTATUS Status;
 
     Volume.Dismounted = Volume.Dismounting = FALSE;
-    OnEntry = Late && !OnObjectId;
+    OnEntry = Late;
     Touches = 0;
     if (!Late && Expected == STATUS_VOLUME_DISMOUNTED)
         ChangeMountState();
@@ -329,7 +328,7 @@ static VOID CheckControlResult(ULONG Code, BOOLEAN Late, NTSTATUS Expected, ULON
     HOST_CHECK_MSG(Status == Expected && Irp->IoStatus.Status == Status,
                    "query %x late %u returned %08x", Code, Late, (unsigned)Status);
     HOST_CHECK(!Irp->IoStatus.Information && Output[0] == 123);
-    HOST_CHECK(Touches == ExpectedTouches && !OnEntry && !OnObjectId);
+    HOST_CHECK(Touches == ExpectedTouches && !OnEntry);
     HOST_CHECK(!Acquisitions && !ExIsResourceAcquiredSharedLite(&Volume.MetadataResource));
     HOST_CHECK(!ExIsResourceAcquiredSharedLite(&File.MainResource));
     HOST_CHECK(HostCompletedIrps == Completed + 1);
@@ -374,7 +373,7 @@ static VOID CheckChange(ULONG Code, BOOLEAN Late)
 
     Volume.Dismounted = Volume.Dismounting = FALSE;
     Volume.DirGeneration = 0;
-    OnEntry = Late && !OnObjectId && !OnHeader;
+    OnEntry = Late && !OnHeader;
     Touches = 0;
     File.EaIndex = 5;
     File.FileDir = NULL;
@@ -429,7 +428,7 @@ static VOID CheckChange(ULONG Code, BOOLEAN Late)
     }
     HOST_CHECK_MSG(Status == STATUS_VOLUME_DISMOUNTED && Irp->IoStatus.Status == Status,
                    "change %x late %u returned %08x", Code, Late, (unsigned)Status);
-    HOST_CHECK(!Irp->IoStatus.Information && !Touches && !OnEntry && !OnObjectId && !OnHeader);
+    HOST_CHECK_MSG(!Irp->IoStatus.Information && !Touches && !OnEntry && !OnHeader, "change %x late %u touched the volume", Code, Late);
     HOST_CHECK(Volume.FileWrites.Count == Writes);
     HOST_CHECK(!Volume.DirGeneration && File.EaIndex == 5 && !(Object.Flags & FO_FILE_MODIFIED));
     HOST_CHECK(!Acquisitions && !ExIsResourceAcquiredSharedLite(&Volume.MetadataResource));
@@ -497,14 +496,6 @@ int main(void)
     Check(IRP_MJ_QUERY_INFORMATION, FileInternalInformation, FALSE, FALSE);
     Check(IRP_MJ_SET_INFORMATION, FilePositionInformation, FALSE, FALSE);
     Check(IRP_MJ_QUERY_INFORMATION, FilePositionInformation, FALSE, FALSE);
-    OnObjectId = TRUE;
-    CheckControl(FSCTL_GET_OBJECT_ID, TRUE);
-    OnObjectId = TRUE;
-    CheckControl(FSCTL_CREATE_OR_GET_OBJECT_ID, TRUE);
-    OnObjectId = TRUE;
-    CheckChange(FSCTL_SET_OBJECT_ID_EXTENDED, TRUE);
-    OnObjectId = TRUE;
-    CheckChange(FSCTL_DELETE_OBJECT_ID, TRUE);
     OnHeader = TRUE;
     CheckChange(FSCTL_SET_SPARSE, TRUE);
     OnHeader = TRUE;

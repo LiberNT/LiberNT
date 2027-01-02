@@ -247,7 +247,7 @@ Rpi5Vc4DdiIsSupportedVidPn(
         (Path->ContentTransformation.Scaling == D3DKMDT_VPPS_IDENTITY ||
          Path->ContentTransformation.Scaling == D3DKMDT_VPPS_UNPINNED ||
          Path->ContentTransformation.Scaling == D3DKMDT_VPPS_NOTSPECIFIED) &&
-        (Path->ContentTransformation.Rotation == DeviceExtension->PathRotation ||
+        (Path->ContentTransformation.Rotation == D3DKMDT_VPPR_IDENTITY ||
          Path->ContentTransformation.Rotation == D3DKMDT_VPPR_UNPINNED ||
          Path->ContentTransformation.Rotation == D3DKMDT_VPPR_NOTSPECIFIED);
 
@@ -384,14 +384,8 @@ Rpi5Vc4DdiEnumVidPnCofuncModality(
                 RtlZeroMemory(
                     &UpdatedPath.ContentTransformation.RotationSupport,
                     sizeof(UpdatedPath.ContentTransformation.RotationSupport));
-                if (DeviceExtension->PathRotation == D3DKMDT_VPPR_ROTATE90)
-                {
-                    UpdatedPath.ContentTransformation.RotationSupport.Rotate90 = 1;
-                }
-                else
-                {
-                    UpdatedPath.ContentTransformation.RotationSupport.Identity = 1;
-                }
+                /* The driver turns the picture for a portrait panel itself, so that nobody else may */
+                UpdatedPath.ContentTransformation.RotationSupport.Identity = 1;
             }
 
             Status = TopologyInterface->pfnUpdatePathSupportInfo(
@@ -1131,7 +1125,7 @@ Rpi5Vc4DdiUpdateActiveVidPnPresentPath(
     if (UpdateActiveVidPnPresentPath->VidPnPresentPathInfo.ContentTransformation.Scaling !=
             D3DKMDT_VPPS_IDENTITY ||
         UpdateActiveVidPnPresentPath->VidPnPresentPathInfo.ContentTransformation.Rotation !=
-            DeviceExtension->PathRotation)
+            D3DKMDT_VPPR_IDENTITY)
     {
         return STATUS_GRAPHICS_VIDPN_MODALITY_NOT_SUPPORTED;
     }

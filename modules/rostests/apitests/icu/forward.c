@@ -88,6 +88,7 @@ START_TEST(forward)
 {
     HMODULE Icu, IcuUc, IcuIn;
     ULONG Resolved;
+    BOOL HasBreakIterator, RequireFull;
 
     Icu = LoadLibraryA("icu.dll");
     ok(Icu != NULL, "LoadLibrary(icu.dll) failed: %lu\n", GetLastError());
@@ -103,9 +104,14 @@ START_TEST(forward)
     Resolved = CheckForwarders("icuin.dll", IcuIn, Icu, InNames, ARRAYSIZE(InNames));
     trace("icuin.dll: %lu of %u names resolved\n", Resolved, (unsigned)ARRAYSIZE(InNames));
 
-    if (!GetProcAddress(Icu, "ubrk_open"))
+    HasBreakIterator = GetProcAddress(Icu, "ubrk_open") != NULL;
+    RequireFull = GetEnvironmentVariableW(L"LIBERNT_TEST_FULL_ICU", NULL, 0) != 0;
+    if (RequireFull)
+        ok(HasBreakIterator, "Expected the full ICU package, but icu.dll cannot open a break iterator\n");
+    if (!HasBreakIterator)
     {
-        skip("icu.dll is the stub without the full ICU\n");
+        if (!RequireFull)
+            skip("icu.dll is the stub without the full ICU\n");
         return;
     }
 

@@ -1161,6 +1161,18 @@ Dwc2ProgramStage(
     return TRUE;
 }
 
+/* USBPORT visits its endpoints after InterruptDpc only, after any other call it has to be asked. The caller holds Lock */
+static VOID
+Dwc2NotifyEndpoint(
+    _In_ PDWC2_EXTENSION Extension,
+    _In_ PDWC2_ENDPOINT Endpoint)
+{
+    Dwc2RegPacket.UsbPortInvalidateEndpoint(Extension, Endpoint);
+
+    if (!Extension->InInterruptDpc)
+        Dwc2RegPacket.UsbPortInvalidateController(Extension, USBPORT_INVALIDATE_CONTROLLER_SOFT_INTERRUPT);
+}
+
 static VOID
 Dwc2FinishTransfer(
     _In_ PDWC2_EXTENSION Extension,
@@ -1181,7 +1193,7 @@ Dwc2FinishTransfer(
     Dwc2UpdateSofMask(Extension);
     Dwc2ArmRetryTimer(Extension);
 
-    Dwc2RegPacket.UsbPortInvalidateEndpoint(Extension, Endpoint);
+    Dwc2NotifyEndpoint(Extension, Endpoint);
 }
 
 static USBD_STATUS
@@ -1375,7 +1387,7 @@ Dwc2ProcessChannel(
             Endpoint->Status |= USBPORT_ENDPOINT_TT_BUFFER_DIRTY;
         Dwc2ScheduleRetry(Extension, Transfer, Dwc2GetInterruptRetryDelay(Endpoint));
         if (Endpoint->RequiresSplit)
-            Dwc2RegPacket.UsbPortInvalidateEndpoint(Extension, Endpoint);
+            Dwc2NotifyEndpoint(Extension, Endpoint);
         return;
     }
 
@@ -2011,7 +2023,9 @@ Dwc2InterruptDpc(
     BOOLEAN NotifyRootHub;
 
     KeAcquireSpinLock(&Extension->Lock, &OldIrql);
+    Extension->InInterruptDpc = TRUE;
     NotifyRootHub = Dwc2ProcessEventsLocked(Extension);
+    Extension->InInterruptDpc = FALSE;
     KeReleaseSpinLock(&Extension->Lock, OldIrql);
 
     if (NotifyRootHub)

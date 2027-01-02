@@ -101,29 +101,45 @@ static HRESULT WINAPI folders_QueryInterface(ITaskFolderCollection *iface, REFII
 
 static HRESULT WINAPI folders_GetTypeInfoCount(ITaskFolderCollection *iface, UINT *count)
 {
+#ifdef __LIBERNT__
+    return dispatch_get_type_info_count(count);
+#else
     FIXME("%p,%p: stub\n", iface, count);
     return E_NOTIMPL;
+#endif
 }
 
 static HRESULT WINAPI folders_GetTypeInfo(ITaskFolderCollection *iface, UINT index, LCID lcid, ITypeInfo **info)
 {
+#ifdef __LIBERNT__
+    return dispatch_get_type_info(&IID_ITaskFolderCollection, index, info);
+#else
     FIXME("%p,%u,%lu,%p: stub\n", iface, index, lcid, info);
     return E_NOTIMPL;
+#endif
 }
 
 static HRESULT WINAPI folders_GetIDsOfNames(ITaskFolderCollection *iface, REFIID riid, LPOLESTR *names,
                                                 UINT count, LCID lcid, DISPID *dispid)
 {
+#ifdef __LIBERNT__
+    return dispatch_get_ids_of_names(&IID_ITaskFolderCollection, names, count, dispid);
+#else
     FIXME("%p,%s,%p,%u,%lu,%p: stub\n", iface, debugstr_guid(riid), names, count, lcid, dispid);
     return E_NOTIMPL;
+#endif
 }
 
 static HRESULT WINAPI folders_Invoke(ITaskFolderCollection *iface, DISPID dispid, REFIID riid, LCID lcid, WORD flags,
                                          DISPPARAMS *params, VARIANT *result, EXCEPINFO *excepinfo, UINT *argerr)
 {
+#ifdef __LIBERNT__
+    return dispatch_invoke(iface, &IID_ITaskFolderCollection, dispid, flags, params, result, excepinfo, argerr);
+#else
     FIXME("%p,%ld,%s,%04lx,%04x,%p,%p,%p,%p: stub\n", iface, dispid, debugstr_guid(riid), lcid, flags,
           params, result, excepinfo, argerr);
     return E_NOTIMPL;
+#endif
 }
 
 static HRESULT WINAPI folders_get_Count(ITaskFolderCollection *iface, LONG *count)

@@ -8,6 +8,47 @@
 #include <apitest.h>
 #include <winsvc.h>
 
+static void
+TestZeroAccess(SC_HANDLE Manager)
+{
+    static const WCHAR Name[] = L"LntZeroAccess";
+    SC_HANDLE Service;
+    SERVICE_STATUS Status;
+    BOOL Result;
+
+    Service = CreateServiceW(Manager, Name, NULL, 0, SERVICE_WIN32_OWN_PROCESS, SERVICE_DISABLED,
+                             SERVICE_ERROR_NORMAL, L"C:\\LntInitialStatus.exe", NULL, NULL, NULL, NULL, NULL);
+    ok(Service != NULL, "CreateServiceW with zero access failed, error %lu\n", GetLastError());
+    if (!Service)
+        return;
+
+    SetLastError(0xdeadbeef);
+    Result = QueryServiceStatus(Service, &Status);
+    ok(!Result, "A handle with no rights could query status\n");
+    ok(GetLastError() == ERROR_ACCESS_DENIED, "QueryServiceStatus error %lu\n", GetLastError());
+
+    SetLastError(0xdeadbeef);
+    Result = DeleteService(Service);
+    ok(!Result, "A handle with no rights could delete the service\n");
+    ok(GetLastError() == ERROR_ACCESS_DENIED, "DeleteService error %lu\n", GetLastError());
+    ok(CloseServiceHandle(Service), "CloseServiceHandle failed, error %lu\n", GetLastError());
+
+    SetLastError(0xdeadbeef);
+    Service = OpenServiceW(Manager, Name, 0);
+    ok(!Service, "OpenServiceW with zero access succeeded\n");
+    ok(GetLastError() == ERROR_ACCESS_DENIED, "OpenServiceW error %lu\n", GetLastError());
+    if (Service)
+        CloseServiceHandle(Service);
+
+    Service = OpenServiceW(Manager, Name, DELETE);
+    ok(Service != NULL, "OpenServiceW for deletion failed, error %lu\n", GetLastError());
+    if (Service)
+    {
+        ok(DeleteService(Service), "DeleteService failed, error %lu\n", GetLastError());
+        CloseServiceHandle(Service);
+    }
+}
+
 START_TEST(ServiceInitialStatus)
 {
     static const struct
@@ -33,6 +74,7 @@ START_TEST(ServiceInitialStatus)
     ok(Manager != NULL, "OpenSCManagerW failed, error %lu\n", GetLastError());
     if (!Manager)
         return;
+    TestZeroAccess(Manager);
     for (i = 0; i < ARRAYSIZE(Tests); i++)
     {
         swprintf(Name, ARRAYSIZE(Name), L"LntInitialStatus%lu", i);

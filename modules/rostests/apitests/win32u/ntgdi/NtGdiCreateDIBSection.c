@@ -83,7 +83,7 @@ START_TEST(NtGdiCreateDIBSection)
     TEST(pvBits != NULL);
     TEST(hbmp != 0);
 //    TEST(GetLastError() == 0);
-    TEST(GetObject(hbmp, sizeof(DIBSECTION), &dibsection) == sizeof(DIBSECTION));
+    TEST(GetObjectW(hbmp, sizeof(DIBSECTION), &dibsection) == sizeof(DIBSECTION));
     TEST(dibsection.dsBitfields[0] == 0);
     TEST(dibsection.dsBitfields[1] == 0);
     TEST(dibsection.dsBitfields[2] == 0);
@@ -211,7 +211,7 @@ START_TEST(NtGdiCreateDIBSection)
     ((DWORD*)pbmi->bmiColors)[2] = 0x01C0;
     hbmp = NtGdiCreateDIBSection(hDC, NULL, 0, pbmi, 0, cjHeader, 0, 0, &pvBits);
     TEST(hbmp != 0);
-    TEST(GetObject(hbmp, sizeof(DIBSECTION), &dibsection) == sizeof(DIBSECTION));
+    TEST(GetObjectW(hbmp, sizeof(DIBSECTION), &dibsection) == sizeof(DIBSECTION));
     TEST(dibsection.dsBm.bmType == 0);
     TEST(dibsection.dsBm.bmWidth == 2);
     TEST(dibsection.dsBm.bmHeight == 2);
@@ -247,7 +247,7 @@ printf("dib with bitfileds: %p\n", hbmp);
     ((DWORD*)pbmi->bmiColors)[2] = 0x0000ff;
     hbmp = NtGdiCreateDIBSection(hDC, NULL, 0, pbmi, 0, cjHeader, 0, 0, &pvBits);
     ok(hbmp != NULL, "NtGdiCreateDIBSection failed\n");
-    ok_eq_int(GetObject(hbmp, sizeof(DIBSECTION), &dibsection), sizeof(DIBSECTION));
+    ok_eq_int(GetObjectW(hbmp, sizeof(DIBSECTION), &dibsection), sizeof(DIBSECTION));
     ok_eq_hex(dibsection.dsBitfields[0], 0x00ff00);
     ok_eq_hex(dibsection.dsBitfields[1], 0x000ff0);
     ok_eq_hex(dibsection.dsBitfields[2], 0x0000ff);

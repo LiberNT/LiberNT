@@ -135,6 +135,7 @@ float __cdecl ucrt_scalbnf(float value, int scale)
 }
 
 double __cdecl ucrt_scalb_result(double value, long scale, double result, fenv_t *env);
+double __cdecl ucrt_scalb_overflow(double value, long scale, double result);
 
 double __cdecl _scalb(double value, long scale)
 {
@@ -144,10 +145,7 @@ double __cdecl _scalb(double value, long scale)
     fegetenv(&env);
     result = scalbn(value, scale);
     if (scale_overflowed_double(value, scale, result, DBL_MAX, DBL_MAX_EXP))
-    {
-        errno = ERANGE;
-        return scale_overflow_result(value);
-    }
+        return ucrt_scalb_overflow(value, scale, scale_overflow_result(value));
     return ucrt_scalb_result(value, scale, result, &env);
 }
 

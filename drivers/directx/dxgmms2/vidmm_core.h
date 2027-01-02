@@ -44,6 +44,7 @@ typedef struct _DXGMMS2_VIDMM_RANGE
     ULONG      SegmentIndex;
     LONG       Priority;
     ULONG      Flags;
+    ULONG      HeldFenceId;     /* not 0 = no owner, the GPU may still write it */
     BOOLEAN    Overflow;        /* allocated on demand, not from the pool */
     LIST_ENTRY OwnerEntry;
     DXGMMS2_VIDMM_GAP Gap;
@@ -68,6 +69,7 @@ typedef struct _DXGMMS2_VIDMM_CORE
     DXGMMS2_VIDMM_SEGMENT Segments[DXGMMS2_VIDMM_MAX_SEGMENTS];
     ULONG                 SegmentCount;
     LIST_ENTRY            FreeRangeList;
+    LIST_ENTRY            HeldRangeList;    /* linked by OwnerEntry */
     PDXGMMS2_VIDMM_RANGE  RangePool;
     ULONG                 RangePoolCount;
     ULONG                 LiveRangeCount;
@@ -84,6 +86,8 @@ NTSTATUS Dxgmms2VidMmCoreSetSegment(_Inout_ PDXGMMS2_VIDMM_CORE Core, _In_ ULONG
 NTSTATUS Dxgmms2VidMmCoreReserve(_Inout_ PDXGMMS2_VIDMM_CORE Core, _In_ ULONG SegmentIndex, _In_ const DXGMMS2_VIDMM_RESERVE_INFO_V1 *Info, _Out_ PULONGLONG OutOffset);
 NTSTATUS Dxgmms2VidMmCoreReserveFixed(_Inout_ PDXGMMS2_VIDMM_CORE Core, _In_ ULONG SegmentIndex, _In_ ULONGLONG Offset, _In_ const DXGMMS2_VIDMM_RESERVE_INFO_V1 *Info);
 NTSTATUS Dxgmms2VidMmCoreRelease(_Inout_ PDXGMMS2_VIDMM_CORE Core, _In_ ULONG SegmentIndex, _In_ ULONGLONG OwnerCookie);
+NTSTATUS Dxgmms2VidMmCoreHold(_Inout_ PDXGMMS2_VIDMM_CORE Core, _In_ ULONG SegmentIndex, _In_ ULONGLONG OwnerCookie, _In_ ULONG FenceId);
+ULONG Dxgmms2VidMmCoreReleaseHeld(_Inout_ PDXGMMS2_VIDMM_CORE Core, _In_ ULONG FinishedFenceId, _In_ BOOLEAN All);
 NTSTATUS Dxgmms2VidMmCoreQuerySegment(_In_ PDXGMMS2_VIDMM_CORE Core, _In_ ULONG SegmentIndex, _Inout_ DXGMMS2_VIDMM_SEGMENT_STATUS_V1 *Status);
 BOOLEAN Dxgmms2VidMmCoreFindEvictionCandidate(_In_ PDXGMMS2_VIDMM_CORE Core, _In_ ULONG SegmentIndex, _In_ ULONG ExcludeFlags, _Out_ PULONGLONG OutOwnerCookie);
 NTSTATUS Dxgmms2VidMmCoreFindMovableRegion(_In_ PDXGMMS2_VIDMM_CORE Core, _In_ ULONG SegmentIndex, _In_ ULONGLONG Size, _In_ ULONGLONG Alignment, _Out_ PULONGLONG OutOffset);

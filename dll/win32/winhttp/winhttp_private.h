@@ -66,6 +66,9 @@ struct hostdata
 struct session
 {
     struct object_header hdr;
+#ifdef __LIBERNT__
+    LONG id;
+#endif
     CRITICAL_SECTION cs;
     WCHAR *agent;
     DWORD access;
@@ -118,6 +121,16 @@ struct netconn
     char *peek_msg_mem;
     size_t peek_len;
     HANDLE port;
+#ifdef __LIBERNT__
+    WCHAR *target_host;
+    INTERNET_PORT target_port;
+    LONG session_id;
+    DWORD security_flags;
+    DWORD secure_protocols;
+    BOOL check_revocation;
+    const CERT_CONTEXT *client_cert;
+    LONG auth_session_id; /* session that sent NTLM or Negotiate on this connection */
+#endif
 };
 
 struct header
@@ -221,6 +234,10 @@ struct request
     enum request_flags flags;
     WCHAR *verb;
     WCHAR *path;
+#ifdef __LIBERNT__
+    WCHAR *fragment;
+    BOOL redirected;
+#endif
     WCHAR *version;
     WCHAR *raw_headers;
     void *optional;

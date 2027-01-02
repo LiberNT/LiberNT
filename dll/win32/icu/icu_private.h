@@ -25,6 +25,7 @@ typedef int8_t UBool;
 
 typedef enum UErrorCode
 {
+    U_USING_FALLBACK_WARNING = -128,
     U_USING_DEFAULT_WARNING = -127,
     U_AMBIGUOUS_ALIAS_WARNING = -122,
     U_ZERO_ERROR = 0,
@@ -61,6 +62,22 @@ typedef enum UConverterCallbackReason
 
 /* The "i" context makes the substituting callbacks stop on illegal input. */
 #define UCNV_SUB_STOP_ON_ILLEGAL "i"
+
+typedef enum UConverterType
+{
+    UCNV_UNSUPPORTED_CONVERTER = -1,
+    UCNV_SBCS = 0,
+    UCNV_MBCS = 2,
+    UCNV_LATIN_1 = 3,
+    UCNV_UTF8 = 4,
+    UCNV_US_ASCII = 26
+} UConverterType;
+
+typedef enum UConverterPlatform
+{
+    UCNV_UNKNOWN = -1,
+    UCNV_IBM = 0
+} UConverterPlatform;
 
 typedef struct UConverter UConverter;
 

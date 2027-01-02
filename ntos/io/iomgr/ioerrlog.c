@@ -526,6 +526,7 @@ IoRaiseHardError(
     _In_opt_ PVPB Vpb,
     _In_ PDEVICE_OBJECT RealDeviceObject)
 {
+    PETHREAD Requester = Irp->Tail.Overlay.Thread;
     PIO_STACK_LOCATION StackPtr;
     UNICODE_STRING Name;
     ULONG_PTR Parameters[1];
@@ -535,7 +536,9 @@ IoRaiseHardError(
 
     StackPtr = IoGetCurrentIrpStackLocation(Irp);
 
-    if (PsGetCurrentThread()->HardErrorsAreDisabled)
+    /* A file system may report the error from its own worker thread */
+    if (PsGetCurrentThread()->HardErrorsAreDisabled ||
+        (Requester != NULL && Requester->HardErrorsAreDisabled))
     {
         Irp->IoStatus.Status = STATUS_VERIFY_REQUIRED;
         Irp->IoStatus.Information = 0;

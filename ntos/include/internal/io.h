@@ -647,18 +647,6 @@ IopDeleteDriver(
 
 NTSTATUS
 NTAPI
-HvInitializeSystem(VOID);
-
-NTSTATUS
-NTAPI
-IopInitializeDmaRemapping(VOID);
-
-BOOLEAN
-NTAPI
-IopIommuRemapsInterrupts(VOID);
-
-NTSTATUS
-NTAPI
 IopCreateDriver(
     _In_opt_ PUNICODE_STRING DriverName,
     _In_ PDRIVER_INITIALIZE InitializationFunction,
@@ -855,6 +843,11 @@ IopStopBootLog(VOID);
 VOID
 NTAPI
 IoCancelThreadIo(
+    _In_ PETHREAD Thread);
+
+VOID
+NTAPI
+IoCancelThreadOpens(
     _In_ PETHREAD Thread);
 
 VOID
@@ -1338,6 +1331,10 @@ PiUpdateServiceEnum(
     _In_ PDEVICE_NODE DeviceNode,
     _In_ BOOLEAN Add);
 
+HANDLE
+PiOpenDeviceClassKey(
+    _In_ HANDLE InstanceKey);
+
 PDEVICE_NODE
 PipAllocateDeviceNode(
     _In_ PDEVICE_OBJECT PhysicalDeviceObject);
@@ -1538,7 +1535,8 @@ BOOLEAN
 IopResDbCheckBootDescriptor(
     _In_ PCM_PARTIAL_RESOURCE_DESCRIPTOR Candidate,
     _In_opt_ PDEVICE_NODE CandidateOwner,
-    _In_opt_ PVOID Claimant);
+    _In_opt_ PVOID Claimant,
+    _In_ BOOLEAN AllowBootConflict);
 
 BOOLEAN
 IopResDbGetDecodingWindows(
@@ -1716,7 +1714,7 @@ BOOLEAN
 IopResDbConflictsWithChosen(
     _In_ PCM_PARTIAL_RESOURCE_DESCRIPTOR Candidate,
     _In_opt_ PDEVICE_NODE CandidateOwner,
-    _In_reads_opt_(ChosenCount) PCM_PARTIAL_RESOURCE_DESCRIPTOR Chosen,
+    _In_opt_ PCM_FULL_RESOURCE_DESCRIPTOR Chosen,
     _In_ ULONG ChosenCount);
 
 NTSTATUS
