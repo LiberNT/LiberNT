@@ -18,16 +18,23 @@
  * Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301, USA
  */
 
-#define HTTPAPI_LINKAGE
-#include "wine/http.h"
+#include "httpapi_private.h"
 #include "winsvc.h"
-#include "winternl.h"
-#include "wine/debug.h"
 #include "wine/list.h"
 
 WINE_DEFAULT_DEBUG_CHANNEL(http);
 
-#define HTTP_DEFAULT_TIMEOUT_SECONDS 120
+static LONG server_count, config_count;
+
+BOOL is_server_initialized(void)
+{
+    return server_count > 0;
+}
+
+BOOL is_config_initialized(void)
+{
+    return config_count > 0;
+}
 
 /***********************************************************************
  *        HttpInitialize       (HTTPAPI.@)
@@ -45,7 +52,9 @@ WINE_DEFAULT_DEBUG_CHANNEL(http);
  */
 ULONG WINAPI HttpInitialize(HTTPAPI_VERSION version, ULONG flags, void *reserved)
 {
+    SERVICE_STATUS status;
     SC_HANDLE manager, service;
+    ULONG ret = ERROR_SUCCESS;
 
     TRACE("version %u.%u, flags %#lx, reserved %p.\n", version.HttpApiMajorVersion,
             version.HttpApiMinorVersion, flags, reserved);
@@ -64,22 +73,31 @@ ULONG WINAPI HttpInitialize(HTTPAPI_VERSION version, ULONG flags, void *reserved
 
     if (!(service = OpenServiceW(manager, L"http", SERVICE_START)))
     {
-        ERR("Failed to open HTTP service, error %lu.\n", GetLastError());
-        CloseServiceHandle(manager);
-        return GetLastError();
+        ret = GetLastError();
+        if (ret != ERROR_ACCESS_DENIED || !(service = OpenServiceW(manager, L"http", SERVICE_QUERY_STATUS)))
+        {
+            ERR("Failed to open HTTP service, error %lu.\n", ret);
+            CloseServiceHandle(manager);
+            return ret;
+        }
+        if (QueryServiceStatus(service, &status) && status.dwCurrentState == SERVICE_RUNNING)
+            ret = ERROR_SUCCESS;
+        else
+            ERR("The HTTP service is not running and cannot be started by this user.\n");
     }
-
-    if (!StartServiceW(service, 0, NULL) && GetLastError() != ERROR_SERVICE_ALREADY_RUNNING)
+    else if (!StartServiceW(service, 0, NULL) && GetLastError() != ERROR_SERVICE_ALREADY_RUNNING)
     {
-        ERR("Failed to start HTTP service, error %lu.\n", GetLastError());
-        CloseServiceHandle(service);
-        CloseServiceHandle(manager);
-        return GetLastError();
+        ret = GetLastError();
+        ERR("Failed to start HTTP service, error %lu.\n", ret);
     }
 
     CloseServiceHandle(service);
     CloseServiceHandle(manager);
-    return ERROR_SUCCESS;
+    if (!ret && (flags & HTTP_INITIALIZE_SERVER))
+        InterlockedIncrement(&server_count);
+    if (!ret && (flags & HTTP_INITIALIZE_CONFIG))
+        InterlockedIncrement(&config_count);
+    return ret;
 }
 
 /***********************************************************************
@@ -99,184 +117,11 @@ ULONG WINAPI HttpTerminate( ULONG flags, PVOID reserved )
 {
     if (reserved || (flags & ~(HTTP_INITIALIZE_SERVER | HTTP_INITIALIZE_CONFIG)))
         return ERROR_INVALID_PARAMETER;
+    if ((flags & HTTP_INITIALIZE_SERVER) && InterlockedDecrement(&server_count) < 0)
+        InterlockedIncrement(&server_count);
+    if ((flags & HTTP_INITIALIZE_CONFIG) && InterlockedDecrement(&config_count) < 0)
+        InterlockedIncrement(&config_count);
     return NO_ERROR;
-}
-
-static const WCHAR *timeout_value_name(HTTP_SERVICE_CONFIG_TIMEOUT_KEY key)
-{
-    switch (key)
-    {
-        case IdleConnectionTimeout: return L"IdleConnectionTimeout";
-        case HeaderWaitTimeout: return L"HeaderWaitTimeout";
-        default: return NULL;
-    }
-}
-
-static ULONG open_http_parameters(REGSAM access, HKEY *key)
-{
-    return RegCreateKeyExW(HKEY_LOCAL_MACHINE, L"SYSTEM\\CurrentControlSet\\Services\\HTTP\\Parameters",
-                           0, NULL, 0, access, NULL, key, NULL);
-}
-
-/***********************************************************************
- *        HttpDeleteServiceConfiguration     (HTTPAPI.@)
- *
- * Remove configuration record from HTTP Server API configuration store
- *
- * PARAMS
- *   handle     [I] reserved, must be 0
- *   type       [I] configuration record type
- *   config     [I] buffer which contains configuration record information
- *   length     [I] length of configuration record buffer
- *   overlapped [I] reserved, must be NULL
- *
- * RETURNS
- *   NO_ERROR if function succeeds, or error code if function fails
- *
- */
-ULONG WINAPI HttpDeleteServiceConfiguration( HANDLE handle, HTTP_SERVICE_CONFIG_ID type,
-                 PVOID config, ULONG length, LPOVERLAPPED overlapped )
-{
-    const HTTP_SERVICE_CONFIG_TIMEOUT_SET *timeout = config;
-    const WCHAR *name;
-    HKEY key;
-    ULONG ret;
-
-    TRACE("handle %p, type %d, config %p, length %lu, overlapped %p.\n",
-          handle, type, config, length, overlapped);
-
-    if (type != HttpServiceConfigTimeout)
-    {
-        FIXME("Unhandled configuration type %d.\n", type);
-        return ERROR_CALL_NOT_IMPLEMENTED;
-    }
-    if (handle || overlapped)
-        return ERROR_INVALID_PARAMETER;
-    if (!config)
-        return ERROR_NOACCESS;
-    if (length < sizeof(*timeout))
-        return ERROR_INSUFFICIENT_BUFFER;
-    if (!(name = timeout_value_name(timeout->KeyDesc)))
-        return ERROR_INVALID_PARAMETER;
-
-    if ((ret = open_http_parameters(KEY_SET_VALUE, &key)))
-        return ret;
-    ret = RegDeleteValueW(key, name);
-    RegCloseKey(key);
-    return ret;
-}
-
-/***********************************************************************
- *        HttpQueryServiceConfiguration     (HTTPAPI.@)
- *
- * Retrieves configuration records from HTTP Server API configuration store
- *
- * PARAMS
- *   handle     [ I] reserved, must be 0
- *   type       [ I] configuration records type
- *   query      [ I] buffer which contains query data used to retrieve records
- *   query_len  [ I] length of query buffer
- *   buffer     [IO] buffer to store query results
- *   buffer_len [ I] length of output buffer
- *   data_len   [ O] optional pointer to a buffer which receives query result length
- *   overlapped [ I] reserved, must be NULL
- *
- * RETURNS
- *   NO_ERROR if function succeeds, or error code if function fails
- *
- */
-ULONG WINAPI HttpQueryServiceConfiguration( HANDLE handle, HTTP_SERVICE_CONFIG_ID type,
-                 PVOID query, ULONG query_len, PVOID buffer, ULONG buffer_len,
-                 PULONG data_len, LPOVERLAPPED overlapped )
-{
-    HTTP_SERVICE_CONFIG_TIMEOUT_PARAM seconds = HTTP_DEFAULT_TIMEOUT_SECONDS;
-    DWORD value, value_size = sizeof(value), value_type;
-    const WCHAR *name;
-    HKEY key;
-
-    TRACE("handle %p, type %d, query %p, query_len %lu, buffer %p, buffer_len %lu, data_len %p, overlapped %p.\n",
-          handle, type, query, query_len, buffer, buffer_len, data_len, overlapped);
-
-    if (type != HttpServiceConfigTimeout)
-    {
-        FIXME("Unhandled configuration type %d.\n", type);
-        return ERROR_CALL_NOT_IMPLEMENTED;
-    }
-    if (handle || overlapped)
-        return ERROR_INVALID_PARAMETER;
-    if (!query || query_len < sizeof(HTTP_SERVICE_CONFIG_TIMEOUT_KEY) ||
-        !(name = timeout_value_name(*(const HTTP_SERVICE_CONFIG_TIMEOUT_KEY *)query)))
-    {
-        if (data_len)
-            *data_len = 0;
-        return ERROR_INVALID_PARAMETER;
-    }
-
-    if (data_len)
-        *data_len = sizeof(seconds);
-    if (!buffer || buffer_len < sizeof(seconds))
-        return ERROR_MORE_DATA;
-
-    if (!open_http_parameters(KEY_QUERY_VALUE, &key))
-    {
-        if (!RegQueryValueExW(key, name, NULL, &value_type, (BYTE *)&value, &value_size) &&
-            value_type == REG_DWORD && value && value <= USHRT_MAX)
-            seconds = (HTTP_SERVICE_CONFIG_TIMEOUT_PARAM)value;
-        RegCloseKey(key);
-    }
-
-    memcpy(buffer, &seconds, sizeof(seconds));
-    return ERROR_SUCCESS;
-}
-
-/***********************************************************************
- *        HttpSetServiceConfiguration     (HTTPAPI.@)
- *
- * Add configuration record to HTTP Server API configuration store
- *
- * PARAMS
- *   handle     [I] reserved, must be 0
- *   type       [I] configuration record type
- *   config     [I] buffer which contains configuration record information
- *   length     [I] length of configuration record buffer
- *   overlapped [I] reserved, must be NULL
- *
- * RETURNS
- *   NO_ERROR if function succeeds, or error code if function fails
- *
- */
-ULONG WINAPI HttpSetServiceConfiguration( HANDLE handle, HTTP_SERVICE_CONFIG_ID type,
-                 PVOID config, ULONG length, LPOVERLAPPED overlapped )
-{
-    const HTTP_SERVICE_CONFIG_TIMEOUT_SET *timeout = config;
-    const WCHAR *name;
-    DWORD value;
-    HKEY key;
-    ULONG ret;
-
-    TRACE("handle %p, type %d, config %p, length %lu, overlapped %p.\n",
-          handle, type, config, length, overlapped);
-
-    if (type != HttpServiceConfigTimeout)
-    {
-        FIXME("Unhandled configuration type %d.\n", type);
-        return ERROR_CALL_NOT_IMPLEMENTED;
-    }
-    if (handle || overlapped)
-        return ERROR_INVALID_PARAMETER;
-    if (!config)
-        return ERROR_NOACCESS;
-    if (length < sizeof(*timeout))
-        return ERROR_INSUFFICIENT_BUFFER;
-    if (!(name = timeout_value_name(timeout->KeyDesc)) || !timeout->ParamDesc)
-        return ERROR_INVALID_PARAMETER;
-
-    if ((ret = open_http_parameters(KEY_SET_VALUE, &key)))
-        return ret;
-    value = timeout->ParamDesc;
-    ret = RegSetValueExW(key, name, 0, REG_DWORD, (const BYTE *)&value, sizeof(value));
-    RegCloseKey(key);
-    return ret;
 }
 
 /***********************************************************************
@@ -985,6 +830,9 @@ struct object_properties
     HTTP_TIMEOUT_LIMIT_INFO timeouts;
     HTTP_BANDWIDTH_LIMIT_INFO bandwidth;
     HTTP_CONNECTION_LIMIT_INFO connections;
+    HTTP_SERVER_AUTHENTICATION_INFO authentication;
+    HTTP_CHANNEL_BIND_INFO channel_bind;
+    HTTP_PROTECTION_LEVEL_INFO protection_level;
 };
 
 struct url_group
@@ -1033,13 +881,134 @@ static void init_object_properties(struct object_properties *props)
     props->state.State = HttpEnabledStateActive;
 }
 
+static BOOL is_object_property(HTTP_SERVER_PROPERTY property, BOOL group)
+{
+    switch (property)
+    {
+        case HttpServerAuthenticationProperty:
+        case HttpServerLoggingProperty:
+        case HttpServerQosProperty:
+        case HttpServerTimeoutsProperty:
+        case HttpServerStateProperty:
+        case HttpServerExtendedAuthenticationProperty:
+        case HttpServerListenEndpointProperty:
+        case HttpServerChannelBindProperty:
+            return TRUE;
+        case HttpServerProtectionLevelProperty:
+            return group;
+        default:
+            return FALSE;
+    }
+}
+
 static ULONG unsupported_object_property(HTTP_SERVER_PROPERTY property)
 {
-    if (property == HttpServerQueueLengthProperty || property == HttpServer503VerbosityProperty ||
-        property > HttpServerProtectionLevelProperty)
-        return ERROR_INVALID_PARAMETER;
     FIXME("Unhandled property %u.\n", property);
     return ERROR_CALL_NOT_IMPLEMENTED;
+}
+
+static ULONG set_authentication(struct object_properties *props, BOOL extended, const void *value, ULONG length)
+{
+    const HTTP_SERVER_AUTHENTICATION_INFO *info = value;
+
+    if (length < sizeof(*info))
+        return ERROR_INSUFFICIENT_BUFFER;
+    if ((info->AuthSchemes & ~(HTTP_AUTH_ENABLE_ALL | HTTP_AUTH_ENABLE_KERBEROS)) ||
+        (extended && (info->ExFlags & ~(HTTP_AUTH_EX_FLAG_ENABLE_KERBEROS_CREDENTIAL_CACHING |
+                                        HTTP_AUTH_EX_FLAG_CAPTURE_CREDENTIAL))))
+        return ERROR_INVALID_PARAMETER;
+    if (!info->Flags.Present)
+    {
+        memset(&props->authentication, 0, sizeof(props->authentication));
+        return ERROR_SUCCESS;
+    }
+    if (info->AuthSchemes)
+        return unsupported_object_property(HttpServerAuthenticationProperty);
+    if (info->BasicParams.RealmLength || info->DigestParams.RealmLength || info->DigestParams.DomainNameLength)
+        return ERROR_INVALID_PARAMETER;
+    props->authentication = *info;
+    memset(&props->authentication.DigestParams, 0, sizeof(props->authentication.DigestParams));
+    memset(&props->authentication.BasicParams, 0, sizeof(props->authentication.BasicParams));
+    return ERROR_SUCCESS;
+}
+
+static ULONG set_logging(const void *value, ULONG length)
+{
+    const HTTP_LOGGING_INFO *info = value;
+
+    if (length < sizeof(*info))
+        return ERROR_INVALID_PARAMETER;
+    if (info->Flags.Present)
+        return unsupported_object_property(HttpServerLoggingProperty);
+    return ERROR_SUCCESS;
+}
+
+static ULONG set_channel_bind(struct object_properties *props, const void *value, ULONG length)
+{
+    const HTTP_CHANNEL_BIND_INFO *info = value;
+
+    if (length < sizeof(*info))
+        return ERROR_INSUFFICIENT_BUFFER;
+    if (info->Hardening > HttpAuthenticationHardeningStrict)
+        return ERROR_INVALID_PARAMETER;
+    if (info->Hardening != HttpAuthenticationHardeningLegacy || info->Flags || info->NumberOfServiceNames)
+        return unsupported_object_property(HttpServerChannelBindProperty);
+    props->channel_bind = *info;
+    props->channel_bind.ServiceNames = NULL;
+    return ERROR_SUCCESS;
+}
+
+static ULONG set_protection_level(struct object_properties *props, const void *value, ULONG length)
+{
+    const HTTP_PROTECTION_LEVEL_INFO *info = value;
+
+    if (length < sizeof(*info))
+        return ERROR_INSUFFICIENT_BUFFER;
+    if (info->Level > HttpProtectionLevelRestricted)
+        return ERROR_INVALID_PARAMETER;
+    if (info->Level == HttpProtectionLevelRestricted)
+        return ERROR_NOT_SUPPORTED;
+    if (info->Flags.Present && info->Level != HttpProtectionLevelUnrestricted)
+        return unsupported_object_property(HttpServerProtectionLevelProperty);
+    props->protection_level = *info;
+    return ERROR_SUCCESS;
+}
+
+static ULONG query_qos(const struct object_properties *props, BOOL group, HTTP_QOS_SETTING_INFO *info,
+        ULONG length, ULONG *ret_length)
+{
+    const void *data;
+    ULONG size;
+
+    if (!info && length)
+        return ERROR_NOACCESS;
+    if (ret_length)
+        *ret_length = sizeof(*info);
+    if (length < sizeof(*info))
+        return ERROR_MORE_DATA;
+    if (ret_length)
+        *ret_length = 0;
+    if (info->QosType == HttpQosSettingTypeBandwidth)
+    {
+        data = &props->bandwidth;
+        size = sizeof(props->bandwidth);
+    }
+    else if (info->QosType == HttpQosSettingTypeConnectionLimit && group)
+    {
+        data = &props->connections;
+        size = sizeof(props->connections);
+    }
+    else
+    {
+        return ERROR_INVALID_PARAMETER;
+    }
+    if (ret_length)
+        *ret_length = sizeof(*info) + size;
+    if (length < sizeof(*info) + size)
+        return ERROR_MORE_DATA;
+    info->QosSetting = info + 1;
+    memcpy(info->QosSetting, data, size);
+    return ERROR_SUCCESS;
 }
 
 static ULONG set_object_property(struct object_properties *props, BOOL group,
@@ -1050,11 +1019,12 @@ static ULONG set_object_property(struct object_properties *props, BOOL group,
     const HTTP_STATE_INFO *state = value;
     const HTTP_BANDWIDTH_LIMIT_INFO *bandwidth;
 
+    if (!is_object_property(property, group) || !value || !length)
+        return ERROR_INVALID_PARAMETER;
+
     switch (property)
     {
         case HttpServerStateProperty:
-            if (!value)
-                return ERROR_INVALID_PARAMETER;
             if (length < sizeof(*state))
                 return ERROR_INSUFFICIENT_BUFFER;
             if (state->State > HttpEnabledStateInactive)
@@ -1063,8 +1033,6 @@ static ULONG set_object_property(struct object_properties *props, BOOL group,
                 props->state = *state;
             return ERROR_SUCCESS;
         case HttpServerTimeoutsProperty:
-            if (!value)
-                return ERROR_INVALID_PARAMETER;
             if (length < sizeof(*timeouts))
                 return ERROR_INSUFFICIENT_BUFFER;
             if (timeouts->Flags.Present)
@@ -1073,8 +1041,6 @@ static ULONG set_object_property(struct object_properties *props, BOOL group,
                 memset(&props->timeouts, 0, sizeof(props->timeouts));
             return ERROR_SUCCESS;
         case HttpServerQosProperty:
-            if (!value)
-                return ERROR_INVALID_PARAMETER;
             if (length < sizeof(*qos))
                 return ERROR_INSUFFICIENT_BUFFER;
             if (!qos->QosSetting)
@@ -1086,6 +1052,8 @@ static ULONG set_object_property(struct object_properties *props, BOOL group,
                     if (bandwidth->MaxBandwidth != HTTP_LIMIT_INFINITE &&
                         bandwidth->MaxBandwidth < HTTP_MIN_ALLOWED_BANDWIDTH_THROTTLING_RATE)
                         return ERROR_INVALID_PARAMETER;
+                    if (bandwidth->Flags.Present && bandwidth->MaxBandwidth != HTTP_LIMIT_INFINITE)
+                        FIXME("http.sys does not apply the bandwidth limit.\n");
                     props->bandwidth = *bandwidth;
                     return ERROR_SUCCESS;
                 case HttpQosSettingTypeConnectionLimit:
@@ -1100,16 +1068,32 @@ static ULONG set_object_property(struct object_properties *props, BOOL group,
                 default:
                     return ERROR_INVALID_PARAMETER;
             }
+        case HttpServerAuthenticationProperty:
+        case HttpServerExtendedAuthenticationProperty:
+            return set_authentication(props, property == HttpServerExtendedAuthenticationProperty, value, length);
+        case HttpServerLoggingProperty:
+            return set_logging(value, length);
+        case HttpServerChannelBindProperty:
+            return set_channel_bind(props, value, length);
+        case HttpServerProtectionLevelProperty:
+            return set_protection_level(props, value, length);
         default:
             return unsupported_object_property(property);
     }
 }
 
-static ULONG query_object_property(const struct object_properties *props, HTTP_SERVER_PROPERTY property,
+static ULONG query_object_property(const struct object_properties *props, BOOL group, HTTP_SERVER_PROPERTY property,
         void *value, ULONG length, ULONG *ret_length)
 {
     const void *data;
     ULONG size;
+
+    if (ret_length)
+        *ret_length = 0;
+    if (!value && length)
+        return ERROR_NOACCESS;
+    if (!is_object_property(property, group))
+        return ERROR_INVALID_PARAMETER;
 
     switch (property)
     {
@@ -1121,15 +1105,27 @@ static ULONG query_object_property(const struct object_properties *props, HTTP_S
             data = &props->timeouts;
             size = sizeof(props->timeouts);
             break;
+        case HttpServerAuthenticationProperty:
+        case HttpServerExtendedAuthenticationProperty:
+            data = &props->authentication;
+            size = sizeof(props->authentication);
+            break;
+        case HttpServerChannelBindProperty:
+            data = &props->channel_bind;
+            size = sizeof(props->channel_bind);
+            break;
+        case HttpServerProtectionLevelProperty:
+            data = &props->protection_level;
+            size = sizeof(props->protection_level);
+            break;
+        case HttpServerQosProperty:
+            return query_qos(props, group, value, length, ret_length);
         case HttpServerLoggingProperty:
             return ERROR_INVALID_PARAMETER;
         default:
-            /* TODO: QoS queries */
             return unsupported_object_property(property);
     }
 
-    if (!value && length)
-        return ERROR_NOACCESS;
     if (ret_length)
         *ret_length = size;
     if (length < size)
@@ -1198,6 +1194,8 @@ ULONG WINAPI HttpCreateServerSession(HTTPAPI_VERSION version, HTTP_SERVER_SESSIO
         return ERROR_REVISION_MISMATCH;
     if (!id || reserved)
         return ERROR_INVALID_PARAMETER;
+    if (!is_server_initialized())
+        return ERROR_INVALID_HANDLE;
 
     if (!(session = malloc(sizeof(*session))))
         return ERROR_OUTOFMEMORY;
@@ -1427,10 +1425,6 @@ ULONG WINAPI HttpSetUrlGroupProperty(HTTP_URL_GROUP_ID id, HTTP_SERVER_PROPERTY 
             ReleaseSRWLockExclusive(&url_group_lock);
             return ERROR_SUCCESS;
         }
-        case HttpServerLoggingProperty:
-            WARN("Ignoring logging property.\n");
-            ReleaseSRWLockExclusive(&url_group_lock);
-            return ERROR_CALL_NOT_IMPLEMENTED;
         default:
             ret = set_object_property(&group->props, TRUE, property, value, length);
             if (!ret && (property == HttpServerStateProperty || property == HttpServerTimeoutsProperty ||
@@ -1457,7 +1451,7 @@ ULONG WINAPI HttpQueryUrlGroupProperty(HTTP_URL_GROUP_ID id, HTTP_SERVER_PROPERT
     if (!(group = get_url_group(id)))
         ret = ERROR_INVALID_PARAMETER;
     else
-        ret = query_object_property(&group->props, property, value, length, ret_length);
+        ret = query_object_property(&group->props, TRUE, property, value, length, ret_length);
     ReleaseSRWLockShared(&url_group_lock);
     return ret;
 }
@@ -1602,10 +1596,12 @@ ULONG WINAPI HttpCreateRequestQueue(HTTPAPI_VERSION version, const WCHAR *name,
     if (!handle || (flags & ~(HTTP_CREATE_REQUEST_QUEUE_FLAG_OPEN_EXISTING |
                               HTTP_CREATE_REQUEST_QUEUE_FLAG_CONTROLLER)))
         return ERROR_INVALID_PARAMETER;
-    if (name && wcslen(name) > MAX_PATH / sizeof(WCHAR))
+    if (name && wcslen(name) > MAX_PATH)
         return ERROR_INVALID_PARAMETER;
     if ((flags & HTTP_CREATE_REQUEST_QUEUE_FLAG_OPEN_EXISTING) && (!name || sa))
         return ERROR_INVALID_PARAMETER;
+    if (!is_server_initialized())
+        return ERROR_DLL_INIT_FAILED;
     if (name || flags)
         return ERROR_CALL_NOT_IMPLEMENTED;
 
@@ -1739,7 +1735,209 @@ ULONG WINAPI HttpQueryServerSessionProperty(HTTP_SERVER_SESSION_ID id, HTTP_SERV
     if (!(session = get_server_session(id)))
         ret = ERROR_INVALID_PARAMETER;
     else
-        ret = query_object_property(&session->props, property, value, length, ret_length);
+        ret = query_object_property(&session->props, FALSE, property, value, length, ret_length);
     ReleaseSRWLockShared(&url_group_lock);
     return ret;
+}
+
+/***********************************************************************
+ *        HttpFindUrlGroupId     (HTTPAPI.@)
+ */
+ULONG WINAPI HttpFindUrlGroupId(const WCHAR *url, HANDLE queue, HTTP_URL_GROUP_ID *id)
+{
+    struct url_registration *registration;
+    WCHAR *canonical, *registered;
+    struct url_group *group;
+    DWORD flags;
+    ULONG ret;
+    BOOL equal;
+
+    TRACE("url %s, queue %p, id %p.\n", debugstr_w(url), queue, id);
+
+    if (!url || !queue || !id)
+        return ERROR_INVALID_PARAMETER;
+    *id = HTTP_NULL_ID;
+    if ((ret = canonicalize_url(url, FALSE, &canonical)))
+        return ret;
+    if (!GetHandleInformation(queue, &flags))
+    {
+        HeapFree(GetProcessHeap(), 0, canonical);
+        return ERROR_INVALID_HANDLE;
+    }
+
+    ret = ERROR_ACCESS_DENIED;
+    AcquireSRWLockShared(&url_group_lock);
+    LIST_FOR_EACH_ENTRY(group, &url_groups, struct url_group, entry)
+    {
+        if (group->queue != queue)
+            continue;
+        ret = ERROR_FILE_NOT_FOUND;
+        LIST_FOR_EACH_ENTRY(registration, &group->urls, struct url_registration, entry)
+        {
+            if (canonicalize_url(registration->url, FALSE, &registered))
+                continue;
+            equal = CompareStringOrdinal(registered, -1, canonical, -1, TRUE) == CSTR_EQUAL;
+            HeapFree(GetProcessHeap(), 0, registered);
+            if (equal)
+            {
+                *id = (ULONG_PTR)group;
+                ret = ERROR_SUCCESS;
+                goto done;
+            }
+        }
+    }
+done:
+    ReleaseSRWLockShared(&url_group_lock);
+    HeapFree(GetProcessHeap(), 0, canonical);
+    return ret;
+}
+
+/***********************************************************************
+ *        HttpGetExtension     (HTTPAPI.@)
+ */
+ULONG WINAPI HttpGetExtension(HTTPAPI_VERSION version, ULONG extension, void *buffer, ULONG size)
+{
+    TRACE("version %u.%u, extension %lu, buffer %p, size %lu.\n", version.HttpApiMajorVersion,
+            version.HttpApiMinorVersion, extension, buffer, size);
+
+    return ERROR_INVALID_PARAMETER;
+}
+
+/***********************************************************************
+ *        HttpIsFeatureSupported     (HTTPAPI.@)
+ */
+BOOL WINAPI HttpIsFeatureSupported(HTTP_FEATURE_ID feature)
+{
+    TRACE("feature %d.\n", feature);
+
+    return FALSE;
+}
+
+/***********************************************************************
+ *        HttpDeclarePush     (HTTPAPI.@)
+ */
+ULONG WINAPI HttpDeclarePush(HANDLE queue, HTTP_REQUEST_ID id, HTTP_VERB verb, const WCHAR *path,
+        const char *query, HTTP_REQUEST_HEADERS *headers)
+{
+    FIXME("queue %p, id %s, verb %u, path %s, query %s, headers %p stub.\n", queue, wine_dbgstr_longlong(id),
+            verb, debugstr_w(path), debugstr_a(query), headers);
+
+    if (!path || (verb != HttpVerbGET && verb != HttpVerbHEAD))
+        return ERROR_INVALID_PARAMETER;
+    return ERROR_CALL_NOT_IMPLEMENTED;
+}
+
+/***********************************************************************
+ *        HttpDelegateRequestEx     (HTTPAPI.@)
+ */
+ULONG WINAPI HttpDelegateRequestEx(HANDLE queue, HANDLE delegate_queue, HTTP_REQUEST_ID id,
+        HTTP_URL_GROUP_ID delegate_group, ULONG property_count, HTTP_DELEGATE_REQUEST_PROPERTY_INFO *properties)
+{
+    FIXME("queue %p, delegate_queue %p, id %s, delegate_group %s, property_count %lu, properties %p stub.\n",
+            queue, delegate_queue, wine_dbgstr_longlong(id), wine_dbgstr_longlong(delegate_group),
+            property_count, properties);
+
+    if (!id || (property_count && !properties))
+        return ERROR_INVALID_PARAMETER;
+    return ERROR_CALL_NOT_IMPLEMENTED;
+}
+
+/***********************************************************************
+ *        HttpQueryRequestProperty     (HTTPAPI.@)
+ */
+ULONG WINAPI HttpQueryRequestProperty(HANDLE queue, HTTP_OPAQUE_ID id, HTTP_REQUEST_PROPERTY property,
+        const void *qualifier, ULONG qualifier_size, void *output, ULONG output_size, ULONG *ret_size, OVERLAPPED *ovl)
+{
+    FIXME("queue %p, id %s, property %d, qualifier %p, qualifier_size %lu, output %p, output_size %lu, "
+            "ret_size %p, ovl %p stub.\n", queue, wine_dbgstr_longlong(id), property, qualifier, qualifier_size,
+            output, output_size, ret_size, ovl);
+
+    if (ret_size)
+        *ret_size = 0;
+    switch (property)
+    {
+        case HttpRequestPropertyIsb:
+        case HttpRequestPropertySni:
+        case HttpRequestPropertyWskApiTimings:
+        case HttpRequestPropertyQuicApiTimings:
+        case HttpRequestPropertyQuicStreamStats:
+            return ERROR_CALL_NOT_IMPLEMENTED;
+        default:
+            return ERROR_INVALID_PARAMETER;
+    }
+}
+
+/***********************************************************************
+ *        HttpSetRequestProperty     (HTTPAPI.@)
+ */
+ULONG WINAPI HttpSetRequestProperty(HANDLE queue, HTTP_OPAQUE_ID id, HTTP_REQUEST_PROPERTY property,
+        void *input, ULONG input_size, OVERLAPPED *ovl)
+{
+    FIXME("queue %p, id %s, property %d, input %p, input_size %lu, ovl %p stub.\n", queue,
+            wine_dbgstr_longlong(id), property, input, input_size, ovl);
+
+    return property == HttpRequestPropertyStreamError ? ERROR_CALL_NOT_IMPLEMENTED : ERROR_INVALID_PARAMETER;
+}
+
+/***********************************************************************
+ *        HttpAddFragmentToCache     (HTTPAPI.@)
+ */
+ULONG WINAPI HttpAddFragmentToCache(HANDLE queue, const WCHAR *url, HTTP_DATA_CHUNK *chunk,
+        HTTP_CACHE_POLICY *policy, OVERLAPPED *ovl)
+{
+    FIXME("queue %p, url %s, chunk %p, policy %p, ovl %p stub.\n", queue, debugstr_w(url), chunk, policy, ovl);
+
+    if (!url || !chunk || !policy)
+        return ERROR_INVALID_PARAMETER;
+    return ERROR_CALL_NOT_IMPLEMENTED;
+}
+
+/***********************************************************************
+ *        HttpReadFragmentFromCache     (HTTPAPI.@)
+ */
+ULONG WINAPI HttpReadFragmentFromCache(HANDLE queue, const WCHAR *url, HTTP_BYTE_RANGE *range,
+        void *buffer, ULONG length, ULONG *ret_size, OVERLAPPED *ovl)
+{
+    FIXME("queue %p, url %s, range %p, buffer %p, length %lu, ret_size %p, ovl %p stub.\n", queue,
+            debugstr_w(url), range, buffer, length, ret_size, ovl);
+
+    if (!url)
+        return ERROR_INVALID_PARAMETER;
+    return ERROR_CALL_NOT_IMPLEMENTED;
+}
+
+/***********************************************************************
+ *        HttpFlushResponseCache     (HTTPAPI.@)
+ */
+ULONG WINAPI HttpFlushResponseCache(HANDLE queue, const WCHAR *url, ULONG flags, OVERLAPPED *ovl)
+{
+    FIXME("queue %p, url %s, flags %#lx, ovl %p stub.\n", queue, debugstr_w(url), flags, ovl);
+
+    if (!url || (flags & ~HTTP_FLUSH_RESPONSE_FLAG_RECURSIVE))
+        return ERROR_INVALID_PARAMETER;
+    return ERROR_CALL_NOT_IMPLEMENTED;
+}
+
+/***********************************************************************
+ *        HttpReceiveClientCertificate     (HTTPAPI.@)
+ */
+ULONG WINAPI HttpReceiveClientCertificate(HANDLE queue, HTTP_CONNECTION_ID id, ULONG flags,
+        HTTP_SSL_CLIENT_CERT_INFO *info, ULONG length, ULONG *ret_size, OVERLAPPED *ovl)
+{
+    FIXME("queue %p, id %s, flags %#lx, info %p, length %lu, ret_size %p, ovl %p stub.\n", queue,
+            wine_dbgstr_longlong(id), flags, info, length, ret_size, ovl);
+
+    if (!info || (flags & ~(HTTP_RECEIVE_SECURE_CHANNEL_TOKEN | HTTP_RECEIVE_FULL_CHAIN)))
+        return ERROR_INVALID_PARAMETER;
+    return ERROR_CALL_NOT_IMPLEMENTED;
+}
+
+/***********************************************************************
+ *        HttpWaitForDemandStart     (HTTPAPI.@)
+ */
+ULONG WINAPI HttpWaitForDemandStart(HANDLE queue, OVERLAPPED *ovl)
+{
+    FIXME("queue %p, ovl %p stub.\n", queue, ovl);
+
+    return ERROR_CALL_NOT_IMPLEMENTED;
 }
