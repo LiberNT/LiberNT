@@ -39,8 +39,13 @@ list(APPEND SOURCE
     where_qualified.c
     xcopy.c)
 
+add_library(cmdutils_tzlang MODULE tzlang.rc)
+set_module_type(cmdutils_tzlang module UNICODE ENTRYPOINT 0)
+add_rostests_file(TARGET cmdutils_tzlang)
+
 add_executable(cmdutils_apitest ${SOURCE})
 target_sources(cmdutils_apitest PRIVATE where_match_order.c)
 set_module_type(cmdutils_apitest win32cui)
 add_importlibs(cmdutils_apitest setupapi user32 advapi32 msvcrt kernel32)
+add_dependencies(cmdutils_apitest cmdutils_tzlang)
 add_rostests_file(TARGET cmdutils_apitest)
