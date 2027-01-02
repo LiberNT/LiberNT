@@ -31,6 +31,26 @@ static void CheckUtf8DisplayText(const BYTE *Encoded, DWORD EncodedSize, PCWSTR 
     ok(Byte >= End, "%ls: byte %lu written, size %lu\n", Expected, (ULONG)(Byte - (const BYTE *)Buffer), Size);
 }
 
+static void CheckUniversalDisplayText(void)
+{
+    /* The user notice of a certificate policy with U+1F600 as its explicit text */
+    static const BYTE Encoded[] = { 0x30, 0x06, 0x1c, 0x04, 0, 1, 0xf6, 0 };
+    CERT_POLICY_QUALIFIER_USER_NOTICE *Notice = NULL;
+    DWORD Size;
+    BOOL Ret;
+
+    Ret = CryptDecodeObjectEx(X509_ASN_ENCODING, X509_PKIX_POLICY_QUALIFIER_USERNOTICE, Encoded, sizeof(Encoded),
+                              CRYPT_DECODE_ALLOC_FLAG, NULL, &Notice, &Size);
+    /* Windows 11 does not take this string type as a display text */
+    ok(Ret || broken(!is_reactos() && GetLastError() == CRYPT_E_ASN1_CORRUPT),
+       "CryptDecodeObjectEx failed with 0x%lx\n", GetLastError());
+    if (!Ret)
+        return;
+    ok(Notice->pszDisplayText && !wcscmp(Notice->pszDisplayText, L"\xd83d\xde00"), "got %s\n",
+       wine_dbgstr_w(Notice->pszDisplayText));
+    LocalFree(Notice);
+}
+
 START_TEST(UserNotice)
 {
     /* UTF8String "K\x00e4se" */
@@ -41,4 +61,5 @@ START_TEST(UserNotice)
 
     CheckUtf8DisplayText(Short, sizeof(Short), L"K\x00e4" L"se");
     CheckUtf8DisplayText(Long, sizeof(Long), L"Pr\x00fc" L"fzertifikat f\x00fc" L"r \x00dc" L"bungen");
+    CheckUniversalDisplayText();
 }
