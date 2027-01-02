@@ -11,6 +11,8 @@
 
 #include "precomp.h"
 #include <dispatch.h>
+#include <psdk/ipexport.h>
+#include <icmp_undoc.h>
 #include "socket_options.h"
 #include <lwip/tcpip.h>
 #include "mptcp_tcp.h"
@@ -221,6 +223,7 @@ InetControl(PDEVICE_OBJECT DeviceObject, PIRP Irp)
             Status = DispTdiQueryIpHwAddress(DeviceObject, Irp, IrpSp);
             break;
         case IOCTL_ICMP_ECHO_REQUEST:
+        case IOCTL_ICMP_ECHO_REQUEST_FROM:
             if (DeviceObject != IP6DeviceObject)
                 Status = DispEchoRequest(DeviceObject, Irp, IrpSp);
             break;

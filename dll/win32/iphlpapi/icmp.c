@@ -9,6 +9,7 @@
 #include "iphlpapi_private.h"
 
 #include <tcpip_undoc.h>
+#include <icmp_undoc.h>
 
 typedef struct _ICMP_ASYNC_CONTEXT
 {
@@ -414,13 +415,14 @@ IcmpParseReplies(
     return nReplies;
 }
 
+static
 DWORD
-WINAPI
-IcmpSendEcho2(
+IcmpSendEchoFrom(
     _In_     HANDLE                 IcmpHandle,
     _In_opt_ HANDLE                 Event,
     _In_opt_ PIO_APC_ROUTINE        ApcRoutine,
     _In_opt_ PVOID                  ApcContext,
+    _In_     IPAddr                 SourceAddress,
     _In_     IPAddr                 DestinationAddress,
     _In_     LPVOID                 RequestData,
     _In_     WORD                   RequestSize,
@@ -435,6 +437,7 @@ IcmpSendEcho2(
     HANDLE hEvent = NULL;
     PVOID InputBuffer;
     ULONG InputBufferLength;
+    ULONG HeaderLength = SourceAddress != INADDR_ANY ? sizeof(ICMP_ECHO_REQUEST_FROM) : sizeof(ICMP_ECHO_REQUEST);
     PICMP_ECHO_REQUEST Request;
     DWORD nReplies;
     NTSTATUS Status;
@@ -457,7 +460,7 @@ IcmpSendEcho2(
         return 0;
     }
 
-    InputBufferLength = sizeof(ICMP_ECHO_REQUEST) + RequestSize;
+    InputBufferLength = HeaderLength + RequestSize;
     if (RequestOptions != NULL)
         InputBufferLength += RequestOptions->OptionsSize;
 
@@ -474,8 +477,10 @@ IcmpSendEcho2(
     Request = (PICMP_ECHO_REQUEST)InputBuffer;
     Request->Address = DestinationAddress;
     Request->Timeout = Timeout;
-    Request->OptionsOffset = sizeof(ICMP_ECHO_REQUEST);
-    Request->DataOffset = sizeof(ICMP_ECHO_REQUEST);
+    Request->OptionsOffset = HeaderLength;
+    Request->DataOffset = HeaderLength;
+    if (SourceAddress != INADDR_ANY)
+        ((PICMP_ECHO_REQUEST_FROM)InputBuffer)->SourceAddress = SourceAddress;
 
     if (RequestOptions != NULL)
     {
@@ -490,7 +495,7 @@ IcmpSendEcho2(
             Request->DataOffset += Request->OptionsSize;
 
             CopyMemory(
-                (PUCHAR)InputBuffer + sizeof(ICMP_ECHO_REQUEST),
+                (PUCHAR)InputBuffer + HeaderLength,
                 RequestOptions->OptionsData,
                 Request->OptionsSize);
         }
@@ -530,7 +535,7 @@ IcmpSendEcho2(
         NULL,
         Context,
         IoStatusBlock,
-        IOCTL_ICMP_ECHO_REQUEST,
+        SourceAddress != INADDR_ANY ? IOCTL_ICMP_ECHO_REQUEST_FROM : IOCTL_ICMP_ECHO_REQUEST,
         InputBuffer,
         InputBufferLength,
         ReplyBuffer,
@@ -577,16 +582,30 @@ IcmpSendEcho2(
     return nReplies;
 }
 
+DWORD
+WINAPI
+IcmpSendEcho2(
+    _In_     HANDLE                 IcmpHandle,
+    _In_opt_ HANDLE                 Event,
+    _In_opt_ PIO_APC_ROUTINE        ApcRoutine,
+    _In_opt_ PVOID                  ApcContext,
+    _In_     IPAddr                 DestinationAddress,
+    _In_     LPVOID                 RequestData,
+    _In_     WORD                   RequestSize,
+    _In_opt_ PIP_OPTION_INFORMATION RequestOptions,
+    _Out_    LPVOID                 ReplyBuffer,
+    _In_     DWORD                  ReplySize,
+    _In_     DWORD                  Timeout)
+{
+    return IcmpSendEchoFrom(IcmpHandle, Event, ApcRoutine, ApcContext, INADDR_ANY, DestinationAddress, RequestData,
+                            RequestSize, RequestOptions, ReplyBuffer, ReplySize, Timeout);
+}
+
 #ifdef __LIBERNT__
 DWORD WINAPI IcmpSendEcho2Ex(HANDLE IcmpHandle, HANDLE Event, PIO_APC_ROUTINE ApcRoutine, PVOID ApcContext, IPAddr SourceAddress, IPAddr DestinationAddress, LPVOID RequestData, WORD RequestSize, PIP_OPTION_INFORMATION RequestOptions, LPVOID ReplyBuffer, DWORD ReplySize, DWORD Timeout)
 {
-    if (SourceAddress != INADDR_ANY)
-    {
-        SetLastError(ERROR_INVALID_NETNAME);
-        return 0;
-    }
-
-    return IcmpSendEcho2(IcmpHandle, Event, ApcRoutine, ApcContext, DestinationAddress, RequestData, RequestSize, RequestOptions, ReplyBuffer, ReplySize, Timeout);
+    return IcmpSendEchoFrom(IcmpHandle, Event, ApcRoutine, ApcContext, SourceAddress, DestinationAddress, RequestData,
+                            RequestSize, RequestOptions, ReplyBuffer, ReplySize, Timeout);
 }
 #endif
 
