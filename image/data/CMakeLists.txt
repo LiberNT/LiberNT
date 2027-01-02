@@ -84,8 +84,8 @@ add_cd_file(FILE ${CMAKE_CURRENT_SOURCE_DIR}/preinstall/unattend.inf DESTINATION
 # LiveImage shortcuts
 add_custom_target(livecd_links)
 function(add_livecd_shortcut name path)
-    # Only handle DESTINATION and FOR; transfer all the other parameters verbatim to add_link()
-    cmake_parse_arguments(_shortcut "" "" "DESTINATION;FOR" ${ARGN})
+    # Only handle TITLE, DESTINATION and FOR; transfer all the other parameters verbatim to add_link()
+    cmake_parse_arguments(_shortcut "" "TITLE" "DESTINATION;FOR" ${ARGN})
     if(NOT _shortcut_DESTINATION)
         message(FATAL_ERROR "You must provide at least one destination")
     endif()
@@ -102,6 +102,42 @@ function(add_livecd_shortcut name path)
                     TARGET livecd_links
                     DESTINATION ${dest}
                     FOR ${_shortcut_FOR})
+        if(_shortcut_TITLE AND dest MATCHES "/Start Menu/")
+            localize_livecd_item("${dest}" "${name}.lnk" ${_shortcut_TITLE})
+        endif()
+    endforeach()
+endfunction()
+
+# Give an item of a Start menu folder a translated name from shortcuts.inf, which shell32 has as resources,
+# or the string of shell32 with the given number
+set(_shortcut_ids_file ${LIBERNT_SOURCE_DIR}/dll/win32/shell32/shortcutnames.txt)
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${_shortcut_ids_file})
+file(STRINGS ${_shortcut_ids_file} _shortcut_ids)
+function(localize_livecd_item folder item title)
+    if(title MATCHES "^[0-9]+$")
+        set(_id ${title})
+    else()
+        set(_ids ${_shortcut_ids})
+        list(FILTER _ids INCLUDE REGEX "^${title} [0-9]+$")
+        if(NOT _ids)
+            message(FATAL_ERROR "${_shortcut_ids_file} has no ID for ${title}")
+        endif()
+        string(REGEX REPLACE "^.* " "" _id "${_ids}")
+    endif()
+    set_property(GLOBAL APPEND PROPERTY LOCALIZED_FOLDERS "${folder}")
+    set_property(GLOBAL APPEND_STRING PROPERTY "LOCALIZED_NAMES ${folder}"
+        "${item}=@%SystemRoot%\\system32\\shell32.dll,-${_id}\r\n")
+endfunction()
+
+function(add_livecd_localized_names)
+    get_property(_folders GLOBAL PROPERTY LOCALIZED_FOLDERS)
+    list(REMOVE_DUPLICATES _folders)
+    foreach(folder ${_folders})
+        get_property(_names GLOBAL PROPERTY "LOCALIZED_NAMES ${folder}")
+        get_filename_component(_name "${folder}" NAME)
+        set(_ini "${CMAKE_CURRENT_BINARY_DIR}/startmenu/${_name}.ini")
+        file(CONFIGURE OUTPUT "${_ini}" CONTENT "[LocalizedFileNames]\r\n${_names}" @ONLY)
+        add_cd_file(FILE "${_ini}" NAME_ON_CD desktop.ini DESTINATION "${folder}" FOR preinstall)
     endforeach()
 endfunction()
 
@@ -154,86 +190,118 @@ add_livecd_shortcut("Read Me"
     DESTINATION "${dir_allusers_desktop}")
 add_livecd_shortcut("LiberNT Explorer"
     "shell:windows\\explorer.exe" ICON_INDEX 1
+    TITLE EXPLORER_TITLE
     WORKDIR "${envvar_homedrive}${envvar_homepath}"
     DESTINATION "${dir_startmenu_programs}" "${dir_quicklaunch}")
 add_livecd_shortcut("Terminal"
     "shell:system\\terminal.exe" ICON_INDEX 0
+    TITLE TERMINAL_TITLE
     WORKDIR "${envvar_homedrive}${envvar_homepath}"
     DESTINATION "${dir_startmenu_accessories}" "${dir_quicklaunch}")
 add_livecd_shortcut("Command Prompt"
     "shell:system\\cmd.exe" ICON_INDEX 0
+    TITLE CMD_TITLE
     WORKDIR "${envvar_homedrive}${envvar_homepath}"
     DESTINATION "${dir_startmenu_accessories}")
 add_livecd_shortcut("Defragment and Optimize Drives"
     "shell:system\\dfrgui.exe" ICON_INDEX 0
+    TITLE DFRGUI_TITLE
     DESTINATION "${dir_startmenu_admintools}")
 add_livecd_shortcut("Device Manager"
     "shell:system\\devmgmt.exe" ICON_INDEX 0
+    TITLE DEVMGMT_TITLE
     DESTINATION "${dir_startmenu_admintools}")
 add_livecd_shortcut("Disk Management"
     "shell:system\\diskmgmt.exe" ICON_INDEX 0
+    TITLE DISKMGMT_TITLE
     DESTINATION "${dir_startmenu_admintools}")
 add_livecd_shortcut("Event Viewer"
     "shell:system\\eventvwr.exe" ICON_INDEX 0
+    TITLE EVENTVWR_TITLE
     DESTINATION "${dir_startmenu_admintools}")
 add_livecd_shortcut("Service Manager"
     "shell:system\\servman.exe" ICON_INDEX 0
+    TITLE SERVMAN_TITLE
     DESTINATION "${dir_startmenu_admintools}")
 add_livecd_shortcut("System Configuration"
     "shell:system\\msconfig.exe" ICON_INDEX 0
+    TITLE MSCONFIG_TITLE
     DESTINATION "${dir_startmenu_admintools}")
 add_livecd_shortcut("Magnify"
     "shell:system\\magnify.exe" ICON_INDEX 0
+    TITLE MAGNIFY_TITLE
     DESTINATION "${dir_startmenu_accessibility}")
 add_livecd_shortcut("On-Screen Keyboard"
     "shell:system\\osk.exe" ICON_INDEX 0
+    TITLE OSK_TITLE
     DESTINATION "${dir_startmenu_accessibility}")
 add_livecd_shortcut("Remote Desktop Connection"
     "shell:system\\mstsc.exe" ICON_INDEX 0
+    TITLE MSTSC_TITLE
     WORKDIR "${envvar_homedrive}${envvar_homepath}"
     DESTINATION "${dir_startmenu_comms}")
 add_livecd_shortcut("Character Map"
     "shell:system\\charmap.exe" ICON_INDEX 0
+    TITLE CHARMAP_TITLE
     DESTINATION "${dir_startmenu_systemtools}")
 add_livecd_shortcut("Keyboard Layout Switcher"
     "shell:system\\kbswitch.exe" ICON_INDEX 0
+    TITLE KBSWITCH_TITLE
     DESTINATION "${dir_startmenu_systemtools}")
 add_livecd_shortcut("LiberX Diagnostic"
     "shell:system\\dxdiag.exe" ICON_INDEX 0
+    TITLE DXDIAG_TITLE
     DESTINATION "${dir_startmenu_systemtools}")
 add_livecd_shortcut("Registry Editor"
     "shell:windows\\regedit.exe" ICON_INDEX 0
+    TITLE REGEDIT_TITLE
     DESTINATION "${dir_startmenu_systemtools}")
 add_livecd_shortcut("Task Manager"
     "shell:system\\taskmgr.exe" ICON_INDEX 0
+    TITLE TASKMGR_TITLE
     DESTINATION "${dir_startmenu_systemtools}")
 add_livecd_shortcut("LntGet"
     "shell:system\\lntget.exe" ICON_INDEX 0 CMDLINE_ARGS "gui"
+    TITLE LNTGET_TITLE
     DESTINATION "${dir_startmenu_programs}" "${dir_quicklaunch}")
 add_livecd_shortcut("LiberNT Driver Installer"
     "shell:system\\lntdrv.exe" ICON_INDEX 0
+    TITLE LNTDRV_TITLE
     DESTINATION "${dir_startmenu_systemtools}")
 add_livecd_shortcut("Optional Components"
     "shell:system\\oobe\\oobe.exe" ICON_INDEX 0 CMDLINE_ARGS "/components"
+    TITLE COMPONENTS_TITLE
     DESTINATION "${dir_startmenu_systemtools}")
 add_livecd_shortcut("Calculator"
     "shell:system\\calc.exe" ICON_INDEX 0
+    TITLE CALC_TITLE
     WORKDIR "${envvar_homedrive}${envvar_homepath}"
     DESTINATION "${dir_startmenu_accessories}")
 add_livecd_shortcut("Capture"
     "shell:system\\capture.exe" ICON_INDEX 0
+    TITLE CAPTURE_TITLE
     WORKDIR "${envvar_homedrive}${envvar_homepath}"
     DESTINATION "${dir_startmenu_accessories}")
 add_livecd_shortcut("Paint"
     "shell:system\\mspaint.exe" ICON_INDEX 0
+    TITLE MSPAINT_TITLE
     WORKDIR "${envvar_homedrive}${envvar_homepath}"
     DESTINATION "${dir_startmenu_accessories}")
 add_livecd_shortcut("Sudoku"
     "shell:system\\sudoku.exe" ICON_INDEX 0
+    TITLE SUDOKU_TITLE
     WORKDIR "${envvar_homedrive}${envvar_homepath}"
     DESTINATION "${dir_startmenu_accessories}")
 add_livecd_shortcut("Notepad"
     "shell:system\\notepad.exe" ICON_INDEX 0
+    TITLE NOTEPAD_TITLE
     WORKDIR "${envvar_homedrive}${envvar_homepath}"
     DESTINATION "${dir_startmenu_accessories}")
 
+
+localize_livecd_item("${dir_startmenu_programs}" "Accessories" ACCESSORIES)
+localize_livecd_item("${dir_startmenu_programs}" "Administrative Tools" 22982)
+localize_livecd_item("${dir_startmenu_accessories}" "Accessibility" ACCESSIBILITY)
+localize_livecd_item("${dir_startmenu_accessories}" "Communications" COMMUNICATIONS)
+localize_livecd_item("${dir_startmenu_accessories}" "System Tools" SYSTOOLS)
+add_livecd_localized_names()

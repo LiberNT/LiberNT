@@ -159,6 +159,15 @@ static BOOL LocalizedName(PCWSTR Folder, PCUITEMID_CHILD Item, PWSTR Localized, 
            Value[0] == L'@' && SUCCEEDED(SHLoadIndirectString(Value, Localized, Count, NULL));
 }
 
+static BOOL LocalizedFileName(PCWSTR Folder, PCWSTR Name, PWSTR Localized, UINT Count)
+{
+    WCHAR File[MAX_PATH], Value[MAX_PATH + 32];
+
+    return Folder && PathIsSystemFolderW(Folder, 0) && SUCCEEDED(FsJoinPath(Folder, L"desktop.ini", File)) &&
+           GetPrivateProfileStringW(L"LocalizedFileNames", Name, L"", Value, _countof(Value), File) &&
+           SUCCEEDED(SHLoadIndirectString(Value, Localized, Count, NULL)) && Localized[0];
+}
+
 /* A path that is longer than MAX_PATH says so with its prefix */
 static HRESULT SetLongName(PCWSTR Folder, PCWSTR Name, LPSTRRET Result)
 {
@@ -206,15 +215,15 @@ HRESULT WINAPI CFSFolder::GetDisplayNameOf(PCUITEMID_CHILD pidl, DWORD dwFlags, 
         return SetLongName(m_sPathTarget, Name, strRet);
     }
 
-    if (!_ILIsFolder(pidl))
-    {
-        SHELL_FS_ProcessDisplayFilename(Name, dwFlags);
-    }
-    else if (!Parsing && (_ILGetFileAttributes(pidl, NULL, 0) & FS_CUSTOMIZED) &&
-             LocalizedName(m_sPathTarget, pidl, Localized, _countof(Localized)))
+    if (!Parsing && _ILIsFolder(pidl) && (_ILGetFileAttributes(pidl, NULL, 0) & FS_CUSTOMIZED) &&
+        LocalizedName(m_sPathTarget, pidl, Localized, _countof(Localized)))
     {
         return SHSetStrRet(strRet, Localized);
     }
+    if (!Parsing && LocalizedFileName(m_sPathTarget, Name, Localized, _countof(Localized)))
+        return SHSetStrRet(strRet, Localized);
+    if (!_ILIsFolder(pidl))
+        SHELL_FS_ProcessDisplayFilename(Name, dwFlags);
     return SHSetStrRet(strRet, Name);
 }
 

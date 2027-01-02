@@ -20,6 +20,7 @@ enum SM2RCMD
 struct SM2ITEM
 {
     CStringW szName;
+    CStringW szFileName;
     CStringW szPath;
     CStringW szTargetPath;
     ULONGLONG Created;

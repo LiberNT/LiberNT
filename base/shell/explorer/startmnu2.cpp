@@ -350,10 +350,20 @@ SM2FindChild(SM2ITEM *pParent, LPCWSTR pszName, BOOL bFolder)
     for (SIZE_T i = 0; i < pParent->Children.GetCount(); i++)
     {
         SM2ITEM *p = pParent->Children[i];
-        if (p->bFolder == bFolder && p->szName.CompareNoCase(pszName) == 0)
+        if (p->bFolder == bFolder && p->szFileName.CompareNoCase(pszName) == 0)
             return p;
     }
     return NULL;
+}
+
+static CStringW
+SM2DisplayName(LPCWSTR pszPath, LPCWSTR pszFileName)
+{
+    SHFILEINFOW sfi = { 0 };
+
+    if (!SHGetFileInfoW(pszPath, 0, &sfi, sizeof(sfi), SHGFI_DISPLAYNAME) || !sfi.szDisplayName[0])
+        return pszFileName;
+    return sfi.szDisplayName;
 }
 
 static VOID
@@ -388,10 +398,12 @@ SM2EnumFolder(LPCWSTR pszDir, SM2ITEM *pParent, BOOL bFilesOnly)
             {
                 pFolder = new SM2ITEM();
                 pFolder->bFolder = TRUE;
-                pFolder->szName = wfd.cFileName;
+                pFolder->szName = pFolder->szFileName = wfd.cFileName;
                 pFolder->szPath = szFull;
                 pParent->Children.Add(pFolder);
             }
+            if (pFolder->szName == pFolder->szFileName)
+                pFolder->szName = SM2DisplayName(szFull, wfd.cFileName);
             SM2EnumFolder(szFull, pFolder, FALSE);
         }
         else
@@ -409,7 +421,8 @@ SM2EnumFolder(LPCWSTR pszDir, SM2ITEM *pParent, BOOL bFilesOnly)
 
             SM2ITEM *pItem = new SM2ITEM();
             pItem->bFolder = FALSE;
-            pItem->szName = szName;
+            pItem->szName = SM2DisplayName(szFull, szName);
+            pItem->szFileName = szName;
             pItem->szPath = szFull;
             pItem->Created = ((ULONGLONG)wfd.ftCreationTime.dwHighDateTime << 32) |
                              wfd.ftCreationTime.dwLowDateTime;
@@ -863,7 +876,8 @@ StartMenu2_UninstallLink(const SM2ITEM *pItem, CStringW &Link)
     BOOL bTarget = TaskbarPin_ResolveTarget(pItem->szPath, Target);
     BOOL bProduct = MsiGetShortcutTargetW(pItem->szPath, szProduct, szFeature, szComponent) == ERROR_SUCCESS;
 
-    if (!UninstallFindApp(bTarget ? (PCWSTR)Target : NULL, pItem->szName, bProduct ? szProduct : NULL, szKey, _countof(szKey)) ||
+    if (!UninstallFindApp(bTarget ? (PCWSTR)Target : NULL, pItem->szFileName, bProduct ? szProduct : NULL, szKey,
+                          _countof(szKey)) ||
         !UninstallPageLink(szKey, szLink, _countof(szLink)))
     {
         return FALSE;
@@ -1582,8 +1596,9 @@ public:
         pItem = new SM2ITEM;
         if (!pItem)
             return NULL;
-        pItem->szName = PathFindFileNameW(pszPath);
-        pItem->szName = pItem->szName.Left((int)(PathFindExtensionW(pItem->szName) - (LPCWSTR)pItem->szName));
+        pItem->szFileName.SetString(PathFindFileNameW(pszPath),
+                                    (int)(PathFindExtensionW(pszPath) - PathFindFileNameW(pszPath)));
+        pItem->szName = SM2DisplayName(pszPath, pItem->szFileName);
         pItem->szPath = pszPath;
         m_PinItems.Add(pItem);
         return pItem;
@@ -1908,6 +1923,7 @@ public:
             pItem->szName = PathFindFileNameW(szPath);
             PathRemoveExtensionW(pItem->szName.GetBuffer());
             pItem->szName.ReleaseBuffer();
+            pItem->szFileName = pItem->szName;
             m_RecentExecutables.Add(pItem);
             m_Flat.Add(pItem);
         }
@@ -2118,7 +2134,7 @@ public:
         m_Results.SetCount(0);
         for (SIZE_T i = 0; i < m_Flat.GetCount() && m_Results.GetCount() < 100; i++)
         {
-            if (StrStrIW(m_Flat[i]->szName, pszQuery) ||
+            if (StrStrIW(m_Flat[i]->szName, pszQuery) || StrStrIW(m_Flat[i]->szFileName, pszQuery) ||
                 (SM2GetTargetPath(m_Flat[i]) &&
                  StrCmpNIW(PathFindFileNameW(m_Flat[i]->szTargetPath), pszQuery, cchQuery) == 0))
             {

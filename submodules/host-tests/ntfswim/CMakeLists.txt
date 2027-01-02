@@ -56,3 +56,7 @@ if(Threads_FOUND)
     target_link_libraries(ntfswim_wimage PRIVATE Threads::Threads)
 endif()
 
+
+add_test(NAME ntfswim.policy_attributes
+         COMMAND /bin/sh ${CMAKE_CURRENT_SOURCE_DIR}/attributes-test.sh $<TARGET_FILE:ntfswim_ntfsimg>)
+set_tests_properties(ntfswim.policy_attributes PROPERTIES TIMEOUT 60)

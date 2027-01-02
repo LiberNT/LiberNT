@@ -172,8 +172,11 @@ BOOL SHELL_FS_HideExtension(LPCWSTR pwszPath)
 void SHELL_FS_ProcessDisplayFilename(LPWSTR szPath, DWORD dwFlags)
 {
     /* TODO: SHGDN_FOREDITING without SHGDN_INFOLDER keeps the extension */
-    if ((dwFlags & SHGDN_FORPARSING) || (dwFlags != SHGDN_NORMAL && !(dwFlags & SHGDN_INFOLDER)))
+    if ((dwFlags & SHGDN_FORPARSING) ||
+        (dwFlags != SHGDN_NORMAL && !(dwFlags & (SHGDN_INFOLDER | SHGDN_FORADDRESSBAR))))
+    {
         return;
+    }
     if (szPath[0] != L'.' && SHELL_FS_HideExtension(szPath))
         PathRemoveExtensionW(szPath);
 }
