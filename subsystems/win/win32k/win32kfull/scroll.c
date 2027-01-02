@@ -492,6 +492,8 @@ W32kDrawScrollBar(
     Info = W32kScrollInfo(Window, Bar, TRUE);
     if (Track == NULL || Info == NULL)
         return;
+    if (Bar != SB_CTL && Info->Minimum >= W32kScrollMaxPosition(Info))
+        return;
 
     RtlZeroMemory(&Params, sizeof(Params));
     Params.EnableFlags = Info->Flags;
@@ -1187,8 +1189,6 @@ BOOLEAN
 W32kValidScrollInfo(
     _In_ const SCROLLINFO *Info)
 {
-    if (Info->fMask & ~(SIF_ALL | SIF_DISABLENOSCROLL | SIF_RETURNPREV | SIF_THEMED))
-        return FALSE;
     return Info->cbSize == sizeof(*Info) || Info->cbSize == sizeof(*Info) - sizeof(Info->nTrackPos);
 }
 
@@ -1380,6 +1380,8 @@ W32kGetScrollBarInfoLocked(
     PW32K_INPUT_QUEUE Input;
     BOOLEAN Pressed;
     LONG Left;
+    LONG BarLength;
+    LONG TrackEnd;
     INT ThumbSize;
     INT Bar;
 
@@ -1419,12 +1421,13 @@ W32kGetScrollBarInfoLocked(
     Info->rgstate[0] = 0;
     if ((Bar == SB_HORZ && !(Window->Style & WS_HSCROLL)) || (Bar == SB_VERT && !(Window->Style & WS_VSCROLL)))
         Info->rgstate[0] |= STATE_SYSTEM_INVISIBLE;
-    if (Scroll->Minimum >= W32kScrollMaxPosition(Scroll))
+    if (Scroll->Minimum >= W32kScrollMaxPosition(Scroll) && Bar != SB_CTL)
     {
-        if (!(Info->rgstate[0] & STATE_SYSTEM_INVISIBLE))
-            Info->rgstate[0] |= STATE_SYSTEM_UNAVAILABLE;
-        else
-            Info->rgstate[0] |= STATE_SYSTEM_OFFSCREEN;
+        Info->rgstate[0] |= STATE_SYSTEM_INVISIBLE;
+        RtlZeroMemory(&Info->rcScrollBar, sizeof(Info->rcScrollBar));
+        Info->dxyLineButton = 0;
+        Info->xyThumbTop = 0;
+        Info->xyThumbBottom = 0;
     }
     if ((Bar == SB_CTL && (Window->Style & WS_DISABLED)) ||
         (Scroll->Flags == ESB_DISABLE_BOTH && !(Info->rgstate[0] & STATE_SYSTEM_INVISIBLE)))
@@ -1443,8 +1446,13 @@ W32kGetScrollBarInfoLocked(
     if (Scroll->Flags & ESB_DISABLE_LTUP)
         Info->rgstate[1] |= STATE_SYSTEM_UNAVAILABLE;
 
+    BarLength = (Bar == SB_VERT || (Bar == SB_CTL && (Window->Style & SBS_VERT))) ?
+                Info->rcScrollBar.bottom - Info->rcScrollBar.top :
+                Info->rcScrollBar.right - Info->rcScrollBar.left;
+    TrackEnd = BarLength - Info->dxyLineButton;
+
     Info->rgstate[2] = 0;
-    if (Scroll->Position == Scroll->Minimum)
+    if (Info->xyThumbTop <= Info->dxyLineButton)
         Info->rgstate[2] |= STATE_SYSTEM_INVISIBLE;
     if (Pressed && Track->Info.HitTest == W32K_SCROLL_TOP_RECT)
         Info->rgstate[2] |= STATE_SYSTEM_PRESSED;
@@ -1454,7 +1462,7 @@ W32kGetScrollBarInfoLocked(
         Info->rgstate[3] |= STATE_SYSTEM_PRESSED;
 
     Info->rgstate[4] = 0;
-    if (Scroll->Position >= Scroll->Maximum - 1)
+    if (Info->xyThumbBottom >= TrackEnd)
         Info->rgstate[4] |= STATE_SYSTEM_INVISIBLE;
     if (Pressed && Track->Info.HitTest == W32K_SCROLL_BOTTOM_RECT)
         Info->rgstate[4] |= STATE_SYSTEM_PRESSED;
@@ -1464,6 +1472,13 @@ W32kGetScrollBarInfoLocked(
         Info->rgstate[5] |= STATE_SYSTEM_PRESSED;
     if (Scroll->Flags & ESB_DISABLE_RTDN)
         Info->rgstate[5] |= STATE_SYSTEM_UNAVAILABLE;
+    if (Bar == SB_CTL && (Window->Style & WS_DISABLED))
+    {
+        Info->rgstate[1] |= STATE_SYSTEM_UNAVAILABLE;
+        Info->rgstate[2] |= STATE_SYSTEM_UNAVAILABLE;
+        Info->rgstate[4] |= STATE_SYSTEM_UNAVAILABLE;
+        Info->rgstate[5] |= STATE_SYSTEM_UNAVAILABLE;
+    }
     return TRUE;
 }
 
@@ -2061,6 +2076,12 @@ NtUserSetScrollInfo(
     if (Window == NULL)
     {
         W32kLeaveUser();
+        return 0;
+    }
+    if (Bar == SB_CTL && Window->Fnid != (W32K_FNID_BUILTIN | W32kProcScrollBar))
+    {
+        W32kLeaveUser();
+        W32kSetLastError(ERROR_INVALID_PARAMETER);
         return 0;
     }
     W32kThreadLock(Window, &Lock);

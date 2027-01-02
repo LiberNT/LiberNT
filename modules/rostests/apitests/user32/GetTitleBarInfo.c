@@ -84,6 +84,46 @@ START_TEST(GetTitleBarInfo)
         DestroyWindow(Wnd);
     }
 
+    /* WS_CAPTION is WS_BORDER | WS_DLGFRAME: a window carrying only one of the two bits has no title bar */
+    {
+        static const struct
+        {
+            PCSTR Name;
+            DWORD Style;
+            BOOL Invisible;
+        } CaptionCases[] =
+        {
+            { "captioned", WS_OVERLAPPEDWINDOW, FALSE },
+            { "border only", WS_POPUP | WS_BORDER, TRUE },
+            { "dialog frame only", WS_POPUP | WS_DLGFRAME, TRUE },
+            { "no frame bits", WS_POPUP, TRUE },
+        };
+        ULONG j;
+
+        for (j = 0; j < RTL_NUMBER_OF(CaptionCases); j++)
+        {
+            Wnd = CreateWindowExW(0, L"GetTitleBarInfoPlain", L"Title", CaptionCases[j].Style | WS_VISIBLE,
+                                  120, 120, 300, 150, NULL, NULL, Class.hInstance, NULL);
+            ok(Wnd != NULL, "%s: CreateWindowExW failed: %lu\n", CaptionCases[j].Name, GetLastError());
+            if (Wnd == NULL)
+                continue;
+
+            ZeroMemory(&Info, sizeof(Info));
+            Info.cbSize = sizeof(Info);
+            ok(GetTitleBarInfo(Wnd, &Info), "%s: GetTitleBarInfo failed: %lu\n", CaptionCases[j].Name, GetLastError());
+            if (CaptionCases[j].Invisible)
+                ok((Info.rgstate[0] & STATE_SYSTEM_INVISIBLE) != 0,
+                   "%s: the title bar of a captionless window is visible (state %#lx)\n",
+                   CaptionCases[j].Name, Info.rgstate[0]);
+            else
+                ok((Info.rgstate[0] & STATE_SYSTEM_INVISIBLE) == 0,
+                   "%s: the title bar of a captioned window is invisible (state %#lx)\n",
+                   CaptionCases[j].Name, Info.rgstate[0]);
+
+            DestroyWindow(Wnd);
+        }
+    }
+
     UnregisterClassW(L"GetTitleBarInfoIcon", Class.hInstance);
     UnregisterClassW(L"GetTitleBarInfoPlain", Class.hInstance);
 }

@@ -1835,7 +1835,7 @@ W32kGetTitleBarInfo(
     Info->rgrect[0] = Info->rcTitleBar;
 
     Info->rgstate[0] = STATE_SYSTEM_FOCUSABLE;
-    if (!(Style & WS_CAPTION))
+    if ((Style & WS_CAPTION) != WS_CAPTION)
     {
         Info->rgstate[0] |= STATE_SYSTEM_INVISIBLE;
         return;

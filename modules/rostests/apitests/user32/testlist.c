@@ -339,6 +339,8 @@ extern void func_SnapArranged(void);
 extern void func_SnapOtherDisplay(void);
 extern void func_StructPadding(void);
 extern void func_SetScrollInfo(void);
+extern void func_SetScrollInfoError(void);
+extern void func_ScrollBarInfoState(void);
 extern void func_SetScrollRange(void);
 extern void func_SetWorkAreaBuffer(void);
 extern void func_SetWindowPlacement(void);
@@ -745,6 +747,8 @@ const struct test winetest_testlist[] =
     { "SnapOtherDisplay", func_SnapOtherDisplay },
     { "StructPadding", func_StructPadding },
     { "SetScrollInfo", func_SetScrollInfo },
+    { "SetScrollInfoError", func_SetScrollInfoError },
+    { "ScrollBarInfoState", func_ScrollBarInfoState },
     { "SetScrollRange", func_SetScrollRange },
     { "SetWorkAreaBuffer", func_SetWorkAreaBuffer },
     { "SetWindowPlacement", func_SetWindowPlacement },
