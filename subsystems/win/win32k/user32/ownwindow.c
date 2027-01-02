@@ -33,16 +33,6 @@ W32kClientFillProcParams(
     Params->dpi_context = DpiContext;
 }
 
-/* Windows runs the procedures of these classes in the kernel, which drops a message without its data */
-static
-BOOL
-W32kClientIsKernelProc(
-    LONG ProcIndex)
-{
-    return ProcIndex == W32kProcMessage || ProcIndex == W32kProcMenu || ProcIndex == W32kProcDesktop ||
-           ProcIndex == W32kProcIconTitle;
-}
-
 /* What NtUserMessageCall answers for a window of the calling thread; the kernel is asked when this returns FALSE */
 BOOL
 W32kClientOwnWindowParams(
@@ -80,7 +70,7 @@ W32kClientOwnWindowParams(
     }
 
     ProcIndex = View->ProcIndex;
-    if (W32kClientIsKernelProc(ProcIndex))
+    if (W32kIsKernelWindowProc(ProcIndex))
         return FALSE;
     Params->func = (WNDPROC)(ProcIndex != W32K_NO_CLIENT_PROC ? W32K_BUILTIN_WINPROC(ProcIndex) :
                                                                 (ULONG_PTR)View->WindowProc);

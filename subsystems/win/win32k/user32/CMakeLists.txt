@@ -23,7 +23,6 @@ list(APPEND SOURCE
     edit.c
     exticon.c
     hook.c
-    icontitle.c
     input.c
     listbox.c
     lstr.c

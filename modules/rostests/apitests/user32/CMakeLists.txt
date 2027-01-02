@@ -356,6 +356,7 @@ list(APPEND SOURCE
     SwitchDesktopActivate.c
     StartMenuKeys.c
     SwitchToThisWindow.c
+    SystemClassWindow.c
     SystemMenu.c
     ThreadHooks.c
     SystemMenuDestroy.c

@@ -4422,8 +4422,8 @@ W32kMessageCallLocked(
                 W32kSetLastError(ERROR_INVALID_WINDOW_HANDLE);
                 return 0;
             }
-            if (Type == W32K_MESSAGE_CALL_DESKTOP_PROC && !(Window->Flags & W32K_WINDOW_DESKTOP))
-                return 0;
+            if (!(Window->Flags & W32K_WINDOW_DESKTOP))
+                Type = W32K_MESSAGE_CALL_DEF_WINDOW_PROC;
             if (Type == W32K_MESSAGE_CALL_DEF_WINDOW_PROC && !W32kDefaultProcAllows(Window, Message))
             {
                 W32kSetLastError(ERROR_ACCESS_DENIED);

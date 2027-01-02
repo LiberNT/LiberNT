@@ -19,7 +19,7 @@
 #define SW_NORMALNA 0xCC
 #endif
 
-/* user32 answers every other message with 0 itself, and the window manager does not look at one that is missing here */
+/* user32 answers every other message itself, and the window manager does not look at one that is missing here */
 FORCEINLINE
 BOOLEAN
 W32kDefWindowProcActs(
@@ -116,5 +116,20 @@ W32kDefWindowProcActs(
         default:
             /* TODO: keyboard and mouse defaults, the system menu, icons and IME messages */
             return FALSE;
+    }
+}
+
+FORCEINLINE
+LRESULT
+W32kDefWindowProcAnswer(
+    _In_ UINT Message)
+{
+    switch (Message)
+    {
+        case WM_DEVICECHANGE:
+        case WM_POWERBROADCAST:
+            return TRUE;
+        default:
+            return 0;
     }
 }

@@ -554,8 +554,11 @@ W32kAllocateWindow(
 
     Window->WindowProc = Class->WindowProc;
     Window->ProcIndex = Class->ProcIndex;
-    if (Class->ProcIndex != W32K_NO_CLIENT_PROC ? !Ansi : !(Class->Flags & W32K_CLASS_ANSI))
+    if (W32kIsKernelWindowProc(Class->ProcIndex) ||
+        (Class->ProcIndex != W32K_NO_CLIENT_PROC ? !Ansi : !(Class->Flags & W32K_CLASS_ANSI)))
+    {
         Window->Flags |= W32K_WINDOW_UNICODE;
+    }
     if (Class->Flags & W32K_CLASS_SERVER_PROC)
         Window->Flags |= W32K_WINDOW_SERVER_PROC;
 
@@ -3482,7 +3485,7 @@ NtUserSetWindowFNID(
     if (Fnid >= W32K_FNID_FIRST && Fnid < W32K_FNID_FIRST + RTL_NUMBER_OF(NativeProcs))
         Fnid = W32K_FNID_BUILTIN | NativeProcs[Fnid - W32K_FNID_FIRST];
     if (W32kBuiltinClassName(Fnid) == NULL || Fnid == (W32K_FNID_BUILTIN | W32kProcMenu) ||
-        Fnid == (W32K_FNID_BUILTIN | W32kProcIconTitle))
+        Fnid == (W32K_FNID_BUILTIN | W32kProcIconTitle) || Fnid == (W32K_FNID_BUILTIN | W32kProcDesktop))
     {
         W32kSetLastError(ERROR_INVALID_PARAMETER);
         return FALSE;

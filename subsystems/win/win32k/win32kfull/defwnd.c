@@ -2099,8 +2099,10 @@ W32kDefWindowProc(
     PAGED_CODE();
     ASSERT(W32kIsUserLockedExclusive());
 
-    if ((Window->Flags & W32K_WINDOW_KERNEL_DESTROYED) || !W32kDefWindowProcActs(Message))
+    if (Window->Flags & W32K_WINDOW_KERNEL_DESTROYED)
         return 0;
+    if (!W32kDefWindowProcActs(Message))
+        return W32kDefWindowProcAnswer(Message);
 
     switch (Message)
     {
@@ -2327,6 +2329,8 @@ W32kDefWindowProc(
             return TRUE;
 
         case WM_NOTIFYFORMAT:
+            if (LParam != NF_QUERY)
+                return 0;
             return (Window->Flags & W32K_WINDOW_UNICODE) ? NFR_UNICODE : NFR_ANSI;
 
         case WM_ERASEBKGND:

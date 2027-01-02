@@ -41,6 +41,9 @@ LRESULT WINAPI DesktopWndProcA( HWND hwnd, UINT message, WPARAM wParam, LPARAM l
     case WM_DISPLAYCHANGE:
         return NtUserMessageCall( hwnd, message, wParam, lParam, 0, NtUserDesktopWindowProc, TRUE );
 
+    case WM_CLOSE:
+        return 0;
+
     default:
         if (message < WM_USER)
             return DefWindowProcA( hwnd, message, wParam, lParam );
@@ -60,6 +63,9 @@ LRESULT WINAPI DesktopWndProcW( HWND hwnd, UINT message, WPARAM wParam, LPARAM l
     case WM_PARENTNOTIFY:
     case WM_DISPLAYCHANGE:
         return NtUserMessageCall( hwnd, message, wParam, lParam, 0, NtUserDesktopWindowProc, FALSE );
+
+    case WM_CLOSE:
+        return 0;
 
     default:
         if (message < WM_USER)

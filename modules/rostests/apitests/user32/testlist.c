@@ -375,6 +375,7 @@ extern void func_TimerProcException(void);
 extern void func_WindowStateStyle(void);
 extern void func_WorkAreaMaximized(void);
 extern void func_TopmostBand(void);
+extern void func_SystemClassWindow(void);
 extern void func_SystemMenu(void);
 extern void func_ThreadHooks(void);
 extern void func_SystemMenuDestroy(void);
@@ -778,6 +779,7 @@ const struct test winetest_testlist[] =
     { "SwitchDesktopActivate", func_SwitchDesktopActivate },
     { "StartMenuKeys", func_StartMenuKeys },
     { "SwitchToThisWindow", func_SwitchToThisWindow },
+    { "SystemClassWindow", func_SystemClassWindow },
     { "SystemMenu", func_SystemMenu },
     { "ThreadHooks", func_ThreadHooks },
     { "SystemMenuDestroy", func_SystemMenuDestroy },
