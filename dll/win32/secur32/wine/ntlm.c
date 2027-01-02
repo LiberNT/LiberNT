@@ -31,6 +31,14 @@
 #include <wine/debug.h>
 WINE_DEFAULT_DEBUG_CHANNEL(ntlm);
 
+#ifdef __LIBERNT__
+#define NTLM_MIN_BUFFERS 1
+#define NTLM_SHORT_TOKEN SEC_E_INVALID_TOKEN
+#else
+#define NTLM_MIN_BUFFERS 2
+#define NTLM_SHORT_TOKEN SEC_E_BUFFER_TOO_SMALL
+#endif
+
 #define NTLM_MAX_BUF 2888
 
 /***********************************************************************
@@ -93,6 +101,9 @@ static void ntlm_FreeCredentials(PNtlmCredentials ntlm_cred)
     HeapFree(GetProcessHeap(), 0, ntlm_cred->password);
     HeapFree(GetProcessHeap(), 0, ntlm_cred->user);
     HeapFree(GetProcessHeap(), 0, ntlm_cred->domain);
+#ifdef __LIBERNT__
+    NtlmReleaseIdentity(ntlm_cred->identity);
+#endif
     HeapFree(GetProcessHeap(), 0, ntlm_cred);
 }
 
@@ -119,6 +130,10 @@ SECURITY_STATUS SEC_ENTRY ntlm_AcquireCredentialsHandleW(
     switch(fCredentialUse)
     {
         case SECPKG_CRED_INBOUND:
+#ifdef __LIBERNT__
+            if (NtlmCallerOnlyIdentified())
+                return SEC_E_NO_CREDENTIALS;
+#endif
             ntlm_cred = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, sizeof(*ntlm_cred));
             if (!ntlm_cred)
                 ret = SEC_E_INSUFFICIENT_MEMORY;
@@ -135,7 +150,13 @@ SECURITY_STATUS SEC_ENTRY ntlm_AcquireCredentialsHandleW(
         case SECPKG_CRED_BOTH:
             {
 #ifdef __LIBERNT__
+                BOOL caller;
+
                 auth_data = SECUR32_identityView(pAuthData, &ex_view);
+                /* Without a user and a password, whatever the domain, the caller signs in as itself. */
+                caller = !auth_data || (!auth_data->User && !auth_data->Password);
+                if (caller && NtlmCallerOnlyIdentified())
+                    return SEC_E_NO_CREDENTIALS;
 #else
                 auth_data = pAuthData;
 #endif
@@ -146,7 +167,13 @@ SECURITY_STATUS SEC_ENTRY ntlm_AcquireCredentialsHandleW(
                     break;
                 }
                 ntlm_cred->use = fCredentialUse;
+#ifdef __LIBERNT__
+                ntlm_cred->default_credentials = caller;
+                if (caller)
+                    ntlm_cred->identity = NtlmCaptureIdentity();
+#else
                 ntlm_cred->default_credentials = (pAuthData == NULL);
+#endif
 
                 if(pAuthData != NULL)
                 {
@@ -218,7 +245,12 @@ SECURITY_STATUS SEC_ENTRY ntlm_AcquireCredentialsHandleW(
                         ret = SEC_E_INSUFFICIENT_MEMORY;
                         break;
                     }
+#ifdef __LIBERNT__
+                    ntlm_cred->have_credentials = !caller &&
+                        (user_len || domain_len || password_len || !auth_data->User || !auth_data->Domain || !auth_data->Password);
+#else
                     ntlm_cred->have_credentials = (user_len != 0 || password_len != 0);
+#endif
                 }
 
                 phCredential->dwUpper = fCredentialUse;
@@ -384,6 +416,7 @@ static int ntlm_GetTokenBufferIndex(PSecBufferDesc pMessage)
     return -1;
 }
 
+#ifndef __LIBERNT__
 /*************************************************************************
  *             ntlm_GetDataBufferIndex
  * Calculates the index of the first secbuffer with BufferType == SECBUFFER_DATA
@@ -403,6 +436,66 @@ static int ntlm_GetDataBufferIndex(PSecBufferDesc pMessage)
 
     return -1;
 }
+#else
+
+static BOOL ntlm_IsSigned(const SecBuffer *buffer)
+{
+    return (buffer->BufferType & ~SECBUFFER_ATTRMASK) == SECBUFFER_DATA;
+}
+
+static BOOL ntlm_IsSealed(const SecBuffer *buffer)
+{
+    return ntlm_IsSigned(buffer) &&
+           !(buffer->BufferType & (SECBUFFER_READONLY | SECBUFFER_READONLY_WITH_CHECKSUM));
+}
+
+static void ntlm_CryptBuffers(arc4_info *a4i, PSecBufferDesc message)
+{
+    ULONG i;
+
+    for (i = 0; i < message->cBuffers; i++)
+    {
+        if (ntlm_IsSealed(&message->pBuffers[i]))
+            SECUR32_arc4Process(a4i, message->pBuffers[i].pvBuffer, message->pBuffers[i].cbBuffer);
+    }
+}
+
+/* A stream holds the signature and the data behind it. The data buffer gets their place. */
+static SECURITY_STATUS ntlm_SplitStream(PSecBufferDesc *message_ptr, SecBufferDesc *parts, SecBuffer buffers[2])
+{
+    PSecBufferDesc message = *message_ptr;
+    SecBuffer *stream = NULL, *data = NULL;
+    ULONG i;
+
+    for (i = 0; i < message->cBuffers; i++)
+    {
+        SecBuffer *buffer = &message->pBuffers[i];
+
+        if ((buffer->BufferType & ~SECBUFFER_ATTRMASK) == SECBUFFER_STREAM)
+            stream = buffer;
+        else if (ntlm_IsSigned(buffer))
+            data = buffer;
+    }
+    if (!stream)
+        return SEC_E_OK;
+    if (!data || stream->cbBuffer < 16 || ntlm_GetTokenBufferIndex(message) != -1)
+        return SEC_E_INVALID_TOKEN;
+
+    data->pvBuffer = (BYTE *)stream->pvBuffer + 16;
+    data->cbBuffer = stream->cbBuffer - 16;
+    buffers[0].cbBuffer = 16;
+    buffers[0].BufferType = SECBUFFER_TOKEN;
+    buffers[0].pvBuffer = stream->pvBuffer;
+    buffers[1].cbBuffer = data->cbBuffer;
+    buffers[1].BufferType = SECBUFFER_DATA;
+    buffers[1].pvBuffer = data->pvBuffer;
+    parts->ulVersion = SECBUFFER_VERSION;
+    parts->cBuffers = 2;
+    parts->pBuffers = buffers;
+    *message_ptr = parts;
+    return SEC_E_OK;
+}
+#endif
 
 static BOOL ntlm_GetCachedCredential(const SEC_WCHAR *pszTargetName, PCREDENTIALW *cred)
 {
@@ -504,6 +597,20 @@ static ULONG ntlm_GetContextAttributes(PNegoHelper helper)
 {
     ULONG attr = 0;
 
+#ifdef __LIBERNT__
+    if (helper->mode == NTLM_CLIENT)
+    {
+        attr |= helper->req_flags & (ISC_REQ_DELEGATE | ISC_REQ_MUTUAL_AUTH);
+        if (helper->neg_flags & NTLMSSP_NEGOTIATE_IDENTIFY)
+            attr |= ISC_RET_IDENTIFY;
+    }
+    else
+    {
+        attr |= helper->req_flags & ASC_REQ_DELEGATE;
+        if (helper->neg_flags & NTLMSSP_NEGOTIATE_IDENTIFY)
+            attr |= ASC_RET_IDENTIFY;
+    }
+#endif
     if (helper->mode == NTLM_CLIENT)
     {
         if (helper->neg_flags & NTLMSSP_NEGOTIATE_SIGN)
@@ -668,6 +775,20 @@ SECURITY_STATUS SEC_ENTRY ntlm_InitializeSecurityContextW(
             goto isc_end;
         }
 
+#ifdef __LIBERNT__
+        helper->req_flags = fContextReq;
+        helper->target_local = NtlmIsLocalTarget(pszTargetName);
+        if (fContextReq & ISC_REQ_NULL_SESSION)
+            helper->have_credentials = FALSE;
+        else if (!helper->have_credentials)
+        {
+            helper->identity = NtlmReferenceIdentity(ntlm_cred->identity);
+            helper->refuse_anonymous = !ntlm_cred->default_credentials;
+        }
+        if (fContextReq & ISC_REQ_IDENTIFY)
+            helper->want_flags |= NTLMSSP_NEGOTIATE_IDENTIFY;
+#endif
+
         if(fContextReq & ISC_REQ_CONFIDENTIALITY)
             helper->want_flags |= NTLMSSP_NEGOTIATE_SEAL | NTLMSSP_NEGOTIATE_SIGN |
                                   NTLMSSP_NEGOTIATE_KEY_EXCHANGE;
@@ -700,9 +821,14 @@ SECURITY_STATUS SEC_ENTRY ntlm_InitializeSecurityContextW(
 
         phNewContext->dwUpper = ctxt_attr;
         phNewContext->dwLower = (ULONG_PTR)helper;
+#ifdef __LIBERNT__
+        if (pfContextAttr)
+            *pfContextAttr = ntlm_GetContextAttributes(helper) | (fContextReq & ISC_REQ_CONNECTION);
+#else
         if (pfContextAttr)
             *pfContextAttr = fContextReq & (ISC_REQ_CONFIDENTIALITY | ISC_REQ_INTEGRITY | ISC_REQ_REPLAY_DETECT |
                                             ISC_REQ_SEQUENCE_DETECT | ISC_REQ_CONNECTION);
+#endif
 
         ret = SEC_I_CONTINUE_NEEDED;
     }
@@ -929,6 +1055,9 @@ SECURITY_STATUS SEC_ENTRY ntlm_AcceptSecurityContext(
             goto asc_end;
         }
         helper->mode = NTLM_SERVER;
+#ifdef __LIBERNT__
+        helper->req_flags = fContextReq;
+#endif
 
         /* Handle all the flags */
         if(fContextReq & ASC_REQ_CONNECTION)
@@ -1150,17 +1279,61 @@ SECURITY_STATUS SEC_ENTRY ntlm_QueryContextAttributesW(PCtxtHandle phContext,
             PNegoHelper helper = (PNegoHelper)phContext->dwLower;
 
             spcf->Flags = ntlm_GetContextAttributes(helper);
+#ifdef __LIBERNT__
+            spcf->Flags |= ISC_RET_MUTUAL_AUTH;
+#endif
             return SEC_E_OK;
         }
         _x(SECPKG_ATTR_KEY_INFO);
         _x(SECPKG_ATTR_LIFESPAN);
+#ifdef __LIBERNT__
+        case SECPKG_ATTR_NAMES:
+        {
+            WCHAR *name = NtlmContextUserName((PNegoHelper)phContext->dwLower);
+
+            if (!name)
+                return SEC_E_INTERNAL_ERROR;
+            ((SecPkgContext_NamesW *)pBuffer)->sUserName = name;
+            return SEC_E_OK;
+        }
+#else
         _x(SECPKG_ATTR_NAMES);
+#endif
         _x(SECPKG_ATTR_NATIVE_NAMES);
         case SECPKG_ATTR_NEGOTIATION_INFO:
             return ntlm_QueryNegotiationInfo(pBuffer, TRUE);
+#ifdef __LIBERNT__
+        case SECPKG_ATTR_PACKAGE_INFO:
+        {
+            SecPkgContext_NegotiationInfoW info;
+            SECURITY_STATUS ret = ntlm_QueryNegotiationInfo(&info, TRUE);
+
+            if (ret == SEC_E_OK)
+                ((SecPkgContext_PackageInfoW *)pBuffer)->PackageInfo = info.PackageInfo;
+            return ret;
+        }
+#else
         _x(SECPKG_ATTR_PACKAGE_INFO);
+#endif
         _x(SECPKG_ATTR_PASSWORD_EXPIRY);
+#ifdef __LIBERNT__
+        case SECPKG_ATTR_SESSION_KEY:
+        {
+            SecPkgContext_SessionKey *key = pBuffer;
+            PNegoHelper helper = (PNegoHelper)phContext->dwLower;
+
+            if (!helper->session_key)
+                return SEC_E_UNSUPPORTED_FUNCTION;
+            key->SessionKey = HeapAlloc(GetProcessHeap(), 0, 16);
+            if (!key->SessionKey)
+                return SEC_E_INSUFFICIENT_MEMORY;
+            memcpy(key->SessionKey, helper->session_key, 16);
+            key->SessionKeyLength = 16;
+            return SEC_E_OK;
+        }
+#else
         _x(SECPKG_ATTR_SESSION_KEY);
+#endif
         case SECPKG_ATTR_SIZES:
         {
             PSecPkgContext_Sizes spcs = (PSecPkgContext_Sizes)pBuffer;
@@ -1190,6 +1363,35 @@ SECURITY_STATUS SEC_ENTRY ntlm_QueryContextAttributesA(PCtxtHandle phContext,
 {
     if (phContext && ulAttribute == SECPKG_ATTR_NEGOTIATION_INFO)
         return ntlm_QueryNegotiationInfo(pBuffer, FALSE);
+#ifdef __LIBERNT__
+    if (phContext && ulAttribute == SECPKG_ATTR_PACKAGE_INFO)
+    {
+        SecPkgContext_NegotiationInfoW info;
+        SECURITY_STATUS ret = ntlm_QueryNegotiationInfo(&info, FALSE);
+
+        if (ret == SEC_E_OK)
+            ((SecPkgContext_PackageInfoW *)pBuffer)->PackageInfo = info.PackageInfo;
+        return ret;
+    }
+    if (phContext && ulAttribute == SECPKG_ATTR_NAMES)
+    {
+        WCHAR *name = NtlmContextUserName((PNegoHelper)phContext->dwLower);
+        char *nameA;
+        int size;
+
+        if (!name)
+            return SEC_E_INTERNAL_ERROR;
+        size = WideCharToMultiByte(CP_ACP, 0, name, -1, NULL, 0, NULL, NULL);
+        nameA = HeapAlloc(GetProcessHeap(), 0, size);
+        if (nameA)
+            WideCharToMultiByte(CP_ACP, 0, name, -1, nameA, size, NULL, NULL);
+        HeapFree(GetProcessHeap(), 0, name);
+        if (!nameA)
+            return SEC_E_INSUFFICIENT_MEMORY;
+        ((SecPkgContext_NamesA *)pBuffer)->sUserName = nameA;
+        return SEC_E_OK;
+    }
+#endif
 
     return ntlm_QueryContextAttributesW(phContext, ulAttribute, pBuffer);
 }
@@ -1239,8 +1441,17 @@ SECURITY_STATUS SEC_ENTRY ntlm_QuerySecurityContextToken(PCtxtHandle phContext, 
         return SEC_E_INVALID_HANDLE;
 
     helper = (PNegoHelper)phContext->dwLower;
+#ifdef __LIBERNT__
+    if (!helper || !helper->crypt.ntlm.a4i)
+        return SEC_E_INVALID_HANDLE;
+    if (helper->mode != NTLM_SERVER)
+        return SEC_E_NO_IMPERSONATION;
+    if (!helper->token && (helper->neg_flags & NTLMSSP_NEGOTIATE_ANONYMOUS))
+        helper->token = NtlmAnonymousToken();
+#else
     if (!helper || helper->mode != NTLM_SERVER || !helper->crypt.ntlm.a4i)
         return SEC_E_INVALID_HANDLE;
+#endif
     if (!helper->token)
         return SEC_E_NO_IMPERSONATION;
 
@@ -1307,7 +1518,11 @@ static SECURITY_STATUS ntlm_CreateSignature(PNegoHelper helper, PSecBufferDesc p
         HMACMD5Update(&hmac_md5_ctx, seq_no, 4);
         for( i = 0; i < pMessage->cBuffers; ++i )
         {
+#ifdef __LIBERNT__
+            if (ntlm_IsSigned(&pMessage->pBuffers[i]))
+#else
             if(pMessage->pBuffers[i].BufferType & SECBUFFER_DATA)
+#endif
                 HMACMD5Update(&hmac_md5_ctx, pMessage->pBuffers[i].pvBuffer,
                         pMessage->pBuffers[i].cbBuffer);
         }
@@ -1343,7 +1558,11 @@ static SECURITY_STATUS ntlm_CreateSignature(PNegoHelper helper, PSecBufferDesc p
 
         for(i=0; i < pMessage->cBuffers; ++i)
         {
+#ifdef __LIBERNT__
+            if (ntlm_IsSigned(&pMessage->pBuffers[i]))
+#else
             if(pMessage->pBuffers[i].BufferType & SECBUFFER_DATA)
+#endif
             {
                 crc = ComputeCrc32(pMessage->pBuffers[i].pvBuffer,
                     pMessage->pBuffers[i].cbBuffer, crc);
@@ -1365,6 +1584,9 @@ static SECURITY_STATUS ntlm_CreateSignature(PNegoHelper helper, PSecBufferDesc p
         sig[15] = (helper->crypt.ntlm.seq_num >> 24) & 0xff;
 
         ++(helper->crypt.ntlm.seq_num);
+#ifdef __LIBERNT__
+        pMessage->pBuffers[token_idx].cbBuffer = 16;
+#endif
 
         if(encrypt_sig)
             SECUR32_arc4Process(helper->crypt.ntlm.a4i, sig+4, 12);
@@ -1403,7 +1625,7 @@ SECURITY_STATUS SEC_ENTRY ntlm_MakeSignature(PCtxtHandle phContext,
     if(MessageSeqNo)
         FIXME("Ignoring MessageSeqNo\n");
 
-    if(!pMessage || !pMessage->pBuffers || pMessage->cBuffers < 2)
+    if(!pMessage || !pMessage->pBuffers || pMessage->cBuffers < NTLM_MIN_BUFFERS)
         return SEC_E_INVALID_TOKEN;
 
     /* If we didn't find a SECBUFFER_TOKEN type buffer */
@@ -1411,7 +1633,7 @@ SECURITY_STATUS SEC_ENTRY ntlm_MakeSignature(PCtxtHandle phContext,
         return SEC_E_INVALID_TOKEN;
 
     if(pMessage->pBuffers[token_idx].cbBuffer < 16)
-        return SEC_E_BUFFER_TOO_SMALL;
+        return NTLM_SHORT_TOKEN;
 
     helper = (PNegoHelper)phContext->dwLower;
     TRACE("Negotiated flags are: 0x%08x\n", helper->neg_flags);
@@ -1438,14 +1660,14 @@ SECURITY_STATUS SEC_ENTRY ntlm_VerifySignature(PCtxtHandle phContext,
     if(!phContext)
         return SEC_E_INVALID_HANDLE;
 
-    if(!pMessage || !pMessage->pBuffers || pMessage->cBuffers < 2)
+    if(!pMessage || !pMessage->pBuffers || pMessage->cBuffers < NTLM_MIN_BUFFERS)
         return SEC_E_INVALID_TOKEN;
 
     if((token_idx = ntlm_GetTokenBufferIndex(pMessage)) == -1)
         return SEC_E_INVALID_TOKEN;
 
     if(pMessage->pBuffers[token_idx].cbBuffer < 16)
-        return SEC_E_BUFFER_TOO_SMALL;
+        return NTLM_SHORT_TOKEN;
 
     if(MessageSeqNo)
         FIXME("Ignoring MessageSeqNo\n");
@@ -1486,6 +1708,13 @@ SECURITY_STATUS SEC_ENTRY ntlm_VerifySignature(PCtxtHandle phContext,
     sig_start = (helper->neg_flags & NTLMSSP_NEGOTIATE_NTLM2 && helper->neg_flags & NTLMSSP_NEGOTIATE_SIGN) ? 4 : 8;
     if(*(const UNALIGNED ULONG *)pMessage->pBuffers[token_idx].pvBuffer != 1)
         ret = SEC_E_INVALID_TOKEN;
+#ifdef __LIBERNT__
+    else if (!memcmp((PBYTE)local_buff[token_idx].pvBuffer + sig_start,
+                     (PBYTE)pMessage->pBuffers[token_idx].pvBuffer + sig_start, 12 - sig_start) &&
+             memcmp((PBYTE)local_buff[token_idx].pvBuffer + 12,
+                    (PBYTE)pMessage->pBuffers[token_idx].pvBuffer + 12, 4))
+        ret = SEC_E_OUT_OF_SEQUENCE;
+#endif
     else if(memcmp(((PBYTE)local_buff[token_idx].pvBuffer) + sig_start,
                 ((PBYTE)pMessage->pBuffers[token_idx].pvBuffer) + sig_start, 16 - sig_start))
         ret = SEC_E_MESSAGE_ALTERED;
@@ -1525,7 +1754,12 @@ SECURITY_STATUS SEC_ENTRY ntlm_EncryptMessage(PCtxtHandle phContext,
     ULONG fQOP, PSecBufferDesc pMessage, ULONG MessageSeqNo)
 {
     PNegoHelper helper;
+#ifdef __LIBERNT__
+    int token_idx;
+    ULONG i;
+#else
     int token_idx, data_idx;
+#endif
 
     TRACE("(%p %d %p %d)\n", phContext, fQOP, pMessage, MessageSeqNo);
 
@@ -1538,17 +1772,19 @@ SECURITY_STATUS SEC_ENTRY ntlm_EncryptMessage(PCtxtHandle phContext,
     if(MessageSeqNo)
         FIXME("Ignoring MessageSeqNo\n");
 
-    if(!pMessage || !pMessage->pBuffers || pMessage->cBuffers < 2)
+    if(!pMessage || !pMessage->pBuffers || pMessage->cBuffers < NTLM_MIN_BUFFERS)
         return SEC_E_INVALID_TOKEN;
 
     if((token_idx = ntlm_GetTokenBufferIndex(pMessage)) == -1)
         return SEC_E_INVALID_TOKEN;
 
+#ifndef __LIBERNT__
     if((data_idx = ntlm_GetDataBufferIndex(pMessage)) ==-1 )
         return SEC_E_INVALID_TOKEN;
+#endif
 
     if(pMessage->pBuffers[token_idx].cbBuffer < 16)
-        return SEC_E_BUFFER_TOO_SMALL;
+        return NTLM_SHORT_TOKEN;
 
     helper = (PNegoHelper) phContext->dwLower;
 
@@ -1562,9 +1798,13 @@ SECURITY_STATUS SEC_ENTRY ntlm_EncryptMessage(PCtxtHandle phContext,
         helper->neg_flags |= NTLMSSP_NEGOTIATE_SIGN;
         ntlm_CreateSignature(helper, pMessage, token_idx, NTLM_SEND, FALSE);
         helper->neg_flags = save_flags;
+#ifdef __LIBERNT__
+        ntlm_CryptBuffers(helper->crypt.ntlm2.send_a4i, pMessage);
+#else
         SECUR32_arc4Process(helper->crypt.ntlm2.send_a4i,
                 pMessage->pBuffers[data_idx].pvBuffer,
                 pMessage->pBuffers[data_idx].cbBuffer);
+#endif
 
         if(helper->neg_flags & NTLMSSP_NEGOTIATE_KEY_EXCHANGE)
             SECUR32_arc4Process(helper->crypt.ntlm2.send_a4i,
@@ -1584,14 +1824,25 @@ SECURITY_STATUS SEC_ENTRY ntlm_EncryptMessage(PCtxtHandle phContext,
 
         sig = pMessage->pBuffers[token_idx].pvBuffer;
 
+#ifdef __LIBERNT__
+        ntlm_CryptBuffers(helper->crypt.ntlm.a4i, pMessage);
+#else
         SECUR32_arc4Process(helper->crypt.ntlm.a4i,
                 pMessage->pBuffers[data_idx].pvBuffer,
                 pMessage->pBuffers[data_idx].cbBuffer);
+#endif
         SECUR32_arc4Process(helper->crypt.ntlm.a4i, sig+4, 12);
 
         if(helper->neg_flags & NTLMSSP_NEGOTIATE_ALWAYS_SIGN || helper->neg_flags == 0)
             memset(sig+4, 0, 4);
     }
+#ifdef __LIBERNT__
+    for (i = 0; i < pMessage->cBuffers; i++)
+    {
+        if ((pMessage->pBuffers[i].BufferType & ~SECBUFFER_ATTRMASK) == SECBUFFER_PADDING)
+            pMessage->pBuffers[i].cbBuffer = 0;
+    }
+#endif
     return SEC_E_OK;
 }
 
@@ -1604,7 +1855,13 @@ SECURITY_STATUS SEC_ENTRY ntlm_DecryptMessage(PCtxtHandle phContext,
     SECURITY_STATUS ret;
     ULONG ntlmssp_flags_save;
     PNegoHelper helper;
+#ifdef __LIBERNT__
+    SecBufferDesc parts;
+    SecBuffer buffers[2];
+    int token_idx;
+#else
     int token_idx, data_idx;
+#endif
     TRACE("(%p %p %d %p)\n", phContext, pMessage, MessageSeqNo, pfQOP);
 
     if(!phContext)
@@ -1613,17 +1870,25 @@ SECURITY_STATUS SEC_ENTRY ntlm_DecryptMessage(PCtxtHandle phContext,
     if(MessageSeqNo)
         FIXME("Ignoring MessageSeqNo\n");
 
-    if(!pMessage || !pMessage->pBuffers || pMessage->cBuffers < 2)
+    if(!pMessage || !pMessage->pBuffers || pMessage->cBuffers < NTLM_MIN_BUFFERS)
         return SEC_E_INVALID_TOKEN;
+
+#ifdef __LIBERNT__
+    ret = ntlm_SplitStream(&pMessage, &parts, buffers);
+    if (ret != SEC_E_OK)
+        return ret;
+#endif
 
     if((token_idx = ntlm_GetTokenBufferIndex(pMessage)) == -1)
         return SEC_E_INVALID_TOKEN;
 
+#ifndef __LIBERNT__
     if((data_idx = ntlm_GetDataBufferIndex(pMessage)) ==-1)
         return SEC_E_INVALID_TOKEN;
+#endif
 
     if(pMessage->pBuffers[token_idx].cbBuffer < 16)
-        return SEC_E_BUFFER_TOO_SMALL;
+        return NTLM_SHORT_TOKEN;
 
     helper = (PNegoHelper) phContext->dwLower;
 
@@ -1632,15 +1897,23 @@ SECURITY_STATUS SEC_ENTRY ntlm_DecryptMessage(PCtxtHandle phContext,
 
     if(helper->neg_flags & NTLMSSP_NEGOTIATE_NTLM2)
     {
+#ifdef __LIBERNT__
+        ntlm_CryptBuffers(helper->crypt.ntlm2.recv_a4i, pMessage);
+#else
         SECUR32_arc4Process(helper->crypt.ntlm2.recv_a4i,
                 pMessage->pBuffers[data_idx].pvBuffer,
                 pMessage->pBuffers[data_idx].cbBuffer);
+#endif
     }
     else
     {
+#ifdef __LIBERNT__
+        ntlm_CryptBuffers(helper->crypt.ntlm.a4i, pMessage);
+#else
         SECUR32_arc4Process(helper->crypt.ntlm.a4i,
                 pMessage->pBuffers[data_idx].pvBuffer,
                 pMessage->pBuffers[data_idx].cbBuffer);
+#endif
     }
 
     /* Make sure we use a session key for the signature check, EncryptMessage
