@@ -19,6 +19,7 @@
 typedef struct _WMI_ENUM
 {
     IEnumWbemClassObject IEnumWbemClassObject_iface;
+    WMI_SECURITY Security;
     LONG Refs;
     ULONG Count;
     ULONG Position;
@@ -28,6 +29,7 @@ typedef struct _WMI_ENUM
 typedef struct _WMI_CALL_RESULT
 {
     IWbemCallResult IWbemCallResult_iface;
+    WMI_SECURITY Security;
     LONG Refs;
     HRESULT Status;
     IWbemClassObject *Object;
@@ -39,6 +41,7 @@ typedef struct _WMI_SERVICES
     IWbemServices IWbemServices_iface;
     LONG Refs;
     WCHAR *Namespace;
+    WMI_SECURITY Security;
 } WMI_SERVICES;
 
 static const IEnumWbemClassObjectVtbl WmiEnumVtbl;
@@ -64,6 +67,7 @@ WmiEnumCreate(ULONG Count, IWbemClassObject **Objects, IEnumWbemClassObject **Re
         return WBEM_E_OUT_OF_MEMORY;
     }
     Enum->IEnumWbemClassObject_iface.lpVtbl = &WmiEnumVtbl;
+    WmiSecurityInitialize(&Enum->Security, (IUnknown *)&Enum->IEnumWbemClassObject_iface);
     Enum->Refs = 1;
     Enum->Count = Count;
     Enum->Objects = Objects;
@@ -79,6 +83,12 @@ WmiEnum_QueryInterface(IEnumWbemClassObject *Iface, REFIID Iid, void **Result)
     if (IsEqualGUID(Iid, &IID_IUnknown) || IsEqualGUID(Iid, &IID_IEnumWbemClassObject))
     {
         *Result = Iface;
+        IEnumWbemClassObject_AddRef(Iface);
+        return S_OK;
+    }
+    if (IsEqualGUID(Iid, &IID_IClientSecurity))
+    {
+        *Result = &WmiEnumFromIface(Iface)->Security.IClientSecurity_iface;
         IEnumWbemClassObject_AddRef(Iface);
         return S_OK;
     }
@@ -204,6 +214,7 @@ WmiCallResultCreate(HRESULT Status, IWbemClassObject *Object, const WCHAR *Path,
     if (!Call)
         return WBEM_E_OUT_OF_MEMORY;
     Call->IWbemCallResult_iface.lpVtbl = &WmiCallResultVtbl;
+    WmiSecurityInitialize(&Call->Security, (IUnknown *)&Call->IWbemCallResult_iface);
     Call->Refs = 1;
     Call->Status = Status;
     Call->Object = Object;
@@ -228,6 +239,12 @@ WmiCallResult_QueryInterface(IWbemCallResult *Iface, REFIID Iid, void **Result)
     if (IsEqualGUID(Iid, &IID_IUnknown) || IsEqualGUID(Iid, &IID_IWbemCallResult))
     {
         *Result = Iface;
+        IWbemCallResult_AddRef(Iface);
+        return S_OK;
+    }
+    if (IsEqualGUID(Iid, &IID_IClientSecurity))
+    {
+        *Result = &WmiCallResultFromIface(Iface)->Security.IClientSecurity_iface;
         IWbemCallResult_AddRef(Iface);
         return S_OK;
     }
@@ -328,6 +345,7 @@ WmiRepoServicesCreate(const WCHAR *Namespace, IWbemServices **Result)
         return WBEM_E_OUT_OF_MEMORY;
     }
     Services->IWbemServices_iface.lpVtbl = &WmiServicesVtbl;
+    WmiSecurityInitialize(&Services->Security, (IUnknown *)&Services->IWbemServices_iface);
     Services->Refs = 1;
     *Result = &Services->IWbemServices_iface;
     return S_OK;
@@ -341,6 +359,12 @@ WmiServices_QueryInterface(IWbemServices *Iface, REFIID Iid, void **Result)
     if (IsEqualGUID(Iid, &IID_IUnknown) || IsEqualGUID(Iid, &IID_IWbemServices))
     {
         *Result = Iface;
+        IWbemServices_AddRef(Iface);
+        return S_OK;
+    }
+    if (IsEqualGUID(Iid, &IID_IClientSecurity))
+    {
+        *Result = &WmiServicesFromIface(Iface)->Security.IClientSecurity_iface;
         IWbemServices_AddRef(Iface);
         return S_OK;
     }

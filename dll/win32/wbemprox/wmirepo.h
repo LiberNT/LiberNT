@@ -107,6 +107,14 @@ void WmiFreeObjects(ULONG Count, IWbemClassObject **Objects);
 WCHAR *WmiFullNamespace(const WCHAR *Namespace);
 
 /* Services */
+typedef struct _WMI_SECURITY
+{
+    IClientSecurity IClientSecurity_iface;
+    IUnknown *Outer;
+} WMI_SECURITY;
+
+void WmiSecurityInitialize(WMI_SECURITY *Security, IUnknown *Outer);
+
 HRESULT WmiRepoServicesCreate(const WCHAR *Namespace, IWbemServices **Services);
 HRESULT WmiEnumCreate(ULONG Count, IWbemClassObject **Objects, IEnumWbemClassObject **Enum);
 HRESULT WmiCallResultCreate(HRESULT Status, IWbemClassObject *Object, const WCHAR *Path, IWbemCallResult **Result);

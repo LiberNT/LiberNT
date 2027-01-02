@@ -243,7 +243,7 @@ struct wbem_services
 {
     IWbemServices IWbemServices_iface;
 #ifdef __LIBERNT__
-    IClientSecurity IClientSecurity_iface;
+    WMI_SECURITY security;
 #endif
     LONG refs;
     CRITICAL_SECTION cs;
@@ -315,7 +315,7 @@ static HRESULT WINAPI wbem_services_QueryInterface(
     else if ( IsEqualGUID( riid, &IID_IClientSecurity ) )
     {
 #ifdef __LIBERNT__
-        *ppvObject = &ws->IClientSecurity_iface;
+        *ppvObject = &ws->security.IClientSecurity_iface;
 #else
         *ppvObject = &client_security;
         return S_OK;
@@ -331,43 +331,46 @@ static HRESULT WINAPI wbem_services_QueryInterface(
 }
 
 #ifdef __LIBERNT__
-static inline struct wbem_services *services_from_IClientSecurity( IClientSecurity *iface )
+static inline WMI_SECURITY *security_from_IClientSecurity( IClientSecurity *iface )
 {
-    return CONTAINING_RECORD( iface, struct wbem_services, IClientSecurity_iface );
+    return CONTAINING_RECORD( iface, WMI_SECURITY, IClientSecurity_iface );
 }
 
-static HRESULT WINAPI services_security_QueryInterface(
+static HRESULT WINAPI object_security_QueryInterface(
     IClientSecurity *iface,
     REFIID riid,
     void **ppvObject )
 {
-    struct wbem_services *ws = services_from_IClientSecurity( iface );
-    return IWbemServices_QueryInterface( &ws->IWbemServices_iface, riid, ppvObject );
+    return IUnknown_QueryInterface( security_from_IClientSecurity( iface )->Outer, riid, ppvObject );
 }
 
-static ULONG WINAPI services_security_AddRef(
+static ULONG WINAPI object_security_AddRef(
     IClientSecurity *iface )
 {
-    struct wbem_services *ws = services_from_IClientSecurity( iface );
-    return IWbemServices_AddRef( &ws->IWbemServices_iface );
+    return IUnknown_AddRef( security_from_IClientSecurity( iface )->Outer );
 }
 
-static ULONG WINAPI services_security_Release(
+static ULONG WINAPI object_security_Release(
     IClientSecurity *iface )
 {
-    struct wbem_services *ws = services_from_IClientSecurity( iface );
-    return IWbemServices_Release( &ws->IWbemServices_iface );
+    return IUnknown_Release( security_from_IClientSecurity( iface )->Outer );
 }
 
-static const IClientSecurityVtbl services_security_vtbl =
+static const IClientSecurityVtbl object_security_vtbl =
 {
-    services_security_QueryInterface,
-    services_security_AddRef,
-    services_security_Release,
+    object_security_QueryInterface,
+    object_security_AddRef,
+    object_security_Release,
     client_security_QueryBlanket,
     client_security_SetBlanket,
     client_security_CopyProxy
 };
+
+void WmiSecurityInitialize( WMI_SECURITY *security, IUnknown *outer )
+{
+    security->IClientSecurity_iface.lpVtbl = &object_security_vtbl;
+    security->Outer = outer;
+}
 #endif
 
 static HRESULT WINAPI wbem_services_OpenNamespace(
@@ -1447,7 +1450,7 @@ HRESULT WbemServices_create( const WCHAR *namespace, IWbemContext *context, LPVO
 
     ws->IWbemServices_iface.lpVtbl = &wbem_services_vtbl;
 #ifdef __LIBERNT__
-    ws->IClientSecurity_iface.lpVtbl = &services_security_vtbl;
+    WmiSecurityInitialize( &ws->security, (IUnknown *)&ws->IWbemServices_iface );
 #endif
     ws->refs      = 1;
     ws->ns        = ns;

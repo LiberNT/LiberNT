@@ -10,6 +10,7 @@
 
 extern void func_ClassDefinition(void);
 extern void func_ClassEnum(void);
+extern void func_ClientSecurity(void);
 extern void func_BaseClass(void);
 extern void func_DiskPartition(void);
 extern void func_Decoupled(void);
@@ -43,6 +44,7 @@ const struct test winetest_testlist[] =
 {
     { "ClassDefinition", func_ClassDefinition },
     { "ClassEnum", func_ClassEnum },
+    { "ClientSecurity", func_ClientSecurity },
     { "BaseClass", func_BaseClass },
     { "DiskPartition", func_DiskPartition },
     { "Decoupled", func_Decoupled },

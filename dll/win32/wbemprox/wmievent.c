@@ -58,6 +58,7 @@ struct _WMI_WATCH
 typedef struct _WMI_EVENT_ENUM
 {
     IEnumWbemClassObject IEnumWbemClassObject_iface;
+    WMI_SECURITY Security;
     LONG Refs;
     WMI_WATCH *Watch;
 } WMI_EVENT_ENUM;
@@ -472,6 +473,12 @@ WmiEventEnum_QueryInterface(IEnumWbemClassObject *Iface, REFIID Iid, void **Resu
         IEnumWbemClassObject_AddRef(Iface);
         return S_OK;
     }
+    if (IsEqualGUID(Iid, &IID_IClientSecurity))
+    {
+        *Result = &WmiEventEnumFromIface(Iface)->Security.IClientSecurity_iface;
+        IEnumWbemClassObject_AddRef(Iface);
+        return S_OK;
+    }
     *Result = NULL;
     return E_NOINTERFACE;
 }
@@ -568,6 +575,7 @@ WmiEventEnumCreate(const WCHAR *Namespace, const WCHAR *Text, WMI_WATCH_ENUMERAT
     if (!Enum)
         return WBEM_E_OUT_OF_MEMORY;
     Enum->IEnumWbemClassObject_iface.lpVtbl = &WmiEventEnumVtbl;
+    WmiSecurityInitialize(&Enum->Security, (IUnknown *)&Enum->IEnumWbemClassObject_iface);
     Enum->Refs = 1;
     hr = WmiWatchCreate(Namespace, Text, Enumerate, Context, NULL, &Enum->Watch);
     if (FAILED(hr))

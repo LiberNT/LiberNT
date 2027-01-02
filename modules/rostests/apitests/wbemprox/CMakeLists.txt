@@ -2,6 +2,7 @@
 list(APPEND SOURCE
     ClassDefinition.c
     ClassEnum.c
+    ClientSecurity.c
     BaseClass.c
     DiskPartition.c
     common.c
