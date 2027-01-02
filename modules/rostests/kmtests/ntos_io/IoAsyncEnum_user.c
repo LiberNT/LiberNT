@@ -11,6 +11,7 @@
 #include <setupapi.h>
 #include <newdev.h>
 #include <cfgmgr32.h>
+#include <swdevice.h>
 
 #define IOCTL_ASYNCENUM_RELEASE CTL_CODE(FILE_DEVICE_UNKNOWN, 0x800, METHOD_NEITHER, FILE_ANY_ACCESS)
 
@@ -70,6 +71,111 @@ static VOID ReleaseHeldRelations(VOID)
     CloseHandle(Control);
 }
 
+static BOOL ReadQueries(PDWORD First, PDWORD Second)
+{
+    *First = ReadValue(L"Child0Queries");
+    *Second = ReadValue(L"Child1Queries");
+    ok(*First != MAXDWORD, "No count of the queries of child 0\n");
+    ok(*Second != MAXDWORD, "No count of the queries of child 1\n");
+    return *First != MAXDWORD && *Second != MAXDWORD;
+}
+
+static VOID CheckRescan(DEVINST Device, PCWSTR Name, BOOL AsksFirst, BOOL AsksSecond)
+{
+    DWORD First, Second, FirstNow, SecondNow;
+    CONFIGRET Cr;
+    BOOL Counted;
+
+    Counted = ReadQueries(&First, &Second);
+    Cr = CM_Reenumerate_DevNode(Device, CM_REENUMERATE_SYNCHRONOUS);
+    ok_eq_ulong(Cr, CR_SUCCESS);
+    if (!ReadQueries(&FirstNow, &SecondNow) || !Counted)
+        return;
+    trace("Rescan of %ls: child 0 %lu -> %lu, child 1 %lu -> %lu\n", Name, First, FirstNow, Second, SecondNow);
+    ok((FirstNow > First) == AsksFirst, "Rescan of %ls: child 0 asked %lu times\n", Name, FirstNow - First);
+    ok((SecondNow > Second) == AsksSecond, "Rescan of %ls: child 1 asked %lu times\n", Name, SecondNow - Second);
+}
+
+static VOID WINAPI SoftwareDeviceCreated(HSWDEVICE Device, HRESULT Result, PVOID Context, PCWSTR Instance)
+{
+    UNREFERENCED_PARAMETER(Device);
+    UNREFERENCED_PARAMETER(Instance);
+
+    ok_eq_hex(Result, S_OK);
+    SetEvent(Context);
+}
+
+static BOOL CreateSoftwareDevice(HANDLE Created)
+{
+    SW_DEVICE_CREATE_INFO Info = { sizeof(Info) };
+    HSWDEVICE Device = NULL;
+    HRESULT Result;
+
+    Info.pszInstanceId = L"0";
+    Info.pszDeviceDescription = L"Kmtest software device";
+    Info.CapabilityFlags = SWDeviceCapabilitiesSilentInstall | SWDeviceCapabilitiesNoDisplayInUI;
+    ResetEvent(Created);
+    Result = SwDeviceCreate(L"KmtestRescan", L"HTREE\\ROOT\\0", &Info, 0, NULL, SoftwareDeviceCreated, Created, &Device);
+    ok_eq_hex(Result, S_OK);
+    if (Result != S_OK)
+        return FALSE;
+    ok_eq_ulong(WaitForSingleObject(Created, 10000), WAIT_OBJECT_0);
+    SwDeviceClose(Device);
+    return TRUE;
+}
+
+static VOID CheckSoftwareDevice(VOID)
+{
+    ULONG Round, Quiet = 0;
+    HANDLE Created;
+
+    Created = CreateEventW(NULL, TRUE, FALSE, NULL);
+    ok(Created != NULL, "CreateEvent failed: %lu\n", GetLastError());
+    if (!Created)
+        return;
+
+    for (Round = 0; Round < 5; Round++)
+    {
+        DWORD First, Second, FirstNow, SecondNow;
+        BOOL Counted = ReadQueries(&First, &Second);
+
+        if (!CreateSoftwareDevice(Created))
+            break;
+        if (ReadQueries(&FirstNow, &SecondNow) && Counted && FirstNow == First && SecondNow == Second)
+            Quiet++;
+    }
+    trace("%lu of %lu software devices were created without asking the children\n", Quiet, Round);
+    ok(Quiet != 0, "Every software device asked the children of the bus\n");
+    CloseHandle(Created);
+}
+
+static VOID CheckRescans(DEVINST Bus)
+{
+    WCHAR ChildId[MAX_DEVICE_ID_LEN];
+    DEVINST Root, Child;
+    CONFIGRET Cr;
+
+    CheckRescan(Bus, L"the bus", TRUE, TRUE);
+
+    Cr = CM_Locate_DevNodeW(&Root, NULL, CM_LOCATE_DEVNODE_NORMAL);
+    ok_eq_ulong(Cr, CR_SUCCESS);
+    if (Cr == CR_SUCCESS)
+        CheckRescan(Root, L"the root", TRUE, TRUE);
+
+    for (Cr = CM_Get_Child(&Child, Bus, 0); Cr == CR_SUCCESS; Cr = CM_Get_Sibling(&Child, Child, 0))
+    {
+        Cr = CM_Get_Device_IDW(Child, ChildId, RTL_NUMBER_OF(ChildId), 0);
+        ok_eq_ulong(Cr, CR_SUCCESS);
+        if (Cr == CR_SUCCESS && ChildId[wcslen(ChildId) - 1] == L'0')
+            break;
+    }
+    ok(Cr == CR_SUCCESS, "Child 0 not found: %lu\n", Cr);
+    if (Cr == CR_SUCCESS)
+        CheckRescan(Child, L"child 0", TRUE, FALSE);
+
+    CheckSoftwareDevice();
+}
+
 static VOID CheckChildren(PCWSTR BusInstance)
 {
     DEVINST Bus, Child;
@@ -97,6 +203,8 @@ static VOID CheckChildren(PCWSTR BusInstance)
 
     ok_eq_ulong(ReadValue(L"Child0Enumerated"), 1UL);
     ok_eq_ulong(ReadValue(L"Child1Enumerated"), 1UL);
+
+    CheckRescans(Bus);
 }
 
 static VOID WatchStarts(BOOL Block, HANDLE FirstHeld, HANDLE SecondStarted)

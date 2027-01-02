@@ -390,10 +390,9 @@ NtGetPlugPlayEvent(
     return Status;
 }
 
-/* A rescan from user mode also asks the bus of every removed device that is still present for its children */
 static
 VOID
-PiFlagParentsOfRemovedDevices(
+PiFlagStartedDevices(
     _In_ PDEVICE_NODE Root)
 {
     PDEVICE_NODE Node = Root;
@@ -405,12 +404,12 @@ PiFlagParentsOfRemovedDevices(
 
     while (Node != NULL)
     {
-        if (Node != Root && Node->State == DeviceNodeRemoved &&
-            !(Node->Flags & DNF_DEVICE_GONE) &&
-            (!(Node->Flags & DNF_HAS_PROBLEM) ||
-             (Node->Flags & DNF_UNINSTALLED)))
+        /* A device whose relations are being processed is asked again */
+        if (Node->State == DeviceNodeStarted ||
+            Node->State == DeviceNodeEnumeratePending ||
+            Node->State == DeviceNodeEnumerateCompletion)
         {
-            PiSetDevNodeFlag(Node->Parent, DNF_REENUMERATE);
+            PiSetDevNodeFlag(Node, DNF_REENUMERATE);
         }
 
         if (Node->Child != NULL)
@@ -444,9 +443,9 @@ IopControlEnumerateDevice(
     DeviceObject = IopGetDeviceObjectFromDeviceInstance(&Data->DeviceInstance);
     if (DeviceObject == NULL) return STATUS_NO_SUCH_DEVICE;
 
-    /* The device is asked for its children again, as CM_Reenumerate_DevNode documents */
     PiSetDevNodeFlag(IopGetDeviceNode(DeviceObject), DNF_REENUMERATE);
-    PiFlagParentsOfRemovedDevices(IopGetDeviceNode(DeviceObject));
+    if (Data->Flags & PLUGPLAY_ENUMERATE_SUBTREE)
+        PiFlagStartedDevices(IopGetDeviceNode(DeviceObject));
 
     Status = PiPerformSyncDeviceAction(DeviceObject, PiActionEnumDeviceTree);
 

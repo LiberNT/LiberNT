@@ -53,6 +53,7 @@ KMT_TESTFUNC Test_DisplayClassInstall;
 KMT_TESTFUNC Test_IoAsyncStart;
 KMT_TESTFUNC Test_IoAsyncEnum;
 KMT_TESTFUNC Test_IoFilterMessages;
+KMT_TESTFUNC Test_IoFilterReinstallDisabled;
 KMT_TESTFUNC Test_IoFilterRequirements;
 KMT_TESTFUNC Test_IoFilterReregister;
 KMT_TESTFUNC Test_IoCreateFile;
@@ -220,6 +221,7 @@ const KMT_TEST TestList[] =
     { "IoAsyncStart",                 Test_IoAsyncStart },
     { "IoAsyncEnum",                  Test_IoAsyncEnum },
     { "IoFilterMessages",             Test_IoFilterMessages },
+    { "IoFilterReinstallDisabled",    Test_IoFilterReinstallDisabled },
     { "IoFilterRequirements",         Test_IoFilterRequirements },
     { "IoFilterReregister",           Test_IoFilterReregister },
     { "IoCreateFile",                 Test_IoCreateFile },

@@ -481,6 +481,8 @@ typedef struct _PLUGPLAY_EVENT_BLOCK
 //
 
 // PlugPlayControlEnumerateDevice (0x00)
+#define PLUGPLAY_ENUMERATE_SUBTREE 0x00000001
+
 typedef struct _PLUGPLAY_CONTROL_ENUMERATE_DEVICE_DATA
 {
     UNICODE_STRING DeviceInstance;
