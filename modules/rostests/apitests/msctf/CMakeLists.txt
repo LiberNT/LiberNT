@@ -5,6 +5,7 @@ list(APPEND SOURCE
     category.cpp
     compartment.cpp
     composition.cpp
+    dispattr.cpp
     editsession.cpp
     inputmode.cpp
     inputmodefocus.cpp

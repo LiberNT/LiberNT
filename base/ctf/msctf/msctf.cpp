@@ -652,6 +652,24 @@ CLSID get_textservice_clsid(TfClientId tid)
 }
 
 EXTERN_C
+HRESULT get_textservice_interface(REFCLSID rclsid, REFIID riid, void **ppv)
+{
+    AtsEntry *ats;
+    struct list *list = current_textservices(NULL);
+
+    *ppv = NULL;
+    if (!list)
+        return E_FAIL;
+
+    LIST_FOR_EACH_ENTRY(ats, list, AtsEntry, entry)
+    {
+        if (ats->ats->pITfTextInputProcessor && ats->ats->LanguageProfile.clsid == rclsid)
+            return ats->ats->pITfTextInputProcessor->QueryInterface(riid, ppv);
+    }
+    return E_FAIL;
+}
+
+EXTERN_C
 HRESULT get_textservice_sink(TfClientId tid, REFCLSID iid, IUnknown **sink)
 {
     AtsEntry *ats;

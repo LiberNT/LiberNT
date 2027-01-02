@@ -95,6 +95,7 @@ HRESULT deactivate_textservices(ITfThreadMgrEx *tm);
 void free_textservices(struct list *list);
 
 CLSID get_textservice_clsid(TfClientId tid);
+HRESULT get_textservice_interface(REFCLSID rclsid, REFIID riid, void **ppv);
 BOOL is_textservice_in_transition(TfClientId tid);
 HRESULT get_textservice_sink(TfClientId tid, REFCLSID iid, IUnknown** sink);
 HRESULT set_textservice_sink(TfClientId tid, REFCLSID iid, IUnknown* sink);

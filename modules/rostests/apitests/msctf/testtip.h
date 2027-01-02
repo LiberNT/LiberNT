@@ -22,6 +22,8 @@ struct TEST_TIP_STATE
     ULONG cTerminated;
     ULONG cEnumDisplayAttributes;
     ULONG cGetDisplayAttribute;
+    BOOL fRefuseGet;
+    ULONG cCreate;
     BOOL fCancelInSession;
     HRESULT hrAdviseKeySink;
     HRESULT hrUnadviseKeySink;

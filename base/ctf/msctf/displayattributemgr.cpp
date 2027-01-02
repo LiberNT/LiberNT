@@ -313,6 +313,57 @@ CDisplayAttributeMgr::EnumDisplayAttributeInfo(_Out_ IEnumTfDisplayAttributeInfo
     return S_OK;
 }
 
+static IEnumITfCompositionView *
+EnumFocusCompositions()
+{
+    ITfThreadMgr *pThreadMgr = static_cast<ITfThreadMgrEx *>(TlsGetValue(g_dwTLSIndex));
+    ITfDocumentMgr *pDocMgr = NULL;
+    ITfContext *pContext = NULL;
+    ITfContextComposition *pComposition = NULL;
+    IEnumITfCompositionView *pEnum = NULL;
+
+    if (!pThreadMgr || FAILED(pThreadMgr->GetFocus(&pDocMgr)) || !pDocMgr)
+        return NULL;
+    if (SUCCEEDED(pDocMgr->GetTop(&pContext)) && pContext &&
+        SUCCEEDED(pContext->QueryInterface(IID_ITfContextComposition, (void **)&pComposition)))
+    {
+        pComposition->EnumCompositions(&pEnum);
+        pComposition->Release();
+    }
+    if (pContext)
+        pContext->Release();
+    pDocMgr->Release();
+    return pEnum;
+}
+
+static HRESULT
+FindInfo(_In_ ITfDisplayAttributeProvider *pProvider, _In_ REFGUID guid, _Out_ ITfDisplayAttributeInfo **ppInfo)
+{
+    *ppInfo = NULL;
+    HRESULT hr = pProvider->GetDisplayAttributeInfo(guid, ppInfo);
+    if (SUCCEEDED(hr) && *ppInfo)
+        return hr;
+    *ppInfo = NULL;
+
+    IEnumTfDisplayAttributeInfo *pEnum = NULL;
+    if (FAILED(pProvider->EnumDisplayAttributeInfo(&pEnum)) || !pEnum)
+        return FAILED(hr) ? hr : E_FAIL;
+
+    ITfDisplayAttributeInfo *pInfo;
+    while (!*ppInfo && pEnum->Next(1, &pInfo, NULL) == S_OK)
+    {
+        GUID guidInfo;
+        if (SUCCEEDED(pInfo->GetGUID(&guidInfo)) && guidInfo == guid)
+            *ppInfo = pInfo;
+        else
+            pInfo->Release();
+    }
+    pEnum->Release();
+    if (*ppInfo)
+        return S_OK;
+    return FAILED(hr) ? hr : E_FAIL;
+}
+
 STDMETHODIMP
 CDisplayAttributeMgr::GetDisplayAttributeInfo(
     _In_ REFGUID guid,
@@ -321,27 +372,34 @@ CDisplayAttributeMgr::GetDisplayAttributeInfo(
 {
     TRACE("(%s, %p, %p)\n", wine_dbgstr_guid(&guid), ppInfo, pclsidOwner);
 
-    if (ppInfo)
-        *ppInfo = NULL;
+    if (!ppInfo)
+        return E_INVALIDARG;
+    *ppInfo = NULL;
+    if (pclsidOwner)
+        *pclsidOwner = CLSID_NULL;
 
-    HRESULT hr = _LoadProviders();
-    if (FAILED(hr))
-        return hr;
+    IEnumITfCompositionView *pEnum = EnumFocusCompositions();
+    if (!pEnum)
+        return E_FAIL;
 
-    for (ULONG i = 0; i < m_cProviders; ++i)
+    HRESULT hr = E_FAIL;
+    ITfCompositionView *pView;
+    while (!*ppInfo && pEnum->Next(1, &pView, NULL) == S_OK)
     {
-        ITfDisplayAttributeInfo *info = NULL;
-        if (FAILED(m_providers[i].provider->GetDisplayAttributeInfo(guid, &info)) || !info)
-            continue;
-        if (pclsidOwner)
-            *pclsidOwner = m_providers[i].clsid;
-        if (ppInfo)
-            *ppInfo = info;
-        else
-            info->Release();
-        return S_OK;
+        CLSID clsid;
+        ITfDisplayAttributeProvider *pProvider = NULL;
+        if (SUCCEEDED(pView->GetOwnerClsid(&clsid)) &&
+            SUCCEEDED(get_textservice_interface(clsid, IID_ITfDisplayAttributeProvider, (void **)&pProvider)))
+        {
+            hr = FindInfo(pProvider, guid, ppInfo);
+            pProvider->Release();
+            if (*ppInfo && pclsidOwner)
+                *pclsidOwner = clsid;
+        }
+        pView->Release();
     }
-    return E_FAIL;
+    pEnum->Release();
+    return hr;
 }
 
 STDMETHODIMP
