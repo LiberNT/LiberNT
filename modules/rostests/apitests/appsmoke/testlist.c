@@ -15,6 +15,7 @@ extern void func_file_dialog_save_rename(void);
 extern void func_opencl(void);
 extern void func_opengl(void);
 extern void func_opengl_mode_change(void);
+extern void func_powershell(void);
 extern void func_profile_appdata(void);
 extern void func_profile_ntuser(void);
 extern void func_program_folders(void);
@@ -60,6 +61,7 @@ const struct test winetest_testlist[] =
     { "opengl", func_opengl },
     { "opengl_mode_change", func_opengl_mode_change },
     { "os_version", func_os_version },
+    { "powershell", func_powershell },
     { "profile_appdata", func_profile_appdata },
     { "profile_ntuser", func_profile_ntuser },
     { "program_folders", func_program_folders },

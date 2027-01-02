@@ -7,6 +7,7 @@ add_executable(appsmoke_apitest
     display.c
     graphics.cpp
     opencl.c
+    powershell.c
     process.c
     shell.c
     sockets.c
