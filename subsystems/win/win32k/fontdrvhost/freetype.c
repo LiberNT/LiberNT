@@ -2271,12 +2271,19 @@ enum matrices_index
     matrix_unrotated
 };
 
+/* pixels per em across, in units of 1/32, as Windows rounds them for an average width */
+static FT_Long get_average_width_ppem( struct gdi_font *font, FT_Face face )
+{
+    if (!FT_IS_SCALABLE( face ) || !font->ntmAvgWidth || face->size->metrics.x_scale <= 0) return 0;
+    return pFT_MulDiv( font->aveWidth * 32, face->units_per_EM, font->ntmAvgWidth );
+}
+
 static double get_width_ratio( struct gdi_font *font )
 {
     FT_Face ft_face = get_ft_face( font );
+    FT_Long ppem = get_average_width_ppem( font, ft_face );
 
-    if (FT_IS_SCALABLE( ft_face ) && font->ntmAvgWidth && ft_face->size->metrics.x_scale > 0)
-        return font->aveWidth * 64.0 * 65536.0 / ((double)font->ntmAvgWidth * ft_face->size->metrics.x_scale);
+    if (ppem) return ppem * 2.0 * 65536.0 / ((double)ft_face->units_per_EM * ft_face->size->metrics.x_scale);
     return (double)font->aveWidth / font->otm.otmTextMetrics.tmAveCharWidth;
 }
 
@@ -3373,15 +3380,29 @@ static FT_Pos get_scaled_advance( FT_Face face )
 static void set_average_width_advance( struct gdi_font *font, FT_Face face, const FT_Matrix *matrix,
                                        GLYPHMETRICS *gm, ABC *abc )
 {
-    double ratio = get_width_ratio( font );
+    FT_Long ppem = get_average_width_ppem( font, face );
+    const FT_Fixed slack = 16;
+    FT_Fixed ratio, across, along;
+    BOOL horizontal;
     INT advance;
 
-    if (matrix->yx || matrix->yy != 1 << 16 || matrix->xx != FT_FixedFromFloat( ratio )) return;
+    if (!ppem) return;
+    ratio = FT_FixedFromFloat( get_width_ratio( font ) );
+    horizontal = labs( matrix->xx ) > labs( matrix->yx );
+    along = labs( horizontal ? matrix->xx : matrix->yx );
+    across = labs( horizontal ? matrix->yx : matrix->xx );
+    if (across > slack || labs( along - ratio ) > slack) return;
+    if (labs( labs( horizontal ? matrix->yy : matrix->xy ) - (1 << 16) ) > slack) return;
 
-    advance = (INT)(face->glyph->linearHoriAdvance * ratio / 65536.0 + 0.5);
+    advance = pFT_MulDiv( face->glyph->linearHoriAdvance, 64, face->size->metrics.x_scale );
+    if (horizontal)
+        advance = pFT_MulDiv( advance, ppem, face->units_per_EM * 32 );
+    else
+        advance = (pFT_MulDiv( advance * 16, font->aveWidth, font->ntmAvgWidth ) + 8) >> 4;
     if (font->fake_bold) advance++;
-    abc->abcC += advance - gm->gmCellIncX;
-    gm->gmCellIncX = advance;
+    abc->abcC = advance - abc->abcA - (INT)abc->abcB;
+    gm->gmCellIncX = horizontal ? (matrix->xx < 0 ? -advance : advance) : 0;
+    gm->gmCellIncY = horizontal ? 0 : (matrix->yx > 0 ? -advance : advance);
 }
 
 /*************************************************************
