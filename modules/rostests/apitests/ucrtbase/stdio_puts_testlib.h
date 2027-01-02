@@ -119,4 +119,4 @@ static inline int ReadPutsCapture(const char *Path, unsigned char *Output, size_
     return Count;
 }
 
-#endif /* STDIO_PUTS_TESTLIB_H */
+#endif
