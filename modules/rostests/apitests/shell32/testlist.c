@@ -68,6 +68,7 @@ extern void func_ExplorerCommandVerb(void);
 extern void func_ExtractIconEx(void);
 extern void func_FileSystemFolder(void);
 extern void func_FileTypeName(void);
+extern void func_GenericFileTypeName(void);
 extern void func_FindExecutable(void);
 extern void func_FolderItemsEnum(void);
 extern void func_FolderReuseObserver(void);
@@ -293,6 +294,7 @@ const struct test winetest_testlist[] =
     { "ExtractIconEx", func_ExtractIconEx },
     { "FileSystemFolder", func_FileSystemFolder },
     { "FileTypeName", func_FileTypeName },
+    { "GenericFileTypeName", func_GenericFileTypeName },
     { "FindExecutable", func_FindExecutable },
     { "FolderItemsEnum", func_FolderItemsEnum },
     { "FolderReuseObserver", func_FolderReuseObserver },

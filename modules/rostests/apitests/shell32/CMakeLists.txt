@@ -47,6 +47,7 @@ list(APPEND SOURCE
     ExtractIconEx.cpp
     FileSystemFolder.cpp
     FileTypeName.cpp
+    GenericFileTypeName.cpp
     FindExecutable.cpp
     FolderItemsEnum.c
     FolderReuseObserver.c
