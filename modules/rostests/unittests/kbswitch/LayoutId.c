@@ -6,7 +6,7 @@
  */
 
 #include <apitest.h>
-#include "kbswitch.h"
+#include "inputswitch.h"
 #include <libernt/inputlayout.h>
 
 static void CheckLayoutId(ULONG_PTR Value, const SPECIAL_ID *pSpecialIds, INT cSpecialIds, PCWSTR pszExpected)
