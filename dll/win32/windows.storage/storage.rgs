@@ -46,17 +46,21 @@ HKCR
             {
                 val ThreadingModel = s 'Apartment'
             }
-            shell = s 'OpenHomePage'
+            shell
             {
+                Open = e '@%%SystemRoot%%\system32\shell32.dll,-23'
+                {
+                    Command = e '"%%ProgramFiles%%\Internet Explorer\iexplore.exe"'
+                }
                 NoAddOns = s 'Start Without Add-ons'
                 {
                     val LegacyDisable = s ''
-                    Command = e '"%%SystemRoot%%\iexplore.exe" -extoff'
+                    Command = e '"%%ProgramFiles%%\Internet Explorer\iexplore.exe" -extoff'
                 }
                 OpenHomePage = s 'Open &Home Page'
                 {
                     val LegacyDisable = s ''
-                    Command = e '"%%SystemRoot%%\iexplore.exe"'
+                    Command = e '"%%ProgramFiles%%\Internet Explorer\iexplore.exe"'
                 }
             }
             ShellFolder
