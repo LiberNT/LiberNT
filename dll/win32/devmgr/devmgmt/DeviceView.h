@@ -81,7 +81,7 @@ public:
         _In_ bool UpdateView
         );
 
-    VOID DisplayPropertySheet();
+    bool DisplayPropertySheet();
     VOID SetFocus();
 
     VOID SetHiddenDevices(_In_ bool ShowHidden)

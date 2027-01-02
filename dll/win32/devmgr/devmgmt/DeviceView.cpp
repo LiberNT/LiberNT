@@ -159,7 +159,7 @@ CDeviceView::OnDoubleClick(
     hItem = TreeView_HitTest(m_hTreeView, &hitInfo);
     if (hItem != NULL && (hitInfo.flags & (TVHT_ONITEM | TVHT_ONITEMICON)))
     {
-        DisplayPropertySheet();
+        return DisplayPropertySheet();
     }
 
     return 0;
@@ -336,7 +336,7 @@ CDeviceView::OnAction(
     return 0;
 }
 
-void
+bool
 CDeviceView::DisplayPropertySheet()
 {
     CNode *Node = GetSelectedNode();
@@ -347,7 +347,10 @@ CDeviceView::DisplayPropertySheet()
                             Node->GetDeviceId(),
                             1,//DPF_EXTENDED,
                             FALSE);
+        return true;
     }
+
+    return false;
 }
 
 void
