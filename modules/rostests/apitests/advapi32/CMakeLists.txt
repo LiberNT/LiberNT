@@ -106,6 +106,7 @@ list(APPEND SOURCE
     SetSecurityClosedFolder.c
     SecurityInheritance.c
     SetSecurityInfoAcl.c
+    TreeSecurityReparse.c
     ServiceArgs.c
     ServiceCrash.c
     ServiceDependents.c
