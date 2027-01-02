@@ -592,6 +592,9 @@ int reg_query(int argc, WCHAR *argvW[])
     BOOL scope_keys = FALSE, scope_data = FALSE, find_switches = FALSE;
     struct find_spec spec;
     int i;
+#ifdef __LIBERNT__
+    int ret;
+#endif
 
     memset(&spec, 0, sizeof(spec));
 
@@ -705,10 +708,22 @@ int reg_query(int argc, WCHAR *argvW[])
             spec.keys = !spec.value_name;
             spec.names = spec.data = TRUE;
         }
+#ifdef __LIBERNT__
+        ret = run_find(root, path, key_name, recurse, &spec);
+        free(key_name);
+        return ret;
+#else
         return run_find(root, path, key_name, recurse, &spec);
+#endif
     }
 
+#ifdef __LIBERNT__
+    ret = run_query(root, path, key_name, value_name, value_empty, recurse);
+    free(key_name);
+    return ret;
+#else
     return run_query(root, path, key_name, value_name, value_empty, recurse);
+#endif
 
 invalid:
     output_message(STRING_INVALID_SYNTAX);
