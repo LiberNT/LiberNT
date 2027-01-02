@@ -19,7 +19,7 @@ BEGIN
     LTEXT "", IDC_FRAME_PAGE, 120, 48, 290, 160, NOT WS_VISIBLE
     CONTROL "", IDC_STATIC, "Static", SS_ETCHEDHORZ, 120, 212, 300, 1
     PUSHBUTTON "&Назад", IDC_FRAME_BACK, 250, 219, 50, 14
-    DEFPUSHBUTTON "&Далее", IDC_FRAME_NEXT, 305, 219, 50, 14
+    DEFPUSHBUTTON "Д&алее", IDC_FRAME_NEXT, 305, 219, 50, 14
     PUSHBUTTON "Отмена", IDCANCEL, 360, 219, 50, 14
 END
 
@@ -100,7 +100,7 @@ BEGIN
     EDITTEXT IDC_PASSWORD2, 100, 56, 190, 13, ES_PASSWORD | ES_AUTOHSCROLL | WS_TABSTOP
     LTEXT "Под&сказка для пароля:", IDC_STATIC, 0, 76, 95, 9
     EDITTEXT IDC_PASSWORDHINT, 100, 74, 190, 13, ES_AUTOHSCROLL | WS_TABSTOP
-    LTEXT "Часовой &пояс:", IDC_STATIC, 0, 96, 95, 9
+    LTEXT "&Часовой пояс:", IDC_STATIC, 0, 96, 95, 9
     COMBOBOX IDC_TIMEZONELIST, 100, 94, 190, 120, CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
     AUTOCHECKBOX "Автоматический переход на &летнее время", IDC_AUTODAYLIGHT, 100, 111, 190, 10, WS_TABSTOP
     LTEXT "Эта учетная запись входит в группу «Администраторы». Если оставить пароль пустым, LiberNT будет входить в нее автоматически.", IDC_STATIC, 0, 130, 290, 26
@@ -198,7 +198,7 @@ BEGIN
     IDS_DONE_REBOOT "Через несколько секунд компьютер перезагрузится и запустит LiberNT. Больше не загружайтесь с установочного носителя.\n\nНажмите «Перезагрузить», чтобы перезагрузить сейчас."
     IDS_ABORT_REBOOT "Установка не завершена. Через несколько секунд компьютер перезагрузится.\n\nНажмите «Перезагрузить», чтобы перезагрузить сейчас."
     IDS_BACKBTN "&Назад"
-    IDS_NEXTBTN "&Далее"
+    IDS_NEXTBTN "Д&алее"
     IDS_CANCELBTN "Отмена"
     IDS_CLOSEBTN "&Закрыть"
     IDS_SKIPBTN "&Пропустить"
