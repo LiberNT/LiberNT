@@ -64,6 +64,7 @@ list(APPEND SOURCE
     string_casecmp.c
     string_ncasecmp.c
     mbstring_search.c
+    math_except1.c
     math_norm.c
     stdlib_abs.c
     stdlib_div.c
