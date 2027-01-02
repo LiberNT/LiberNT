@@ -438,7 +438,10 @@
 #define IDS_LOCK_TASKBAR_DESC          453
 #define IDS_SMALL_BUTTONS              454
 #define IDS_COMBINE_BUTTONS            455
-#define IDS_COMBINE_BUTTONS_DESC       456
+#define IDS_COMBINE_BUTTONS_OTHER      1080
+#define IDS_COMBINE_ALWAYS             1081
+#define IDS_COMBINE_WHEN_FULL          1082
+#define IDS_COMBINE_NEVER              1083
 #define IDS_SHOW_DESKTOP_CORNER        457
 #define IDS_SHOW_DESKTOP_CORNER_DESC   458
 #define IDS_START_CENTER               931

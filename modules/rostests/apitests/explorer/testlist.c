@@ -66,6 +66,7 @@ extern void func_TaskbarAddTab(void);
 extern void func_TaskIconScale(void);
 extern void func_TaskIconWait(void);
 extern void func_TaskbarAutoHide(void);
+extern void func_TaskbarGlomLevel(void);
 extern void func_TaskbarGrouping(void);
 extern void func_TaskbarPlaces(void);
 extern void func_SecondaryTaskbarFollows(void);
@@ -144,6 +145,7 @@ const struct test winetest_testlist[] =
     { "TaskIconScale", func_TaskIconScale },
     { "TaskIconWait", func_TaskIconWait },
     { "TaskbarAutoHide", func_TaskbarAutoHide },
+    { "TaskbarGlomLevel", func_TaskbarGlomLevel },
     { "TaskbarGrouping", func_TaskbarGrouping },
     { "TaskbarPlaces", func_TaskbarPlaces },
     { "SecondaryTaskbarFollows", func_SecondaryTaskbarFollows },

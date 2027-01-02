@@ -986,6 +986,36 @@ SetTaskbarValue(LPCWSTR key, LPCWSTR value, DWORD data)
     BroadcastSetting(L"TraySettings");
 }
 
+static DWORD
+ReadGlomLevel(LPCWSTR value)
+{
+    DWORD level = ReadDword(HKEY_CURRENT_USER, ADVANCED_KEY, value, MAXDWORD);
+
+    if (level <= 2)
+        return level;
+    if (RegGetValueW(HKEY_CURRENT_USER, ADVANCED_KEY, L"TaskbarGlomming", RRF_RT_REG_DWORD, NULL, NULL, NULL) ==
+        ERROR_SUCCESS)
+    {
+        return ReadDword(HKEY_CURRENT_USER, ADVANCED_KEY, L"TaskbarGlomming", 0) ? 0 : 2;
+    }
+    return 0;
+}
+
+static void
+AddCombineChoice(PageBuilder &page, UINT title, LPCWSTR value)
+{
+    std::vector<std::wstring> levels;
+    std::wstring valueText = value;
+    DWORD level = ReadGlomLevel(value);
+
+    levels.push_back(Str(IDS_COMBINE_ALWAYS));
+    levels.push_back(Str(IDS_COMBINE_WHEN_FULL));
+    levels.push_back(Str(IDS_COMBINE_NEVER));
+    page.Choice(Str(title), std::wstring(), L"window_multiple_20_regular", levels,
+                level < levels.size() ? (int)level : 0,
+                [valueText](int index) { SetTaskbarValue(ADVANCED_KEY, valueText.c_str(), index); });
+}
+
 static void
 AddTaskbarToggle(PageBuilder &page, UINT title, UINT detail, LPCWSTR icon, LPCWSTR key, LPCWSTR value,
                  DWORD fallback, bool invert)
@@ -1022,8 +1052,7 @@ BuildTaskbar(PageBuilder &page)
                     SHAppBarMessage(ABM_SETSTATE, &bar);
                 }).Enabled = page.Indexing || bar.hWnd != NULL;
     AddTaskbarToggle(page, IDS_SMALL_BUTTONS, 0, L"apps_20_regular", ADVANCED_KEY, L"TaskbarSmallIcons", 1, false);
-    AddTaskbarToggle(page, IDS_COMBINE_BUTTONS, IDS_COMBINE_BUTTONS_DESC, L"window_multiple_20_regular", ADVANCED_KEY,
-                     L"TaskbarGlomming", 0, false);
+    AddCombineChoice(page, IDS_COMBINE_BUTTONS, L"TaskbarGlomLevel");
     AddTaskbarToggle(page, IDS_SHOW_DESKTOP_CORNER, IDS_SHOW_DESKTOP_CORNER_DESC, L"desktop_20_regular", ADVANCED_KEY,
                      L"TaskbarSd", 1, false);
     /* TODO: centre the taskbar buttons with the same TaskbarAl value */
@@ -1039,6 +1068,7 @@ BuildTaskbar(PageBuilder &page)
     page.Choice(Str(IDS_TASKBAR_APPS_ON), Str(IDS_TASKBAR_APPS_ON_DESC), L"window_multiple_20_regular", places,
                 place < places.size() ? (int)place : 0,
                 [](int index) { SetTaskbarValue(ADVANCED_KEY, L"MMTaskbarMode", index); });
+    AddCombineChoice(page, IDS_COMBINE_BUTTONS_OTHER, L"MMTaskbarGlomLevel");
 
     page.Group(Str(IDS_SYSTEM_TRAY));
     AddTaskbarToggle(page, IDS_SHOW_SECONDS, 0, L"clock_20_regular", ADVANCED_KEY, L"ShowSeconds", 0, false);
