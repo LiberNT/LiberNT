@@ -119,6 +119,7 @@ RtlCreateUserProcess(
     PS_PROTECTION Protection = { 0 };
     PS_CREATE_INFO CreateInfo;
     ULONG ProcessFlags = 0;
+    NTSTATUS Status;
 
     if (ImageFileName == NULL) return STATUS_INVALID_PARAMETER;
 
@@ -179,15 +180,21 @@ RtlCreateUserProcess(
         RtlpAddProcessAttribute(&List, PS_ATTRIBUTE_PROTECTION_LEVEL, sizeof(Protection), Protection.Level);
     }
 
-    return ZwCreateUserProcess(&ProcessInformation->ProcessHandle,
-                               &ProcessInformation->ThreadHandle,
-                               PROCESS_ALL_ACCESS,
-                               THREAD_ALL_ACCESS,
-                               &ProcessAttributes,
-                               &ThreadAttributes,
-                               ProcessFlags,
-                               THREAD_CREATE_FLAGS_CREATE_SUSPENDED,
-                               ProcessParameters,
-                               &CreateInfo,
-                               (PPS_ATTRIBUTE_LIST)&List);
+    Status = ZwCreateUserProcess(&ProcessInformation->ProcessHandle,
+                                 &ProcessInformation->ThreadHandle,
+                                 PROCESS_ALL_ACCESS,
+                                 THREAD_ALL_ACCESS,
+                                 &ProcessAttributes,
+                                 &ThreadAttributes,
+                                 ProcessFlags,
+                                 THREAD_CREATE_FLAGS_CREATE_SUSPENDED,
+                                 ProcessParameters,
+                                 &CreateInfo,
+                                 (PPS_ATTRIBUTE_LIST)&List);
+    if (!NT_SUCCESS(Status)) return Status;
+
+    ASSERT(CreateInfo.State == PsCreateSuccess);
+    ZwClose(CreateInfo.SuccessState.FileHandle);
+    ZwClose(CreateInfo.SuccessState.SectionHandle);
+    return Status;
 }

@@ -216,6 +216,33 @@ TestRefusals(VOID)
     CloseHandle(Event);
 }
 
+static
+VOID
+TestHandles(VOID)
+{
+    RTL_USER_PROCESS_INFORMATION Information;
+    ULONG Before = 0, After = 0, Run;
+    NTSTATUS Status;
+
+    for (Run = 0; Run < 5; Run++)
+    {
+        Status = Start(NtPath, MAXUSHORT, 0, 0, NULL, NULL, FALSE, NULL, NULL, &Information);
+        ok_ntstatus(Status, STATUS_SUCCESS);
+        if (NT_SUCCESS(Status)) CloseChild(&Information);
+        if (Run == 0) ok(GetProcessHandleCount(NtCurrentProcess(), &Before), "GetProcessHandleCount failed\n");
+    }
+    ok(GetProcessHandleCount(NtCurrentProcess(), &After), "GetProcessHandleCount failed\n");
+    ok(After == Before, "%lu handles before four processes, %lu after\n", Before, After);
+
+    for (Run = 0; Run < 4; Run++)
+    {
+        Status = Start(NtPath, MAXUSHORT, 0, 0, (HANDLE)0x5550, NULL, FALSE, NULL, NULL, &Information);
+        CheckFailure("bad standard handle", Status, STATUS_INVALID_HANDLE, &Information);
+    }
+    ok(GetProcessHandleCount(NtCurrentProcess(), &Before), "GetProcessHandleCount failed\n");
+    ok(After == Before, "%lu handles before four refused processes, %lu after\n", After, Before);
+}
+
 START_TEST(RtlCreateUserProcess)
 {
     PWSTR Child = wcsstr(GetCommandLineW(), L" child");
@@ -234,4 +261,5 @@ START_TEST(RtlCreateUserProcess)
     TestStandardHandle(FALSE);
     TestStandardHandle(TRUE);
     TestRefusals();
+    TestHandles();
 }
