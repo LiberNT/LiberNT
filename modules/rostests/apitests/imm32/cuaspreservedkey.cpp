@@ -219,7 +219,7 @@ START_TEST(cuaspreservedkey)
     }
 
     CoInitialize(NULL);
-    if (!TestTip_Register())
+    if (!TestTip_Register(MAKELANGID(LANG_JAPANESE, SUBLANG_DEFAULT)))
     {
         skip("Cannot register the test text service; run as administrator\n");
         TestTip_Unregister();

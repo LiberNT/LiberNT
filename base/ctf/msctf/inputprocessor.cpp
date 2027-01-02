@@ -161,6 +161,8 @@ public:
 protected:
     LONG m_cRefs;
     LANGID m_currentLanguage;
+
+    LANGID ActiveLanguage() const;
     struct list m_LanguageProfileNotifySink;
 };
 
@@ -271,8 +273,10 @@ protected:
 
 CInputProcessorProfiles::CInputProcessorProfiles()
     : m_cRefs(1)
-    , m_currentLanguage(::GetUserDefaultLCID())
+    , m_currentLanguage(LOWORD(HandleToUlong(::GetKeyboardLayout(0))))
 {
+    if (!m_currentLanguage)
+        m_currentLanguage = LANGIDFROMLCID(::GetUserDefaultLCID());
     list_init(&m_LanguageProfileNotifySink);
 }
 
@@ -528,7 +532,7 @@ STDMETHODIMP CInputProcessorProfiles::ActivateLanguageProfile(
 
     TRACE("(%p) %s %x %s\n", this, debugstr_guid(&rclsid), langid, debugstr_guid(&guidProfiles));
 
-    if (langid != m_currentLanguage)
+    if (langid != ActiveLanguage())
         return E_INVALIDARG;
 
     if (get_active_textservice(rclsid, NULL))
@@ -627,8 +631,18 @@ STDMETHODIMP CInputProcessorProfiles::GetCurrentLanguage(_Out_ LANGID *plangid)
     if (!plangid)
         return E_INVALIDARG;
 
-    *plangid = m_currentLanguage;
+    *plangid = ActiveLanguage();
     return S_OK;
+}
+
+LANGID CInputProcessorProfiles::ActiveLanguage() const
+{
+    DWORD processId = 0;
+
+    ::GetWindowThreadProcessId(::GetForegroundWindow(), &processId);
+    if (processId == ::GetCurrentProcessId())
+        return LOWORD(HandleToUlong(::GetKeyboardLayout(0)));
+    return m_currentLanguage;
 }
 
 STDMETHODIMP CInputProcessorProfiles::ChangeCurrentLanguage(_In_ LANGID langid)
