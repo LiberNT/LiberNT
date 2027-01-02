@@ -206,9 +206,11 @@ NvmeProcessAdminCompletionsLocked(_In_ PNVME_DEVICE_EXTENSION Device,
 
                 case NVME_SLOT_SRB_LOG:
                 case NVME_SLOT_SRB_FEATURE:
+                case NVME_SLOT_SRB_PROTOCOL:
                     if (AdminSlot->Srb != NULL)
                     {
                         Batch[Collected].Srb = AdminSlot->Srb;
+                        Batch[Collected].Dw0 = Dw0;
                         Batch[Collected].Status = Status;
                         Batch[Collected].SlotType = AdminSlot->Type;
                         Collected++;
@@ -246,6 +248,8 @@ NvmeDrainAdminQueue(_In_ PNVME_DEVICE_EXTENSION Device)
         {
             if (Batch[Index].SlotType == NVME_SLOT_SRB_LOG)
                 NvmeCompleteLogSenseSrb(Device, Batch[Index].Srb, Batch[Index].Status);
+            else if (Batch[Index].SlotType == NVME_SLOT_SRB_PROTOCOL)
+                NvmeCompleteProtocolSrb(Device, Batch[Index].Srb, Batch[Index].Dw0, Batch[Index].Status);
             else
                 NvmeCompleteFeatureSrb(Device, Batch[Index].Srb, Batch[Index].Status);
         }
@@ -640,7 +644,8 @@ NvmeFailAdminSrbs(_In_ PNVME_DEVICE_EXTENSION Device, _In_ UCHAR SrbStatus)
     {
         PNVME_ADMIN_SLOT AdminSlot = &Device->AdminSlots[Index];
 
-        if (AdminSlot->Type == NVME_SLOT_SRB_LOG || AdminSlot->Type == NVME_SLOT_SRB_FEATURE)
+        if (AdminSlot->Type == NVME_SLOT_SRB_LOG || AdminSlot->Type == NVME_SLOT_SRB_FEATURE ||
+            AdminSlot->Type == NVME_SLOT_SRB_PROTOCOL)
         {
             if (AdminSlot->Srb != NULL)
                 AdminSrbs[AdminSrbCount++] = AdminSlot->Srb;

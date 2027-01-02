@@ -73,6 +73,7 @@
 #define NVME_SLOT_SMART         4
 #define NVME_SLOT_SRB_LOG       5
 #define NVME_SLOT_SRB_FEATURE   6
+#define NVME_SLOT_SRB_PROTOCOL    7
 
 typedef struct _NVME_QUEUE
 {
@@ -232,6 +233,7 @@ typedef struct _NVME_LOCK
 typedef struct _NVME_COMPLETED_SRB
 {
     PSCSI_REQUEST_BLOCK Srb;
+    ULONG Dw0;
     USHORT Status;
     UCHAR SlotType;
 } NVME_COMPLETED_SRB, *PNVME_COMPLETED_SRB;
@@ -292,6 +294,11 @@ BOOLEAN NTAPI NvmeHwStartIo(_In_ PVOID DeviceExtension, _In_ PSCSI_REQUEST_BLOCK
 VOID NvmeCompleteSrb(_In_ PNVME_DEVICE_EXTENSION Device, _In_ PSCSI_REQUEST_BLOCK Srb, _In_ UCHAR SrbStatus);
 VOID NvmeSetSenseAndComplete(_In_ PNVME_DEVICE_EXTENSION Device, _In_ PSCSI_REQUEST_BLOCK Srb, _In_ UCHAR SenseKey, _In_ UCHAR AdditionalSenseCode);
 VOID NvmeCompleteLogSenseSrb(_In_ PNVME_DEVICE_EXTENSION Device, _In_ PSCSI_REQUEST_BLOCK Srb, _In_ USHORT NvmeStatus);
+
+/* proto.c */
+ULONGLONG NvmeSrbExtensionPhysical(_In_ PNVME_DEVICE_EXTENSION Device, _In_ PNVME_SRB_EXTENSION SrbExtension);
+VOID NvmeHandleProtocolCommand(_In_ PNVME_DEVICE_EXTENSION Device, _In_ PSCSI_REQUEST_BLOCK Srb);
+VOID NvmeCompleteProtocolSrb(_In_ PNVME_DEVICE_EXTENSION Device, _In_ PSCSI_REQUEST_BLOCK Srb, _In_ ULONG Dw0, _In_ USHORT NvmeStatus);
 VOID NvmeCompleteFeatureSrb(_In_ PNVME_DEVICE_EXTENSION Device, _In_ PSCSI_REQUEST_BLOCK Srb, _In_ USHORT NvmeStatus);
 
 /* power.c */

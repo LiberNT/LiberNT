@@ -213,11 +213,20 @@ LbpReferenceAcpiBus(PVOID Tag)
     return Bus;
 }
 
+static VOID
+LbpUnregisterThermal(PBUS_DEVICE Device)
+{
+    if (Device->Thermal.WmiRegistered &&
+        NT_SUCCESS(IoWMIRegistrationControl(Device->Self, WMIREG_ACTION_DEREGISTER)))
+        Device->Thermal.WmiRegistered = FALSE;
+}
+
 VOID
 LbpDeleteChild(PBUS_DEVICE Child)
 {
     PBUS_DEVICE Bus = Child->Parent;
     ASSERT(!Child->Fdo);
+    LbpUnregisterThermal(Child);
     ASSERT(Bus->Lock.OwnerThread == KeGetCurrentThread());
     if (Child->PciOwner)
     {
@@ -348,6 +357,9 @@ LbpStart(PBUS_DEVICE Device, PIRP Irp)
         LbpStopAml(Device, FALSE);
         LbpStopThermal(Device, FALSE);
         Status = LbpRegister(Device, &GUID_DEVICE_THERMAL_ZONE, &Device->Interface);
+        if (NT_SUCCESS(Status) && !Device->Thermal.WmiRegistered &&
+            NT_SUCCESS(IoWMIRegistrationControl(Device->Self, WMIREG_ACTION_REGISTER)))
+            Device->Thermal.WmiRegistered = TRUE;
     }
     else if (!Device->Fdo && Device->Fan)
         Status = LbpRegister(Device, &GUID_DEVICE_FAN, &Device->Interface);
@@ -1265,6 +1277,9 @@ LbpDispatch(PDEVICE_OBJECT Object, PIRP Irp)
         if (Device->Button.Caps &&
             (Stack->MinorFunction == IRP_MN_REMOVE_DEVICE || Stack->MinorFunction == IRP_MN_SURPRISE_REMOVAL))
             LbpStopButton(Device, TRUE);
+        if (Device->Thermal.Present && (Stack->MinorFunction == IRP_MN_REMOVE_DEVICE ||
+            Stack->MinorFunction == IRP_MN_SURPRISE_REMOVAL || Stack->MinorFunction == IRP_MN_STOP_DEVICE))
+            LbpUnregisterThermal(Device);
         if (Device->Thermal.Present &&
             (Stack->MinorFunction == IRP_MN_REMOVE_DEVICE || Stack->MinorFunction == IRP_MN_SURPRISE_REMOVAL))
             LbpStopThermal(Device, TRUE);
@@ -1352,7 +1367,7 @@ LbpDispatch(PDEVICE_OBJECT Object, PIRP Irp)
     else if (Stack->MajorFunction == IRP_MJ_SYSTEM_CONTROL)
     {
         Forward = Device->Fdo;
-        Status = Irp->IoStatus.Status;
+        Status = Device->Thermal.Present ? LbpThermalWmi(Device, Irp) : Irp->IoStatus.Status;
     }
     else
         Irp->IoStatus.Information = 0;
