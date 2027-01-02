@@ -64,11 +64,22 @@ typedef struct _RpcObjTypeMap
   UUID Type;
 } RpcObjTypeMap;
 
+#ifdef __LIBERNT__
+typedef struct _RpcKnownInterface
+{
+  struct list entry;
+  RPC_SYNTAX_IDENTIFIER InterfaceId;
+} RpcKnownInterface;
+#endif
+
 static RpcObjTypeMap *RpcObjTypeMaps;
 
 /* list of type RpcServerProtseq */
 static struct list protseqs = LIST_INIT(protseqs);
 static struct list server_interfaces = LIST_INIT(server_interfaces);
+#ifdef __LIBERNT__
+static struct list known_interfaces = LIST_INIT(known_interfaces);
+#endif
 static struct list server_registered_auth_info = LIST_INIT(server_registered_auth_info);
 
 static CRITICAL_SECTION server_cs;
@@ -159,6 +170,58 @@ static RpcServerInterface* RPCRT4_find_interface(UUID* object,
 }
 
 #ifdef __LIBERNT__
+static BOOL is_compatible_syntax(const RPC_SYNTAX_IDENTIFIER *server, const RPC_SYNTAX_IDENTIFIER *client)
+{
+  return IsEqualGUID(&server->SyntaxGUID, &client->SyntaxGUID) &&
+         server->SyntaxVersion.MajorVersion == client->SyntaxVersion.MajorVersion &&
+         server->SyntaxVersion.MinorVersion >= client->SyntaxVersion.MinorVersion;
+}
+
+static BOOL RPCRT4_remember_interface_id(const RPC_SYNTAX_IDENTIFIER *if_id)
+{
+  RpcKnownInterface *known;
+
+  LIST_FOR_EACH_ENTRY(known, &known_interfaces, RpcKnownInterface, entry)
+    if (!memcmp(&known->InterfaceId, if_id, sizeof(*if_id)))
+      return TRUE;
+
+  known = malloc(sizeof(*known));
+  if (!known)
+    return FALSE;
+  known->InterfaceId = *if_id;
+  list_add_tail(&known_interfaces, &known->entry);
+  return TRUE;
+}
+
+static RpcServerInterface* RPCRT4_find_bind_interface(const RPC_SYNTAX_IDENTIFIER *if_id,
+                                                      const RPC_SYNTAX_IDENTIFIER *transfer_syntax,
+                                                      RPC_SYNTAX_IDENTIFIER *server_if_id)
+{
+  RpcServerInterface *cif, *found = NULL;
+  RpcKnownInterface *known;
+
+  EnterCriticalSection(&server_cs);
+  if (std_listen) {
+    LIST_FOR_EACH_ENTRY(known, &known_interfaces, RpcKnownInterface, entry) {
+      if (!is_compatible_syntax(&known->InterfaceId, if_id)) continue;
+      LIST_FOR_EACH_ENTRY(cif, &server_interfaces, RpcServerInterface, entry) {
+        if (!memcmp(&cif->If->InterfaceId, &known->InterfaceId, sizeof(RPC_SYNTAX_IDENTIFIER)) &&
+            (!transfer_syntax || is_compatible_syntax(&cif->If->TransferSyntax, transfer_syntax))) {
+          InterlockedIncrement(&cif->CurrentCalls);
+          if (server_if_id) *server_if_id = known->InterfaceId;
+          found = cif;
+          break;
+        }
+      }
+      if (found) break;
+    }
+  }
+  LeaveCriticalSection(&server_cs);
+  TRACE("returning %p for if_id { %d.%d %s }\n", found, if_id->SyntaxVersion.MajorVersion,
+        if_id->SyntaxVersion.MinorVersion, debugstr_guid(&if_id->SyntaxGUID));
+  return found;
+}
+
 static void RPCRT4_release_server_interface(RpcServerInterface *sif)
 {
   HANDLE event = NULL;
@@ -342,8 +405,13 @@ static RPC_STATUS process_bind_packet_no_send(
 #endif
       for (j = 0; !sif && j < ctxt_elem->num_syntaxes; j++)
       {
+#ifdef __LIBERNT__
+          sif = RPCRT4_find_bind_interface(&ctxt_elem->abstract_syntax, &ctxt_elem->transfer_syntaxes[j],
+                                           &conn->ActiveInterface);
+#else
           sif = RPCRT4_find_interface(NULL, &ctxt_elem->abstract_syntax,
                                       &ctxt_elem->transfer_syntaxes[j], FALSE);
+#endif
           if (sif)
               break;
       }
@@ -358,10 +426,16 @@ static RPC_STATUS process_bind_packet_no_send(
 
           /* save the interface for later use */
           /* FIXME: save linked list */
+#ifndef __LIBERNT__
           conn->ActiveInterface = ctxt_elem->abstract_syntax;
+#endif
       }
+#ifdef __LIBERNT__
+      else if ((sif = RPCRT4_find_bind_interface(&ctxt_elem->abstract_syntax, NULL, NULL)) != NULL)
+#else
       else if ((sif = RPCRT4_find_interface(NULL, &ctxt_elem->abstract_syntax,
                                             NULL, FALSE)) != NULL)
+#endif
       {
           RPCRT4_release_server_interface(sif);
           TRACE("not accepting bind request on connection %p for %s - no transfer syntaxes supported\n",
@@ -1452,6 +1526,13 @@ RPC_STATUS WINAPI RpcServerRegisterIf3( RPC_IF_HANDLE IfSpec, UUID* MgrTypeUuid,
   sif->IfCallbackFn = IfCallbackFn;
 
   EnterCriticalSection(&server_cs);
+#ifdef __LIBERNT__
+  if (!RPCRT4_remember_interface_id(&If->InterfaceId)) {
+    LeaveCriticalSection(&server_cs);
+    free(sif);
+    return RPC_S_OUT_OF_MEMORY;
+  }
+#endif
   list_add_head(&server_interfaces, &sif->entry);
   LeaveCriticalSection(&server_cs);
 

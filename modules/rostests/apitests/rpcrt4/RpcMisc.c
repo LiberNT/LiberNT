@@ -1,7 +1,8 @@
 /*
  * PROJECT:     LiberNT API tests
  * LICENSE:     See COPYING in the top-level directory
- * PURPOSE:     Test binding options, object types, interface queries, protocol sequences and call attributes
+ * PURPOSE:     Test binding options, object types, interface queries, interface versions,
+ *              protocol sequences and call attributes
  * COPYRIGHT:   Copyright 2026 Ahmed ARIF <arif.ing@outlook.com>
  */
 
@@ -241,4 +242,449 @@ START_TEST(RpcMisc)
     TestBindingOptions();
     TestObjectTypes();
     TestServer();
+}
+
+#define MAX_SERVERS 2
+#define REFUSED 0
+
+#define TEST_INTERFACE_ID {{0x3d5b1c07, 0x92e4, 0x4a6e, {0xb1, 0x58, 0x6e, 0x20, 0xc4, 0x9d, 0x7f, 0x35}}, {1, 0}}
+
+static void Answer(PRPC_MESSAGE Message, DWORD Server)
+{
+    Message->BufferLength = sizeof(DWORD);
+    if (I_RpcGetBuffer(Message) == RPC_S_OK)
+        *(DWORD *)Message->Buffer = Server;
+}
+
+static void __RPC_STUB FirstServer(PRPC_MESSAGE Message)
+{
+    Answer(Message, 1);
+}
+
+static void __RPC_STUB SecondServer(PRPC_MESSAGE Message)
+{
+    Answer(Message, 2);
+}
+
+static RPC_DISPATCH_FUNCTION Functions[MAX_SERVERS] = { FirstServer, SecondServer };
+static RPC_DISPATCH_TABLE DispatchTables[MAX_SERVERS] = { { 1, &Functions[0], 0 }, { 1, &Functions[1], 0 } };
+
+typedef struct
+{
+    RPC_SERVER_INTERFACE Servers[MAX_SERVERS];
+    RPC_CLIENT_INTERFACE Client;
+} TEST_INTERFACES;
+
+static const struct
+{
+    ULONG Count;
+    RPC_VERSION Servers[MAX_SERVERS];
+    RPC_VERSION Client;
+    DWORD Expected;
+} VersionTests[] =
+{
+    { 1, { { 1, 0 } }, { 1, 0 }, 1 },
+    { 1, { { 1, 1 } }, { 1, 0 }, 1 },
+    { 1, { { 1, 5 } }, { 1, 2 }, 1 },
+    { 1, { { 1, 0 } }, { 1, 1 }, REFUSED },
+    { 1, { { 2, 0 } }, { 1, 0 }, REFUSED },
+    { 1, { { 1, 0 } }, { 2, 0 }, REFUSED },
+    { 2, { { 1, 1 }, { 1, 3 } }, { 1, 0 }, 1 },
+    { 2, { { 1, 1 }, { 1, 3 } }, { 1, 2 }, 2 },
+    { 2, { { 1, 1 }, { 1, 3 } }, { 1, 3 }, 2 },
+    { 2, { { 1, 1 }, { 1, 3 } }, { 1, 4 }, REFUSED },
+    { 2, { { 1, 3 }, { 1, 1 } }, { 1, 0 }, 1 },
+    { 2, { { 1, 3 }, { 1, 1 } }, { 1, 1 }, 1 },
+    { 2, { { 2, 0 }, { 1, 1 } }, { 1, 0 }, 2 },
+};
+
+static TEST_INTERFACES *CreateInterfaces(void)
+{
+    static const RPC_SERVER_INTERFACE Server = { sizeof(Server), TEST_INTERFACE_ID, NDR_SYNTAX };
+    static const RPC_CLIENT_INTERFACE Client = { sizeof(Client), TEST_INTERFACE_ID, NDR_SYNTAX };
+    static ULONG Number;
+    TEST_INTERFACES *Interfaces = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, sizeof(*Interfaces));
+    ULONG i;
+
+    ok(Interfaces != NULL, "No memory for the interfaces\n");
+    if (!Interfaces)
+        return NULL;
+    Number++;
+    for (i = 0; i < MAX_SERVERS; i++)
+    {
+        Interfaces->Servers[i] = Server;
+        Interfaces->Servers[i].InterfaceId.SyntaxGUID.Data1 += Number;
+        Interfaces->Servers[i].DispatchTable = &DispatchTables[i];
+    }
+    Interfaces->Client = Client;
+    Interfaces->Client.InterfaceId.SyntaxGUID.Data1 += Number;
+    return Interfaces;
+}
+
+static BOOL Register(RPC_SERVER_INTERFACE *Server, USHORT Minor, UUID *Type)
+{
+    RPC_STATUS Status;
+
+    Server->InterfaceId.SyntaxVersion.MinorVersion = Minor;
+    Status = RpcServerRegisterIfEx(Server, Type, NULL, RPC_IF_ALLOW_CALLBACKS_WITH_NO_AUTH,
+                                   RPC_C_LISTEN_MAX_CALLS_DEFAULT, NULL);
+    ok_long(Status, RPC_S_OK);
+    return Status == RPC_S_OK;
+}
+
+static void Unregister(RPC_SERVER_INTERFACE *Server, UUID *Type)
+{
+    ok_long(RpcServerUnregisterIf(Server, Type, TRUE), RPC_S_OK);
+}
+
+static RPC_BINDING_HANDLE Bind(PCWSTR Protseq, PCWSTR Endpoint)
+{
+    RPC_BINDING_HANDLE Binding = NULL;
+    RPC_WSTR StringBinding;
+    RPC_STATUS Status;
+
+    Status = RpcStringBindingComposeW(NULL, (RPC_WSTR)Protseq, NULL, (RPC_WSTR)Endpoint, NULL, &StringBinding);
+    ok_long(Status, RPC_S_OK);
+    if (Status != RPC_S_OK)
+        return NULL;
+    Status = RpcBindingFromStringBindingW(StringBinding, &Binding);
+    ok_long(Status, RPC_S_OK);
+    RpcStringFreeW(&StringBinding);
+    return Status == RPC_S_OK ? Binding : NULL;
+}
+
+static RPC_STATUS Call(RPC_BINDING_HANDLE Binding, RPC_CLIENT_INTERFACE *Client, DWORD *Server)
+{
+    RPC_MESSAGE Message = { 0 };
+    RPC_STATUS Status;
+
+    *Server = REFUSED;
+    Message.Handle = Binding;
+    Message.DataRepresentation = NDR_LOCAL_DATA_REPRESENTATION;
+    Message.RpcInterfaceInformation = Client;
+    Message.BufferLength = sizeof(DWORD);
+    Status = I_RpcGetBuffer(&Message);
+    if (Status != RPC_S_OK)
+        return Status;
+    *(DWORD *)Message.Buffer = 0;
+    Status = I_RpcSendReceive(&Message);
+    if (Status != RPC_S_OK)
+        return Status;
+    ok_long(Message.BufferLength, sizeof(DWORD));
+    if (Message.BufferLength == sizeof(DWORD))
+        *Server = *(DWORD *)Message.Buffer;
+    I_RpcFreeBuffer(&Message);
+    return RPC_S_OK;
+}
+
+static void TestVersions(PCWSTR Protseq, PCWSTR Endpoint)
+{
+    TEST_INTERFACES *Interfaces;
+    RPC_BINDING_HANDLE Binding;
+    ULONG i, Registered;
+    RPC_STATUS Status;
+    DWORD Server;
+
+    for (i = 0; i < ARRAYSIZE(VersionTests); i++)
+    {
+        winetest_push_context("%ls test %lu", Protseq, i);
+        Interfaces = CreateInterfaces();
+        if (!Interfaces)
+        {
+            winetest_pop_context();
+            continue;
+        }
+        for (Registered = 0; Registered < VersionTests[i].Count; Registered++)
+        {
+            RPC_SERVER_INTERFACE *Interface = &Interfaces->Servers[Registered];
+
+            Interface->InterfaceId.SyntaxVersion = VersionTests[i].Servers[Registered];
+            if (!Register(Interface, VersionTests[i].Servers[Registered].MinorVersion, NULL))
+                break;
+        }
+        Interfaces->Client.InterfaceId.SyntaxVersion = VersionTests[i].Client;
+        if (Registered == VersionTests[i].Count && (Binding = Bind(Protseq, Endpoint)))
+        {
+            Status = Call(Binding, &Interfaces->Client, &Server);
+            ok_long(Status, VersionTests[i].Expected == REFUSED ? RPC_S_UNKNOWN_IF : RPC_S_OK);
+            ok_long(Server, VersionTests[i].Expected);
+            ok_long(RpcBindingFree(&Binding), RPC_S_OK);
+        }
+        while (Registered)
+            Unregister(&Interfaces->Servers[--Registered], NULL);
+        winetest_pop_context();
+    }
+}
+
+static void TestUnregister(PCWSTR Protseq, PCWSTR Endpoint, USHORT KeptMinor)
+{
+    TEST_INTERFACES *Interfaces = CreateInterfaces();
+    RPC_SERVER_INTERFACE Other;
+    RPC_BINDING_HANDLE Binding;
+    RPC_STATUS Status;
+    DWORD Server;
+
+    if (!Interfaces || !Register(&Interfaces->Servers[0], 1, NULL))
+        return;
+    if (!Register(&Interfaces->Servers[1], KeptMinor, NULL))
+    {
+        Unregister(&Interfaces->Servers[0], NULL);
+        return;
+    }
+
+    Other = Interfaces->Servers[0];
+    Other.InterfaceId.SyntaxVersion.MinorVersion = 2;
+    ok_long(RpcServerUnregisterIf(&Other, NULL, TRUE), RPC_S_UNKNOWN_IF);
+
+    Binding = Bind(Protseq, Endpoint);
+    if (Binding)
+    {
+        Status = Call(Binding, &Interfaces->Client, &Server);
+        ok_long(Status, RPC_S_OK);
+        ok_long(Server, 1);
+    }
+    Unregister(&Interfaces->Servers[0], NULL);
+    if (Binding)
+    {
+        Status = Call(Binding, &Interfaces->Client, &Server);
+        ok_long(Status, RPC_S_UNKNOWN_IF);
+        ok_long(Server, REFUSED);
+        ok_long(RpcBindingFree(&Binding), RPC_S_OK);
+    }
+    Unregister(&Interfaces->Servers[1], NULL);
+}
+
+static void TestRegisterAgain(PCWSTR Protseq, PCWSTR Endpoint, BOOL UnregisterBoth, BOOL FirstTyped)
+{
+    static UUID Type = { 0xb5d1e27a, 0x0f46, 0x4c93, { 0x9a, 0x3b, 0xc8, 0x15, 0x6d, 0x70, 0x2e, 0xf4 } };
+    UUID *FirstType = FirstTyped ? &Type : NULL;
+    TEST_INTERFACES *Interfaces = CreateInterfaces();
+    BOOL Registered[MAX_SERVERS];
+    RPC_BINDING_HANDLE Binding;
+    RPC_STATUS Status;
+    USHORT Minor;
+    DWORD Server;
+
+    if (!Interfaces)
+        return;
+    Registered[0] = Register(&Interfaces->Servers[0], 1, FirstType);
+    Registered[1] = Register(&Interfaces->Servers[1], 3, NULL);
+    if (Registered[0] && Registered[1])
+    {
+        Unregister(&Interfaces->Servers[0], FirstType);
+        if (UnregisterBoth)
+        {
+            Unregister(&Interfaces->Servers[1], NULL);
+            Registered[1] = Register(&Interfaces->Servers[1], 3, NULL);
+        }
+        Registered[0] = Register(&Interfaces->Servers[0], 1, NULL);
+        FirstType = NULL;
+        for (Minor = 0; Minor <= 3; Minor++)
+        {
+            winetest_push_context("%ls both %d typed %d client 1.%u", Protseq, UnregisterBoth, FirstTyped, Minor);
+            Interfaces->Client.InterfaceId.SyntaxVersion.MinorVersion = Minor;
+            Binding = Bind(Protseq, Endpoint);
+            if (Binding)
+            {
+                Status = Call(Binding, &Interfaces->Client, &Server);
+                ok_long(Status, RPC_S_OK);
+                ok_long(Server, Minor <= 1 ? 1 : 2);
+                ok_long(RpcBindingFree(&Binding), RPC_S_OK);
+            }
+            winetest_pop_context();
+        }
+    }
+    if (Registered[1])
+        Unregister(&Interfaces->Servers[1], NULL);
+    if (Registered[0])
+        Unregister(&Interfaces->Servers[0], FirstType);
+}
+
+static void TestManagerType(PCWSTR Protseq, PCWSTR Endpoint, BOOL FirstTyped, USHORT SecondMinor)
+{
+    static UUID Object = { 0x21a7c3f0, 0x58d4, 0x4b0e, { 0x8c, 0x11, 0x3e, 0x90, 0x6b, 0x52, 0xd7, 0x04 } };
+    static UUID Type = { 0x6e02f9b5, 0x1c3a, 0x47d8, { 0xa5, 0x6f, 0x70, 0x2d, 0x84, 0xe1, 0x39, 0xcb } };
+    UUID *FirstType = FirstTyped ? &Type : NULL, *SecondType = FirstTyped ? NULL : &Type;
+    TEST_INTERFACES *Interfaces = CreateInterfaces();
+    RPC_BINDING_HANDLE Binding;
+    RPC_STATUS Status;
+    BOOL UseObject;
+    DWORD Server;
+
+    if (!Interfaces)
+        return;
+    Status = RpcObjectSetType(&Object, &Type);
+    ok_long(Status, RPC_S_OK);
+    if (Status != RPC_S_OK)
+        return;
+    if (Register(&Interfaces->Servers[0], 1, FirstType))
+    {
+        if (Register(&Interfaces->Servers[1], SecondMinor, SecondType))
+        {
+            for (UseObject = FALSE; UseObject <= TRUE; UseObject++)
+            {
+                winetest_push_context("%ls first typed %d second 1.%u object %d", Protseq, FirstTyped, SecondMinor, UseObject);
+                Binding = Bind(Protseq, Endpoint);
+                Status = Binding && UseObject ? RpcBindingSetObject(Binding, &Object) : RPC_S_OK;
+                ok_long(Status, RPC_S_OK);
+                if (Binding && Status == RPC_S_OK)
+                {
+                    Status = Call(Binding, &Interfaces->Client, &Server);
+                    if (UseObject == FirstTyped)
+                        ok_long(Status, RPC_S_OK);
+                    else
+                        ok(Status == RPC_S_UNSUPPORTED_TYPE || Status == RPC_S_UNKNOWN_IF,
+                           "The call returned %ld\n", Status);
+                    ok_long(Server, UseObject == FirstTyped ? 1 : REFUSED);
+                }
+                if (Binding)
+                    ok_long(RpcBindingFree(&Binding), RPC_S_OK);
+                winetest_pop_context();
+            }
+            Unregister(&Interfaces->Servers[1], SecondType);
+        }
+        Unregister(&Interfaces->Servers[0], FirstType);
+    }
+    ok_long(RpcObjectSetType(&Object, NULL), RPC_S_OK);
+}
+
+static void TestTransferSyntax(PCWSTR Protseq, PCWSTR Endpoint, USHORT ServerMinor, USHORT ClientMinor, BOOL Accepted)
+{
+    TEST_INTERFACES *Interfaces = CreateInterfaces();
+    RPC_BINDING_HANDLE Binding;
+    RPC_STATUS Status;
+    DWORD Server;
+
+    if (!Interfaces)
+        return;
+    Interfaces->Servers[0].TransferSyntax.SyntaxVersion.MinorVersion = ServerMinor;
+    Interfaces->Client.TransferSyntax.SyntaxVersion.MinorVersion = ClientMinor;
+    if (!Register(&Interfaces->Servers[0], 0, NULL))
+        return;
+    Binding = Bind(Protseq, Endpoint);
+    if (Binding)
+    {
+        Status = Call(Binding, &Interfaces->Client, &Server);
+        if (Accepted)
+            ok_long(Status, RPC_S_OK);
+        else
+            ok(Status == RPC_S_UNSUPPORTED_TRANS_SYN || Status == RPC_S_SERVER_UNAVAILABLE,
+               "%ls transfer syntax 2.%u for 2.%u: %ld\n", Protseq, ServerMinor, ClientMinor, Status);
+        ok_long(Server, Accepted ? 1 : REFUSED);
+        ok_long(RpcBindingFree(&Binding), RPC_S_OK);
+    }
+    Unregister(&Interfaces->Servers[0], NULL);
+}
+
+static void TestOtherTransferSyntax(PCWSTR Protseq, PCWSTR Endpoint)
+{
+    TEST_INTERFACES *Interfaces = CreateInterfaces();
+    RPC_BINDING_HANDLE Binding;
+    RPC_STATUS Status;
+    DWORD Server;
+
+    if (!Interfaces)
+        return;
+    Interfaces->Servers[0].TransferSyntax.SyntaxVersion.MajorVersion++;
+    if (!Register(&Interfaces->Servers[0], 1, NULL))
+        return;
+    if (Register(&Interfaces->Servers[1], 3, NULL))
+    {
+        Binding = Bind(Protseq, Endpoint);
+        if (Binding)
+        {
+            Status = Call(Binding, &Interfaces->Client, &Server);
+            ok_long(Status, RPC_S_OK);
+            ok_long(Server, 2);
+            ok_long(RpcBindingFree(&Binding), RPC_S_OK);
+        }
+        Unregister(&Interfaces->Servers[1], NULL);
+    }
+    Unregister(&Interfaces->Servers[0], NULL);
+}
+
+static void TestGroup(PCWSTR EndpointName)
+{
+    TEST_INTERFACES *Interfaces = CreateInterfaces();
+    RPC_INTERFACE_TEMPLATEW Interface = { 0 };
+    RPC_ENDPOINT_TEMPLATEW Endpoint = { 0 };
+    RPC_INTERFACE_GROUP Group = NULL;
+    RPC_BINDING_HANDLE Binding;
+    RPC_STATUS Status;
+    DWORD Server;
+
+    if (!Interfaces)
+        return;
+    Interfaces->Servers[0].InterfaceId.SyntaxVersion.MinorVersion = 1;
+    Interface.IfSpec = &Interfaces->Servers[0];
+    Interface.MaxCalls = RPC_C_LISTEN_MAX_CALLS_DEFAULT;
+    Interface.MaxRpcSize = (unsigned int)-1;
+    Interface.Flags = RPC_IF_ALLOW_CALLBACKS_WITH_NO_AUTH;
+    Endpoint.ProtSeq = (RPC_WSTR)L"ncalrpc";
+    Endpoint.Endpoint = (RPC_WSTR)EndpointName;
+    Endpoint.Backlog = RPC_C_PROTSEQ_MAX_REQS_DEFAULT;
+    Status = RpcServerInterfaceGroupCreateW(&Interface, 1, &Endpoint, 1, INFINITE, NULL, NULL, &Group);
+    ok_long(Status, RPC_S_OK);
+    if (Status != RPC_S_OK)
+        return;
+    Status = RpcServerInterfaceGroupActivate(Group);
+    ok_long(Status, RPC_S_OK);
+    if (Status == RPC_S_OK && (Binding = Bind(L"ncalrpc", EndpointName)))
+    {
+        Status = Call(Binding, &Interfaces->Client, &Server);
+        ok_long(Status, RPC_S_OK);
+        ok_long(Server, 1);
+        ok_long(RpcServerInterfaceGroupDeactivate(Group, FALSE), RPC_S_SERVER_TOO_BUSY);
+        ok_long(RpcBindingFree(&Binding), RPC_S_OK);
+    }
+    ok_long(RpcServerInterfaceGroupClose(Group), RPC_S_OK);
+}
+
+START_TEST(InterfaceVersion)
+{
+    static const PCWSTR Protseqs[] = { L"ncalrpc", L"ncacn_np" };
+    WCHAR Endpoints[ARRAYSIZE(Protseqs)][64], GroupEndpoint[64];
+    BOOL Opened[ARRAYSIZE(Protseqs)];
+    RPC_STATUS Status;
+    ULONG i;
+
+    swprintf(GroupEndpoint, ARRAYSIZE(GroupEndpoint), L"LiberNTVersionGroup%lu", GetCurrentProcessId());
+    swprintf(Endpoints[0], ARRAYSIZE(Endpoints[0]), L"LiberNTInterfaceVersion%lu", GetCurrentProcessId());
+    swprintf(Endpoints[1], ARRAYSIZE(Endpoints[1]), L"\\pipe\\LiberNTInterfaceVersion%lu", GetCurrentProcessId());
+
+    TestGroup(GroupEndpoint);
+
+    for (i = 0; i < ARRAYSIZE(Protseqs); i++)
+    {
+        Status = RpcServerUseProtseqEpW((RPC_WSTR)Protseqs[i], RPC_C_PROTSEQ_MAX_REQS_DEFAULT,
+                                        (RPC_WSTR)Endpoints[i], NULL);
+        ok_long(Status, RPC_S_OK);
+        Opened[i] = Status == RPC_S_OK;
+    }
+    Status = RpcServerListen(1, RPC_C_LISTEN_MAX_CALLS_DEFAULT, TRUE);
+    ok_long(Status, RPC_S_OK);
+    if (Status != RPC_S_OK)
+        return;
+    for (i = 0; i < ARRAYSIZE(Protseqs); i++)
+    {
+        PCWSTR Protseq = Protseqs[i], Endpoint = Endpoints[i];
+
+        if (!Opened[i])
+            continue;
+        TestVersions(Protseq, Endpoint);
+        TestUnregister(Protseq, Endpoint, 3);
+        TestUnregister(Protseq, Endpoint, 0);
+        TestRegisterAgain(Protseq, Endpoint, FALSE, FALSE);
+        TestRegisterAgain(Protseq, Endpoint, TRUE, FALSE);
+        TestRegisterAgain(Protseq, Endpoint, FALSE, TRUE);
+        TestManagerType(Protseq, Endpoint, TRUE, 3);
+        TestManagerType(Protseq, Endpoint, TRUE, 0);
+        TestManagerType(Protseq, Endpoint, FALSE, 0);
+        TestTransferSyntax(Protseq, Endpoint, 0, 0, TRUE);
+        TestTransferSyntax(Protseq, Endpoint, 1, 0, TRUE);
+        TestTransferSyntax(Protseq, Endpoint, 0, 1, FALSE);
+        TestOtherTransferSyntax(Protseq, Endpoint);
+    }
+    ok_long(RpcMgmtStopServerListening(NULL), RPC_S_OK);
+    ok_long(RpcMgmtWaitServerListen(), RPC_S_OK);
 }
