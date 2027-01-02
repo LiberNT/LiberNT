@@ -1,0 +1,5 @@
+add_library(pathleg_drv MODULE pathleg.c)
+set_module_type(pathleg_drv kernelmodedriver)
+target_link_libraries(pathleg_drv ${PSEH_LIB})
+add_importlibs(pathleg_drv fltmgr ntoskrnl hal)
+add_rostests_file(TARGET pathleg_drv)

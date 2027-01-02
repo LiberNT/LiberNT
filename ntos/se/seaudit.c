@@ -439,7 +439,14 @@ SeLocateProcessImageName(
     if (Settled == NULL)
     {
         FileObject = Process->ImageFilePointer;
-        if (FileObject == NULL) return STATUS_UNSUCCESSFUL;
+        if (FileObject == NULL)
+        {
+            Copy = ExAllocatePoolZero(PagedPool, sizeof(*Copy), TAG_SEPA);
+            if (Copy == NULL) return STATUS_INSUFFICIENT_RESOURCES;
+
+            *pImageFileName = &Copy->Name;
+            return STATUS_SUCCESS;
+        }
 
         return SeInitializeProcessAuditName(FileObject,
                                             FALSE,
