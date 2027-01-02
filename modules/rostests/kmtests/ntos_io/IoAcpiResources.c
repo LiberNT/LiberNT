@@ -659,9 +659,9 @@ CheckChild(ULONGLONG Base)
             NTSTATUS Result = IoGetDeviceProperty(Device, DevicePropertyBootConfiguration, sizeof(Buffer), Buffer, &Length);
 
             Found = TRUE;
-            ok(Result == STATUS_SUCCESS && Length == FIELD_OFFSET(CM_RESOURCE_LIST, List[0].PartialResourceList.PartialDescriptors[3]),
+            ok(Result == STATUS_SUCCESS && Length == FIELD_OFFSET(CM_RESOURCE_LIST, List[0].PartialResourceList.PartialDescriptors) + 3 * sizeof(CM_PARTIAL_RESOURCE_DESCRIPTOR),
                "pci-testdev boot %lx, %lu bytes\n", Result, Length);
-            if (Result == STATUS_SUCCESS && Length == FIELD_OFFSET(CM_RESOURCE_LIST, List[0].PartialResourceList.PartialDescriptors[3]))
+            if (Result == STATUS_SUCCESS && Length == FIELD_OFFSET(CM_RESOURCE_LIST, List[0].PartialResourceList.PartialDescriptors) + 3 * sizeof(CM_PARTIAL_RESOURCE_DESCRIPTOR))
             {
                 ok(Boot->Count == 1 && Boot->List->InterfaceType == PCIBus && !Boot->List->BusNumber &&
                    Boot->List->PartialResourceList.Count == 3, "pci-testdev header\n");
@@ -832,7 +832,7 @@ CheckSecondary(PDEVICE_OBJECT Device, PCM_RESOURCE_LIST Raw, ULONG Length)
     }
     ok(!Problem && Size == Starts[0].Size && RtlCompareMemory(Bytes, Starts[0].Bytes, Size) == Size,
        "LR20 automatic start, problem %lu setter %lu\n", Problem, Size);
-    ok(Length == FIELD_OFFSET(CM_RESOURCE_LIST, List[0].PartialResourceList.PartialDescriptors[2]) &&
+    ok(Length == FIELD_OFFSET(CM_RESOURCE_LIST, List[0].PartialResourceList.PartialDescriptors) + 2 * sizeof(CM_PARTIAL_RESOURCE_DESCRIPTOR) &&
        Raw->Count == 1 && Raw->List->PartialResourceList.Count == 2 &&
        BootMatches(Raw->List->PartialResourceList.PartialDescriptors, &Devices[RTL_NUMBER_OF(Devices) - 1].Items[0]) &&
        BootMatches(&Raw->List->PartialResourceList.PartialDescriptors[1], &Devices[RTL_NUMBER_OF(Devices) - 1].Items[1]),
@@ -878,7 +878,7 @@ CheckController(PDEVICE_OBJECT Device, ULONG Index)
     const EXPECTED *Items = Controllers[Index].Items;
     BOOLEAN Present = Controllers[Index].Present;
     ULONG Length, Problem = DeviceProblem(Device);
-    ULONG Size = FIELD_OFFSET(CM_RESOURCE_LIST, List[0].PartialResourceList.PartialDescriptors[2]);
+    ULONG Size = FIELD_OFFSET(CM_RESOURCE_LIST, List[0].PartialResourceList.PartialDescriptors) + 2 * sizeof(CM_PARTIAL_RESOURCE_DESCRIPTOR);
     NTSTATUS Status, Expected = Present ? STATUS_SUCCESS : STATUS_OBJECT_NAME_NOT_FOUND;
 
     ok(Problem == (Present ? CM_PROB_WAITING_ON_DEPENDENCY : CM_PROB_FAILED_INSTALL), "%ls problem %lu\n", Id, Problem);
@@ -908,7 +908,7 @@ CheckController(PDEVICE_OBJECT Device, ULONG Index)
     ok(Status == Expected && !!Requests == Present, "%ls query requests %lx\n", Id, Status);
     if (Requests)
     {
-        ok(Requests->ListSize == FIELD_OFFSET(IO_RESOURCE_REQUIREMENTS_LIST, List[0].Descriptors[2]) &&
+        ok(Requests->ListSize == FIELD_OFFSET(IO_RESOURCE_REQUIREMENTS_LIST, List[0].Descriptors) + 2 * sizeof(IO_RESOURCE_DESCRIPTOR) &&
            Requests->AlternativeLists == 1 && Requests->List->Count == 2 &&
            RequestMatches(Requests->List->Descriptors, Items) && RequestMatches(&Requests->List->Descriptors[1], Items + 1),
            "%ls request entries\n", Id);
