@@ -16,6 +16,7 @@ EXTERN NtContinue:PROC
 EXTERN LdrpInit:PROC
 EXTERN ZwCallbackReturn:PROC
 EXTERN RtlRaiseStatus:PROC
+EXTERN KiUserCallbackDispatcherHandler:PROC
 
 .data
 
@@ -116,7 +117,13 @@ PUBLIC KiRaiseUserExceptionDispatcher
 .ENDP
 
 PUBLIC KiUserCallbackDispatcher
+#ifdef _USE_ML
+__current_function_name EQU KiUserCallbackDispatcher
+KiUserCallbackDispatcher PROC FRAME:KiUserCallbackDispatcherHandler
+#else
 .PROC KiUserCallbackDispatcher
+    .seh_handler KiUserCallbackDispatcherHandler, @except
+#endif
 
     /* The stack is set up with a UCALLOUT_FRAME */
     /* The frame ends with a MACHINE_FRAME. */

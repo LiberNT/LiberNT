@@ -2,6 +2,7 @@
 #define STANDALONE
 #include <apitest.h>
 
+extern void func_GrowFunctionTable(void);
 extern void func_LdrSystemDllRelocation(void);
 extern void func_LdrTlsVector(void);
 extern void func_InformationClassWin11(void);
@@ -54,6 +55,7 @@ extern void func_FileStatInformation(void);
 extern void func_arm64_chpe(void);
 extern void func_arm64ec_stack_probe(void);
 extern void func_wow64_startup(void);
+extern void func_Wow64Transition(void);
 extern void func_wow64_native_process(void);
 extern void func_KnownDlls(void);
 extern void func_FilterManagerErrors(void);
@@ -180,6 +182,7 @@ extern void func_NtOpenKey(void);
 extern void func_NtOpenKeyEx(void);
 extern void func_NtOpenProcessToken(void);
 extern void func_NtOpenThreadToken(void);
+extern void func_NtOpenTransactionManager(void);
 extern void func_NtPowerInformation(void);
 extern void func_NtProtectVirtualMemory(void);
 extern void func_NtOpenMaximumAllowed(void);
@@ -198,6 +201,7 @@ extern void func_QueryInformationBufferProtect(void);
 extern void func_NtQueryInformationToken(void);
 extern void func_NtQueryKey(void);
 extern void func_ObjectTypeIndex(void);
+extern void func_Win32kObjectTypes(void);
 extern void func_ObjectHandleTotal(void);
 extern void func_MemoryImageInformation(void);
 extern void func_PartialImageMap(void);
@@ -303,7 +307,11 @@ extern void func_RtlGetFullPathName_UstrEx(void);
 extern void func_RtlGetLengthWithoutLastFullDosOrNtPathElement(void);
 extern void func_RtlGetLengthWithoutTrailingPathSeperators(void);
 extern void func_RtlGetLongestNtPathLength(void);
+extern void func_RtlGetActiveConsoleId(void);
 extern void func_RtlGetNtProductType(void);
+extern void func_RtlGetPersistedStateLocation(void);
+extern void func_RtlStrongEnumerationHashTable(void);
+extern void func_SecureCrt(void);
 extern void func_RtlGetVersion(void);
 extern void func_RtlTimeToElapsedTimeFields(void);
 extern void func_RtlTimeFieldsToTime(void);
@@ -366,6 +374,7 @@ extern void func_RtlpEnsureBufferSize(void);
 extern void func_RtlEnvironmentBlock(void);
 extern void func_RtlQueryEnvironmentVariable(void);
 extern void func_RtlQueryEnvironmentVariable_U(void);
+extern void func_RtlQueryPackageClaims(void);
 extern void func_RtlQueryRegistryValues(void);
 extern void func_RtlQueryTimeZoneInformation(void);
 extern void func_RtlSecondsSince1980ToTime(void);
@@ -483,6 +492,7 @@ extern void func_RtlRegistryKeys(void);
 extern void func_RtlUserHeapBoundary(void);
 const struct test winetest_testlist[] =
 {
+    { "GrowFunctionTable", func_GrowFunctionTable },
     { "LdrSystemDllRelocation", func_LdrSystemDllRelocation },
     { "LdrTlsVector", func_LdrTlsVector },
     { "InformationClassWin11", func_InformationClassWin11 },
@@ -660,6 +670,7 @@ const struct test winetest_testlist[] =
     { "NtOpenKey",                      func_NtOpenKey },
     { "NtOpenProcessToken",             func_NtOpenProcessToken },
     { "NtOpenThreadToken",              func_NtOpenThreadToken },
+    { "NtOpenTransactionManager",       func_NtOpenTransactionManager },
     { "NtPowerInformation",             func_NtPowerInformation },
     { "NtProtectVirtualMemory",         func_NtProtectVirtualMemory },
     { "NtOpenMaximumAllowed",           func_NtOpenMaximumAllowed },
@@ -678,6 +689,7 @@ const struct test winetest_testlist[] =
     { "NtQueryInformationToken",        func_NtQueryInformationToken },
     { "NtQueryKey",                     func_NtQueryKey },
     { "ObjectTypeIndex",                func_ObjectTypeIndex },
+    { "Win32kObjectTypes",              func_Win32kObjectTypes },
     { "ObjectHandleTotal",              func_ObjectHandleTotal },
     { "NtQueryObject",                  func_NtQueryObject },
     { "NtQueryObjectName",              func_NtQueryObjectName },
@@ -759,6 +771,7 @@ const struct test winetest_testlist[] =
     { "RtlCurrentTransaction",          func_RtlCurrentTransaction },
     { "RtlDebugInformation",            func_RtlDebugInformation },
     { "wow64_startup",                  func_wow64_startup },
+    { "Wow64Transition",                func_Wow64Transition },
     { "wow64_native_process",           func_wow64_native_process },
     { "RtlDeleteAce",                   func_RtlDeleteAce },
     { "RtlDetermineDosPathNameType",    func_RtlDetermineDosPathNameType },
@@ -784,7 +797,11 @@ const struct test winetest_testlist[] =
     { "RtlGetLengthWithoutLastFullDosOrNtPathElement", func_RtlGetLengthWithoutLastFullDosOrNtPathElement },
     { "RtlGetLengthWithoutTrailingPathSeperators", func_RtlGetLengthWithoutTrailingPathSeperators },
     { "RtlGetLongestNtPathLength",      func_RtlGetLongestNtPathLength },
+    { "RtlGetActiveConsoleId",          func_RtlGetActiveConsoleId },
     { "RtlGetNtProductType",            func_RtlGetNtProductType },
+    { "RtlGetPersistedStateLocation",   func_RtlGetPersistedStateLocation },
+    { "RtlStrongEnumerationHashTable",  func_RtlStrongEnumerationHashTable },
+    { "SecureCrt",                      func_SecureCrt },
     { "RtlGetVersion",                  func_RtlGetVersion },
     { "RtlTimeToElapsedTimeFields", func_RtlTimeToElapsedTimeFields },
     { "RtlTimeFieldsToTime", func_RtlTimeFieldsToTime },
@@ -847,6 +864,7 @@ const struct test winetest_testlist[] =
     { "RtlEnvironmentBlock",          func_RtlEnvironmentBlock },
     { "RtlQueryEnvironmentVariable",    func_RtlQueryEnvironmentVariable },
     { "RtlQueryEnvironmentVariable_U",  func_RtlQueryEnvironmentVariable_U },
+    { "RtlQueryPackageClaims",          func_RtlQueryPackageClaims },
     { "RtlQueryRegistryValues",         func_RtlQueryRegistryValues },
     { "RtlQueryTimeZoneInformation",    func_RtlQueryTimeZoneInformation },
     { "RtlSecondsSince1980ToTime", func_RtlSecondsSince1980ToTime },

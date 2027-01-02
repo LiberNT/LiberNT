@@ -222,13 +222,10 @@ static void CheckFinger(const POINTER_TOUCH_INFO *Touch, HWND Window, UINT32 Fra
     ok(Information->PerformanceCount != 0, "no performance count\n");
     ok_int(Information->ButtonChangeType, POINTER_CHANGE_FIRSTBUTTON_DOWN);
     ok(PtInRect(&Touch->rcContact, FingerAt[Finger]), "contact %s\n", wine_dbgstr_rect(&Touch->rcContact));
-    todo_if(is_reactos())
-    {
-        ok_int(Touch->touchMask, Expected.touchMask);
-        ok(EqualRect(&Touch->rcContact, &Expected.rcContact), "contact %s\n", wine_dbgstr_rect(&Touch->rcContact));
-        ok_int(Touch->orientation, Expected.orientation);
-        ok_int(Touch->pressure, Expected.pressure);
-    }
+    ok_int(Touch->touchMask, Expected.touchMask);
+    ok(EqualRect(&Touch->rcContact, &Expected.rcContact), "contact %s\n", wine_dbgstr_rect(&Touch->rcContact));
+    ok_int(Touch->orientation, Expected.orientation);
+    ok_int(Touch->pressure, Expected.pressure);
     winetest_pop_context();
 }
 

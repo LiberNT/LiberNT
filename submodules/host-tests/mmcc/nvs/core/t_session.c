@@ -16,6 +16,8 @@ extern SIZE_T MmSessionSize;
 PMI_SYSTEM MiSessionTestSystem;
 SESSION_TEST_UNLOAD MiSessionTestUnload;
 _Thread_local PEPROCESS MiSessionTestCurrent;
+volatile LONG MiSessionTestLockCount;
+VOID (*MiSessionTestLeaveHook)(VOID);
 volatile LONG MiSessionTestAllocations;
 volatile LONG MiSessionTestFailAllocate;
 LCID PsDefaultThreadLocaleId = 0x409, PsDefaultSystemLocaleId = 0x409;
@@ -48,6 +50,8 @@ SessionLifecycle(void)
     SessionProcessInitialize(&Outsider, &Native[2]);
     MiSessionTestCurrent = &Leader;
     CHECK(MmSessionCreate(&Id) == STATUS_SUCCESS);
+    CHECK(MmGetSessionIdEx(&Leader) == Id);
+    CHECK(MmGetSessionId(&Leader) == Id);
     Status = MmSessionDelete(Id + 1);
     CHECK(Status == STATUS_INVALID_PARAMETER);
     if (Status != STATUS_INVALID_PARAMETER)
@@ -73,6 +77,7 @@ SessionLifecycle(void)
     MiSessionTestCurrent = &Leader;
     CHECK(MmSessionDelete(Id) == STATUS_SUCCESS);
     CHECK(Leader.Session == NULL && !(Leader.Flags & PSF_PROCESS_IN_SESSION_BIT));
+    CHECK(MmGetSessionIdEx(&Leader) == (ULONG)-1);
     CHECK(Child.Session == Session && MmGetSessionId(&Child) == Id);
     CHECK(MmSessionDelete(Id) == STATUS_UNABLE_TO_FREE_VM);
     CHECK(MmSessionCreate(&NextId) == STATUS_SUCCESS && NextId != Id);
@@ -233,7 +238,7 @@ SessionSetKeepsProcess(void)
     CHECK(MmSessionDelete(Id0) == STATUS_SUCCESS);
     CHECK(MmGetNewProcessSessionId() == 0);
     CHECK(MmSessionCreate(&Id1) == STATUS_SUCCESS && Id1 != Id0);
-    CHECK(MmGetSessionId(&Leader) == 0 && MmGetNewProcessSessionId() == Id1);
+    CHECK(MmGetSessionId(&Leader) == Id1 && MmGetNewProcessSessionId() == Id1);
     MiSessionAddProcess(&Keeper1);
     CHECK(MmGetSessionId(&Keeper1) == Id1);
     MiSessionTestCurrent = &Keeper1;
@@ -743,6 +748,64 @@ SessionJoinWhileEnding(void)
     MiSessionTestCurrent = NULL;
 }
 
+/* The window manager asks for the session of its process on every call: the answer takes no lock */
+static struct _EPROCESS_HOST *SessionNumberMoving;
+static ULONG SessionNumberWhileMoving;
+
+static void
+SessionNumberHook(void)
+{
+    SessionNumberWhileMoving = MmGetSessionIdEx(SessionNumberMoving);
+}
+
+static void
+SessionNumberWithoutLock(void)
+{
+    struct _EPROCESS_HOST Leader, Member, Keeper, Outsider;
+    MI_PROCESS Native[4];
+    ULONG FirstId, SecondId;
+    LONG Locks;
+    BOOLEAN WithoutLock;
+
+    SessionProcessInitialize(&Leader, &Native[0]);
+    SessionProcessInitialize(&Member, &Native[1]);
+    SessionProcessInitialize(&Keeper, &Native[2]);
+    SessionProcessInitialize(&Outsider, &Native[3]);
+    MiSessionTestCurrent = &Leader;
+    CHECK(MmSessionCreate(&FirstId) == STATUS_SUCCESS);
+    CHECK(MiSessionAddProcess(&Member));
+
+    Locks = MI_ATOMIC_READ32(&MiSessionTestLockCount);
+    CHECK(MmGetSessionIdEx(&Leader) == FirstId && MmGetSessionId(&Leader) == FirstId);
+    CHECK(MmGetSessionIdEx(&Member) == FirstId && MmGetSessionId(&Member) == FirstId);
+    CHECK(MmGetSessionIdEx(&Outsider) == (ULONG)-1 && MmGetSessionId(&Outsider) == 0);
+    WithoutLock = MI_ATOMIC_READ32(&MiSessionTestLockCount) == Locks;
+    CHECK(WithoutLock);
+
+    CHECK(MmSessionDelete(FirstId) == STATUS_SUCCESS);
+    CHECK(MmGetSessionIdEx(&Leader) == (ULONG)-1 && MmGetSessionId(&Leader) == 0);
+    CHECK(MmSessionCreate(&SecondId) == STATUS_SUCCESS && SecondId != FirstId);
+    CHECK(MmGetSessionIdEx(&Leader) == SecondId);
+    CHECK(MiSessionAddProcess(&Keeper));
+
+    SessionNumberMoving = &Member;
+    SessionNumberWhileMoving = (ULONG)-1;
+    /* The hook runs under the lock of the sessions: a question that takes it would never return */
+    MiSessionTestLeaveHook = WithoutLock ? SessionNumberHook : NULL;
+    CHECK(MmMoveProcessToSession(&Member, SecondId) == STATUS_SUCCESS);
+    MiSessionTestLeaveHook = NULL;
+    CHECK(SessionNumberWhileMoving == FirstId);
+    CHECK(MmGetSessionIdEx(&Member) == SecondId);
+
+    MiSessionRemoveProcess(&Member);
+    CHECK(MmGetSessionIdEx(&Member) == (ULONG)-1 && MmGetSessionId(&Member) == 0);
+    MiSessionRemoveProcess(&Keeper);
+    MiSessionRemoveProcess(&Leader);
+    MiSessionRemoveProcess(&Outsider);
+    CHECK(MiSessionTestAllocations == 0);
+    MiSessionTestCurrent = NULL;
+}
+
 void
 TestSession(void)
 {
@@ -764,6 +827,7 @@ TestSession(void)
     SessionCreateOutOfFrames();
     SessionMoveLastProcess();
     SessionNext();
+    SessionNumberWithoutLock();
     SessionSpaceRelease(&World.System);
     MiSessionTestSystem = NULL;
     WorldDestroy(&World);

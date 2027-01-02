@@ -1369,6 +1369,8 @@ DWORD pe_get_file_indexinfo(void* image, DWORD size, SYMSRV_INDEX_INFOW* info)
     }
 #if defined(__LIBERNT__) && defined(DBGHELP_STATIC_LIB)
     return ERROR_BAD_EXE_FORMAT;
+#elif defined(__LIBERNT__)
+    return msc_get_file_indexinfo(image, size, dbg, dirsize / sizeof(*dbg), info);
 #else
     return msc_get_file_indexinfo(image, dbg, dirsize / sizeof(*dbg), info);
 #endif
@@ -1386,7 +1388,13 @@ BOOL pe_has_buildid_debug(struct image_file_map *fmap, GUID *guid)
 
         if (image)
         {
+#ifdef __LIBERNT__
+            MEMORY_BASIC_INFORMATION view;
+            DWORD size = VirtualQuery(image, &view, sizeof(view)) ? min(view.RegionSize, MAXDWORD) : 0;
+            DWORD retval = pe_get_file_indexinfo((void*)image, size, &info);
+#else
             DWORD retval = pe_get_file_indexinfo((void*)image, GetFileSize(fmap->u.pe.hMap, NULL), &info);
+#endif
             if ((retval == ERROR_SUCCESS || retval == ERROR_BAD_EXE_FORMAT) && info.age && !info.pdbfile[0])
             {
                 *guid = info.guid;

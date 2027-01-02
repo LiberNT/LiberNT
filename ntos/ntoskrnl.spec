@@ -342,6 +342,7 @@
 @ stdcall InbvGetGopFrameBufferInfo(ptr)
 @ stdcall InbvGetGopFrameBufferTransform(ptr)
 @ stdcall InbvGetGopPciLocation(ptr ptr ptr)
+@ stdcall InbvGiveUpScreenMemory(int64 int64)
 @ stdcall InbvHasValidGopFrameBuffer()
 @ stdcall InbvInstallDisplayStringFilter(ptr)
 @ stdcall InbvIsBootDriverInstalled()
@@ -1085,13 +1086,13 @@
 @ stdcall PsDereferenceImpersonationToken(ptr) PsDereferencePrimaryToken
 @ stdcall PsDereferencePrimaryToken(ptr)
 @ stdcall PsDisableImpersonation(ptr ptr)
-@ stdcall PsEstablishWin32Callouts(ptr)
+@ stdcall PsEstablishWin32Callouts(ptr ptr)
 @ stdcall PsGetContextThread(ptr ptr long)
 @ stdcall PsGetCurrentProcess() IoGetCurrentProcess
 @ stdcall PsGetCurrentProcessId()
 @ stdcall PsGetCurrentProcessSessionId()
 @ stdcall PsGetCurrentProcessWin32Process()
-@ stdcall -arch=win64 PsGetCurrentProcessWow64Process()
+@ stdcall PsGetCurrentProcessWow64Process()
 @ stdcall PsGetCurrentThread() KeGetCurrentThread
 @ stdcall PsGetCurrentThreadId()
 @ stdcall PsGetCurrentThreadPreviousMode()
@@ -1124,7 +1125,7 @@
 @ stdcall PsGetProcessWin32Process(ptr)
 @ stdcall PsGetProcessMitigationPolicyFlags(ptr long)
 @ stdcall PsGetProcessWin32WindowStation(ptr)
-@ stdcall -arch=win64 PsGetProcessWow64Process(ptr)
+@ stdcall PsGetProcessWow64Process(ptr)
 @ stdcall PsGetThreadFreezeCount(ptr)
 @ stdcall PsGetThreadHardErrorsAreDisabled(ptr)
 @ stdcall PsGetThreadId(ptr)
@@ -1852,9 +1853,9 @@
 @ stdcall -arch=win64 KeTestAlertThread()
 @ stdcall -arch=arm64 KiDispatchInterrupt()
 @ stdcall -arch=win64 MmCopyVirtualMemory()
-@ stdcall -arch=arm64 MmLoadSystemImage()
+@ stdcall -arch=win64 MmLoadSystemImage()
 @ stdcall MmMapViewInSystemSpaceEx(ptr ptr ptr ptr long)
-@ stdcall -arch=arm64 MmUnloadSystemImage()
+@ stdcall -arch=win64 MmUnloadSystemImage()
 @ stdcall -arch=win64 NtEnumerateSystemEnvironmentValuesEx()
 @ stdcall -arch=win64 NtReadFileScatter()
 @ stdcall NtSetInformationToken(ptr long ptr long)
@@ -1884,7 +1885,7 @@
 @ stdcall -arch=win64 RtlFormatMessage()
 @ stdcall -arch=win64 RtlGetControlSecurityDescriptor()
 @ stdcall -arch=win64 RtlGetNtProductType()
-@ stdcall -arch=win64 RtlImageNtHeaderEx()
+@ stdcall RtlImageNtHeaderEx(long ptr int64 ptr)
 @ stdcall -arch=win64 RtlLCIDToCultureName()
 @ stdcall -arch=win64 RtlLargeIntegerToChar()
 @ stdcall -arch=win64 RtlLocalTimeToSystemTime()
@@ -1974,7 +1975,7 @@
 @ extern -arch=win64 SeSystemDefaultSd
 # --- Data exports (ARM64 parity stubs and forwarded variables) ---
 @ extern CmKeyObjectType
-@ extern -arch=win64 ExActivationObjectType
+@ extern ExActivationObjectType
 @ extern ExCompositionObjectType
 @ extern -arch=win64 ExCoreMessagingObjectType
 @ extern -arch=win64 ExRawInputManagerObjectType
@@ -3700,3 +3701,8 @@
 @ stdcall -arch=arm,arm64 HalWheaHandleSei(ptr)
 @ stdcall -arch=arm,arm64 HalWheaUpdateCmciPolicy(ptr)
 @ stdcall LntReadFileAt(ptr ptr ptr ptr long ptr)
+
+@ stdcall LntAcpiDriverEntry(ptr ptr)
+@ stdcall LntPciDriverEntry(ptr ptr)
+@ cdecl LntAcpiDeRegisterOpRegionHandler(ptr ptr)
+@ cdecl LntAcpiRegisterOpRegionHandler(ptr long long ptr ptr long ptr)

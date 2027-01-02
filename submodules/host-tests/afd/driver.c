@@ -371,9 +371,11 @@ Cancelling(VOID)
     PTEST_SOCKET Socket = ConnectedSocket(0);
     static CHAR Big[0x40000];
     CALL First, Second;
+    ULONG Filled;
 
     /* Sends that wait, from the middle of the queue as well */
     Socket->HoldSends = TRUE;
+    Filled = FillWindow(Socket);
     Send(&First, Socket, Big, sizeof(Big), AFD_OVERLAPPED, 0);
     Send(&Second, Socket, Big, sizeof(Big), AFD_OVERLAPPED, 0);
     Cancel(&Second);
@@ -383,7 +385,7 @@ Cancelling(VOID)
     while (Socket->Send)
         FinishSend(Socket, STATUS_SUCCESS);
     HOST_CHECK(Done(&First) == STATUS_SUCCESS && Done(&Second) == STATUS_SUCCESS);
-    HOST_CHECK(Socket->SentLength == sizeof(Big) + 1 && Socket->Sent[sizeof(Big)] == 'z');
+    HOST_CHECK(Socket->SentLength == Filled + sizeof(Big) + 1 && Socket->Sent[Filled + sizeof(Big)] == 'z');
 
     /* The transport is faster than the one who cancels */
     Send(&First, Socket, "!", 1, AFD_OVERLAPPED, TDI_SEND_EXPEDITED);

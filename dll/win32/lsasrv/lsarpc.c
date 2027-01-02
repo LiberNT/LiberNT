@@ -1238,6 +1238,8 @@ LsarLookupNames(
     TranslatedSids->Sids = MIDL_user_allocate(TranslatedSids->Entries * sizeof(LSA_TRANSLATED_SID));
     if (TranslatedSids->Sids == NULL)
     {
+        for (i = 0; i < TranslatedSidsEx2.Entries; i++)
+            MIDL_user_free(TranslatedSidsEx2.Sids[i].Sid);
         MIDL_user_free(TranslatedSidsEx2.Sids);
         MIDL_user_free(*ReferencedDomains);
         *ReferencedDomains = NULL;
@@ -1248,11 +1250,13 @@ LsarLookupNames(
     {
         TranslatedSids->Sids[i].Use = LsapTranslateRelativeId(&TranslatedSidsEx2.Sids[i], &TranslatedSids->Sids[i].RelativeId);
         TranslatedSids->Sids[i].DomainIndex = TranslatedSidsEx2.Sids[i].DomainIndex;
+        if (TranslatedSidsEx2.Sids[i].Sid != NULL)
+            MIDL_user_free(TranslatedSidsEx2.Sids[i].Sid);
     }
 
     MIDL_user_free(TranslatedSidsEx2.Sids);
 
-    return STATUS_SUCCESS;
+    return Status;
 }
 
 
@@ -4198,6 +4202,8 @@ LsarLookupNames2(
     TranslatedSids->Sids = MIDL_user_allocate(TranslatedSids->Entries * sizeof(LSA_TRANSLATED_SID));
     if (TranslatedSids->Sids == NULL)
     {
+        for (i = 0; i < TranslatedSidsEx2.Entries; i++)
+            MIDL_user_free(TranslatedSidsEx2.Sids[i].Sid);
         MIDL_user_free(TranslatedSidsEx2.Sids);
         MIDL_user_free(*ReferencedDomains);
         *ReferencedDomains = NULL;
@@ -4209,11 +4215,13 @@ LsarLookupNames2(
         TranslatedSids->Sids[i].Use = LsapTranslateRelativeId(&TranslatedSidsEx2.Sids[i], &TranslatedSids->Sids[i].RelativeId);
         TranslatedSids->Sids[i].DomainIndex = TranslatedSidsEx2.Sids[i].DomainIndex;
         TranslatedSids->Sids[i].Flags = TranslatedSidsEx2.Sids[i].Flags;
+        if (TranslatedSidsEx2.Sids[i].Sid != NULL)
+            MIDL_user_free(TranslatedSidsEx2.Sids[i].Sid);
     }
 
     MIDL_user_free(TranslatedSidsEx2.Sids);
 
-    return STATUS_SUCCESS;
+    return Status;
 }
 
 

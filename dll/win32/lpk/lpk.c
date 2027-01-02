@@ -63,6 +63,18 @@ static void PSM_PrepareToDraw(LPCWSTR str, INT count, LPWSTR new_str, LPINT new_
     *new_count = len;
 }
 
+static BOOL LPK_HasControlCharacter(LPCWSTR str, int count)
+{
+    int i;
+
+    for (i = 0; i < count; i++)
+    {
+        if (str[i] < L' ')
+            return TRUE;
+    }
+    return FALSE;
+}
+
 static BOOL LPK_FontCanShape(HDC hdc, LPCWSTR str, int count)
 {
     SCRIPT_CACHE cache = NULL;
@@ -125,24 +137,30 @@ static HRESULT LPK_AnalyseWithFallback(HDC hdc, LPCWSTR str, int count, BOOL rtl
 static void LPK_MoveTextPoint(HDC hdc, int escapement, int along, int down, POINT *point)
 {
     int move_x = along, move_y = down;
+    BOOL flip_x = FALSE, flip_y = FALSE;
     SIZE window, viewport;
 
-    if (escapement % 3600)
-    {
-        double angle = escapement * 3.14159265358979323846 / 1800.0;
-
-        move_x = (int)floor(along * cos(angle) + down * sin(angle) + 0.5);
-        move_y = (int)floor(down * cos(angle) - along * sin(angle) + 0.5);
-    }
     /* the advanced mode turns and mirrors the letters together with the place of the text */
     if (GetGraphicsMode(hdc) != GM_ADVANCED && GetMapMode(hdc) != MM_TEXT &&
         GetWindowExtEx(hdc, &window) && GetViewportExtEx(hdc, &viewport))
     {
-        if ((window.cx < 0) != (viewport.cx < 0))
-            move_x = -move_x;
-        if ((window.cy < 0) != (viewport.cy < 0))
-            move_y = -move_y;
+        flip_x = (window.cx < 0) != (viewport.cx < 0);
+        flip_y = (window.cy < 0) != (viewport.cy < 0);
     }
+    if (escapement % 3600)
+    {
+        double angle = escapement * 3.14159265358979323846 / 1800.0;
+
+        /* the font turns the other way when one of the axes points the other way */
+        if (flip_x != flip_y)
+            angle = -angle;
+        move_x = (int)floor(along * cos(angle) + down * sin(angle) + 0.5);
+        move_y = (int)floor(down * cos(angle) - along * sin(angle) + 0.5);
+    }
+    if (flip_x)
+        move_x = -move_x;
+    if (flip_y)
+        move_y = -move_y;
     point->x += move_x;
     point->y += move_y;
 }
@@ -160,6 +178,9 @@ static BOOL LPK_DrawWithFallback(HDC hdc, int x, int y, UINT options, const RECT
     const SIZE *size;
     DWORD layout = GetLayout(hdc);
     HRGN region = NULL;
+    HFONT turned = NULL;
+    HGDIOBJ font = NULL;
+    int escapement;
 
     if ((options & ETO_PDY) ||
         !GetObjectW(GetCurrentObject(hdc, OBJ_FONT), sizeof(lf), &lf) || !GetTextMetricsW(hdc, &tm))
@@ -168,8 +189,24 @@ static BOOL LPK_DrawWithFallback(HDC hdc, int x, int y, UINT options, const RECT
     }
     if (rect && (options & ETO_CLIPPED) && !(region = CreateRectRgn(0, 0, 0, 0)))
         return FALSE;
+    escapement = lf.lfEscapement;
+    /* A mirrored DC turns the font the other way, and the text is drawn without the mirroring */
+    if ((layout & LAYOUT_RTL) && (lf.lfEscapement % 3600) && GetGraphicsMode(hdc) != GM_ADVANCED)
+    {
+        lf.lfEscapement = -lf.lfEscapement;
+        lf.lfOrientation = -lf.lfOrientation;
+        if ((turned = CreateFontIndirectW(&lf)))
+            font = SelectObject(hdc, turned);
+        else
+            lf.lfEscapement = escapement;
+    }
     if (LPK_AnalyseWithFallback(hdc, str, count, (options & ETO_RTLREADING) != 0, dx, &ssa) != S_OK)
     {
+        if (turned)
+        {
+            SelectObject(hdc, font);
+            DeleteObject(turned);
+        }
         if (region)
             DeleteObject(region);
         return FALSE;
@@ -236,10 +273,15 @@ static BOOL LPK_DrawWithFallback(HDC hdc, int x, int y, UINT options, const RECT
         DeleteObject(region);
     }
     ScriptStringFree(&ssa);
+    if (turned)
+    {
+        SelectObject(hdc, font);
+        DeleteObject(turned);
+    }
 
     if ((align & TA_UPDATECP) && (align & TA_CENTER) != TA_CENTER)
     {
-        LPK_MoveTextPoint(hdc, lf.lfEscapement, (align & TA_RIGHT) ? -width : width,
+        LPK_MoveTextPoint(hdc, escapement, (align & TA_RIGHT) ? -width : width,
                           0, &position);
         MoveToEx(hdc, position.x, position.y, NULL);
     }
@@ -464,7 +506,8 @@ LpkExtTextOut(
     if (bComplex && !(fuOptions & ETO_GLYPH_INDEX) && !LPK_IsSymbolFont(hdc))
     {
         /* A metafile has recorded the text already, with none of the steps to draw it */
-        if ((INT)uCount > 0 && GetObjectType(hdc) != OBJ_ENHMETADC && !LPK_FontCanShape(hdc, lpString, uCount) &&
+        if ((INT)uCount > 0 && GetObjectType(hdc) != OBJ_ENHMETADC &&
+            (LPK_HasControlCharacter(lpString, uCount) || !LPK_FontCanShape(hdc, lpString, uCount)) &&
             LPK_DrawWithFallback(hdc, x, y, fuOptions, lprc, lpString, uCount, lpDx, &bResult))
         {
             return bResult;
@@ -706,7 +749,7 @@ LpkGetTextExtentExPoint(
     }
 
     /* Check if any processing is required */
-    if (ScriptIsComplex(lpString, cString, SIC_COMPLEX) != S_OK)
+    if (ScriptIsComplex(lpString, cString, SIC_COMPLEX) != S_OK || LPK_IsSymbolFont(hdc))
         goto fallback;
 
     hr = ScriptStringAnalyse(hdc, lpString, cString, 3 * cString / 2 + 16, -1,
@@ -729,10 +772,11 @@ LpkGetTextExtentExPoint(
 
     for (i = 0, extent = 0; i < cString; i++)
     {
-        extent += Dx[i];
-
-        if (extent <= nMaxExtent && lpnFit)
+        /* Nothing fits after the limit is reached, not even a character without a width */
+        if (lpnFit && extent < nMaxExtent && extent + Dx[i] <= nMaxExtent)
             *lpnFit = i + 1;
+
+        extent += Dx[i];
 
         if (lpnDx)
             lpnDx[i] = extent;

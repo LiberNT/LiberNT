@@ -107,6 +107,8 @@ static void Upload(FakeObject *Context, FakeObject *To, UINT Subresource, const 
 {
     const D3D11_BOX All = {0, 0, 0, To->Width, To->Height, 1};
 
+    if (To->Width == 0)
+        memcpy(&Uploaded, Pixels, sizeof(Uploaded));
     if (To->Width != Size)
         return;
     if (Box == NULL)
@@ -192,22 +194,24 @@ static void DrawQuad(FakeObject *Context, UINT Vertices, UINT Start)
             BoundTarget->Pixels[y][x] = BoundSource != NULL && BoundSource->Width == Size ? BoundSource->Pixels[y][x] : 0;
 }
 
-static ULONG PipelineDraws;
+enum { PipelineCount = ARRAYSIZE(FramePipelines) };
+static ULONG PipelineOrder[2 * PipelineCount], PipelineOrderCount, PipelineDraws, Processors, Helpers, OpenHelpers;
+static BOOL HelperThreadsFail, HelperDevicesFail;
 
 static void CheckPipeline(FakeObject *Context, UINT Vertices, UINT Start)
 {
-    if (PipelineDraws >= ARRAYSIZE(FramePipelines))
+    if (PipelineDraws >= PipelineOrderCount)
     {
         HOST_CHECK(FALSE);
         return;
     }
-    const auto &Pipeline = FramePipelines[PipelineDraws++];
+    const auto &Pipeline = FramePipelines[PipelineOrder[PipelineDraws++]];
     const Constants &Data = Uploaded;
     const FLOAT W = Data.TargetSize[0], H = Data.TargetSize[1];
     HOST_CHECK(Vertices == 4 && Start == 0 && Scissor.left == 0 && Scissor.top == 0 &&
                Scissor.right == 1 && Scissor.bottom == 1 && W > 1 && H > 1);
-    HOST_CHECK(BoundSource && (BoundSource != Fake(State.EmptyTexture.Resource)) == Pipeline.Source);
-    HOST_CHECK(BoundBackdrop && (BoundBackdrop != Fake(State.EmptyTexture.Resource)) == Pipeline.Backdrop);
+    HOST_CHECK(BoundSource && (BoundSource->Width > 1) == Pipeline.Source);
+    HOST_CHECK(BoundBackdrop && (BoundBackdrop->Width > 1) == Pipeline.Backdrop);
     HOST_CHECK(PlainVariant(Pipeline.Program, Data) == Pipeline.Program);
     if ((Pipeline.Source || Pipeline.Backdrop) && Pipeline.Program != DwmShaderShadow)
         HOST_CHECK(Data.SampleExtent[0] == 1 && Data.SampleExtent[1] == 1 &&
@@ -279,10 +283,53 @@ static void CheckPipeline(FakeObject *Context, UINT Vertices, UINT Start)
 
 static HRESULT CompleteQuery(FakeObject *Context, void *Query, void *Data, UINT Bytes, UINT Flags)
 {
+    if (!Data && !Bytes)
+        return S_OK;
     if (!Data || Bytes != sizeof(BOOL))
         return E_INVALIDARG;
     *(BOOL *)Data = TRUE;
     return S_OK;
+}
+
+static void ExpectShare(ULONG Share, ULONG ShareCount)
+{
+    for (ULONG Index = Share; Index < PipelineCount; Index += ShareCount)
+        PipelineOrder[PipelineOrderCount++] = Index;
+}
+
+/* The helpers of this test run inside CreateThread, so their draws come before those of the compositor's own device */
+static void TestPipelineStart(const char *Case, ULONG ExpectedHelpers, BOOL HelpersDraw)
+{
+    const int TexturesBefore = Textures;
+    ShaderCode Code = {};
+    BOOL Seen[PipelineCount] = {};
+
+    for (ID3DBlob *&Entry : Code.Entries)
+        Entry = (ID3DBlob *)NewObject(0, 0, NULL);
+    PipelineOrderCount = PipelineDraws = Helpers = 0;
+    for (ULONG Share = 1; HelpersDraw && Share <= ExpectedHelpers; Share++)
+        ExpectShare(Share, ExpectedHelpers + 1);
+    ExpectShare(0, ExpectedHelpers + 1);
+    if (HelpersDraw)
+    {
+        HOST_CHECK_MSG(PipelineOrderCount == PipelineCount, "%s: %u pipelines before the first repeated one", Case, PipelineOrderCount);
+        for (ULONG Index = 0; Index < PipelineCount; Index++)
+        {
+            HOST_CHECK_MSG(!Seen[PipelineOrder[Index]], "%s: pipeline %u is built twice", Case, PipelineOrder[Index]);
+            Seen[PipelineOrder[Index]] = TRUE;
+        }
+    }
+    for (ULONG Share = 1; Share <= ExpectedHelpers; Share++)
+        ExpectShare(Share, ExpectedHelpers + 1);
+    ZeroMemory(State.Drawn, sizeof(State.Drawn));
+    HOST_CHECK_MSG(DrawFramePipelines(NULL, Code) && !State.WorkPending, "%s: the start failed", Case);
+    HOST_CHECK_MSG(PipelineDraws == PipelineOrderCount, "%s: %u of %u draws", Case, PipelineDraws, PipelineOrderCount);
+    HOST_CHECK_MSG(Helpers == ExpectedHelpers && OpenHelpers == 0, "%s: %u helpers, %u left", Case, Helpers, OpenHelpers);
+    for (const auto &Pipeline : FramePipelines)
+        HOST_CHECK_MSG(State.Drawn[Pipeline.Program][Pipeline.Blend][Pipeline.Exact],
+                       "%s: missed shader %u blend %u exact %d", Case, Pipeline.Program, Pipeline.Blend, Pipeline.Exact);
+    Code.Reset();
+    HOST_CHECK_MSG(Textures == TexturesBefore, "%s: %d textures left", Case, Textures - TexturesBefore);
 }
 
 static void TestFramePipelines(void)
@@ -290,11 +337,26 @@ static void TestFramePipelines(void)
     SetMethod(ContextMethods, &ID3D11DeviceContext::Draw, (void *)CheckPipeline);
     SetMethod(ContextMethods, &ID3D11DeviceContext::GetData, (void *)CompleteQuery);
     State.InvertBlend = (ID3D11BlendState *)&TheDevice;
-    HOST_CHECK(DrawFramePipelines() && !State.WorkPending);
-    HOST_CHECK(PipelineDraws == ARRAYSIZE(FramePipelines));
-    for (const auto &Pipeline : FramePipelines)
-        HOST_CHECK_MSG(State.Drawn[Pipeline.Program][Pipeline.Blend][Pipeline.Exact],
-                       "missed shader %u blend %u exact %d", Pipeline.Program, Pipeline.Blend, Pipeline.Exact);
+    State.Software = TRUE;
+    Processors = 8;
+    TestPipelineStart("software renderer", 3, TRUE);
+    TestPipelineStart("second device", 0, TRUE);
+    for (Processors = 1; Processors <= 3; Processors++)
+    {
+        PipelinesBuilt = FALSE;
+        TestPipelineStart("few processors", Processors - 1, TRUE);
+    }
+    PipelinesBuilt = FALSE;
+    HelperDevicesFail = TRUE;
+    TestPipelineStart("no device for a helper", 3, FALSE);
+    HelperDevicesFail = FALSE;
+    PipelinesBuilt = FALSE;
+    HelperThreadsFail = TRUE;
+    TestPipelineStart("no thread for a helper", 3, FALSE);
+    HelperThreadsFail = FALSE;
+    PipelinesBuilt = FALSE;
+    State.Software = FALSE;
+    TestPipelineStart("graphics card", 0, TRUE);
     State.InvertBlend = NULL;
     SetMethod(ContextMethods, &ID3D11DeviceContext::Draw, (void *)DrawQuad);
     SetMethod(ContextMethods, &ID3D11DeviceContext::GetData, (void *)Nothing);
@@ -358,11 +420,53 @@ static NTSTATUS Refresh(const void *Invalidate)
 
 HMODULE WINAPI GetModuleHandleW(LPCWSTR Name) { return (HMODULE)&TheDevice; }
 
+static HRESULT WINAPI CreateHelperDevice(IDXGIAdapter *Adapter, D3D_DRIVER_TYPE Type, HMODULE Software, UINT Flags,
+                                         const D3D_FEATURE_LEVEL *Levels, UINT LevelCount, UINT Version, ID3D11Device **Device,
+                                         D3D_FEATURE_LEVEL *Level, ID3D11DeviceContext **Context)
+{
+    if (HelperDevicesFail)
+        return E_OUTOFMEMORY;
+    *Device = (ID3D11Device *)&TheDevice;
+    *Context = (ID3D11DeviceContext *)&TheContext;
+    return S_OK;
+}
+
+VOID WINAPI GetSystemInfo(LPSYSTEM_INFO System)
+{
+    ZeroMemory(System, sizeof(*System));
+    System->dwNumberOfProcessors = Processors;
+}
+
+HANDLE WINAPI CreateThread(LPSECURITY_ATTRIBUTES Security, SIZE_T Stack, LPTHREAD_START_ROUTINE Start, LPVOID Parameter, DWORD Flags,
+                           LPDWORD Id)
+{
+    Helpers++;
+    if (HelperThreadsFail)
+        return NULL;
+    OpenHelpers++;
+    HOST_CHECK(Start(Parameter) == !HelperDevicesFail);
+    return &TheDevice;
+}
+
+DWORD WINAPI WaitForSingleObject(HANDLE Object, DWORD Timeout)
+{
+    HOST_CHECK(Object == &TheDevice && Timeout == INFINITE);
+    return WAIT_OBJECT_0;
+}
+
+BOOL WINAPI CloseHandle(HANDLE Object)
+{
+    HOST_CHECK(Object == &TheDevice && OpenHelpers > 0);
+    OpenHelpers--;
+    return TRUE;
+}
+
 FARPROC WINAPI GetProcAddress(HMODULE Module, LPCSTR Name)
 {
     return !strcmp(Name, "D3DKMTGetSharedResourceAdapterLuid") ? (FARPROC)QueryShareAdapter :
            !strcmp(Name, "D3DKMTOpenAdapterFromLuid") ? (FARPROC)OpenAdapter :
-           !strcmp(Name, "D3DKMTInvalidateCache") ? (FARPROC)Refresh : NULL;
+           !strcmp(Name, "D3DKMTInvalidateCache") ? (FARPROC)Refresh :
+           !strcmp(Name, "D3D11CreateDevice") ? (FARPROC)CreateHelperDevice : NULL;
 }
 
 NTSTATUS APIENTRY D3DKMTCreateDevice(D3DKMT_CREATEDEVICE *Create) { Create->hDevice = Create->hAdapter; return STATUS_SUCCESS; }
@@ -396,9 +500,8 @@ NTSTATUS APIENTRY D3DKMTLock(D3DKMT_LOCK *Lock)
 
 NTSTATUS APIENTRY D3DKMTUnlock(const D3DKMT_UNLOCK *Unlock) { Locked--; return STATUS_SUCCESS; }
 
-DWORD_PTR NTAPI NtUserCallOneParam(DWORD_PTR Param, DWORD Routine)
+LONG NTAPI DwmKmChrome(ULONG_PTR Param)
 {
-    HOST_CHECK(Routine == DWM_ROUTINE_CHROME);
     Answers++;
     Answer = *(const DWM_CHROME_COPY *)Param;
     if (Answer.Pixels != 0)
@@ -469,7 +572,7 @@ static DWM_GPU_RESULT Compose(const DWM_WIN *Window, const BYTE *Pixels = NULL)
     State.Scene.Count = 1;
     State.SceneCurrent = TRUE;
     State.WorkPending = FALSE;
-    Drawn = DwmD3dBegin(0, NULL, TRUE, NULL, 0) &&
+    Drawn = DwmD3dBegin(0, NULL, TRUE, NULL, 0, FALSE) &&
             (Window->AnimFlags != 0 ? DwmD3dAnimatedWindow(Window, Pixels, 0, 0) : DwmD3dWindow(Window, Pixels, 0, 0));
     State.FrameValid = State.Scene.Valid = TRUE;
     return Drawn ? DWM_GPU_COMPLETE : DwmGpuComposeAbort();
@@ -620,7 +723,7 @@ static void Read(const char *Case, const DWM_WIN *Window, BOOL Client, ANSWER Ex
     Answer = {};
     ZeroMemory(AnswerPixels, sizeof(AnswerPixels));
     State.WorkPending = FALSE;
-    BOOL Answered = DwmGpuComposeReadChrome(Window, ++Request, Client, 0, 0);
+    BOOL Answered = DwmGpuComposeReadChrome(Window, ++Request, Client, 0, 0, NULL);
     HOST_CHECK_MSG(Answered == (Expected != NoAnswer), "%s: result %d", Case, Answered);
     HOST_CHECK_MSG(Answers == (Expected != NoAnswer), "%s: %d answers", Case, Answers);
     HOST_CHECK_MSG(Expected == NoAnswer || Answer.Request == Request, "%s: the answer is for request %llu", Case, Answer.Request);

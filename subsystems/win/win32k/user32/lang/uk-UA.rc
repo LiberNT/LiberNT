@@ -1,0 +1,74 @@
+/*
+ * PROJECT:     LiberNT user32
+ * LICENSE:     LGPL-2.1-or-later (https://spdx.org/licenses/LGPL-2.1-or-later)
+ * PURPOSE:     uk-UA resources, from the translations of Wine
+ * COPYRIGHT:   Copyright the authors of the Wine uk.po translation
+ */
+
+LANGUAGE LANG_UKRAINIAN, SUBLANG_DEFAULT
+
+SYSMENU MENU
+{
+    MENUITEM "&Відновити", 61728
+    MENUITEM "&Пересунути", 61456
+    MENUITEM "Роз&мір", 61440
+    MENUITEM "&Згорнути", 61472
+    MENUITEM "&Розгорнути", 61488
+    MENUITEM SEPARATOR
+    MENUITEM "&Закрити\tAlt+F4", 61536
+}
+
+SYSMENUMDI MENU
+{
+    MENUITEM "&Відновити", 61728
+    MENUITEM "&Пересунути", 61456
+    MENUITEM "Роз&мір", 61440
+    MENUITEM "&Згорнути", 61472
+    MENUITEM "&Розгорнути", 61488
+    MENUITEM SEPARATOR
+    MENUITEM "&Закрити\tCtrl+F4", 61536
+    MENUITEM SEPARATOR
+    MENUITEM "Нас&тупний\tCtrl+F6", 61504
+}
+
+EDITMENU MENU
+{
+    POPUP ""
+    BEGIN
+        MENUITEM "&Відмінити", EM_UNDO
+        MENUITEM SEPARATOR
+        MENUITEM "Ви&різати", WM_CUT
+        MENUITEM "&Копіювати", WM_COPY
+        MENUITEM "Вст&авити", WM_PASTE
+        MENUITEM "Ви&далити", WM_CLEAR
+        MENUITEM SEPARATOR
+        MENUITEM "Виділити вс&е", EM_SETSEL
+    END
+}
+
+STRINGTABLE
+{
+    IDS_ERROR "Помилка"
+    IDS_MDI_MOREWINDOWS "&Ще вікна..."
+    IDS_STRING_OK, "OK"
+    IDS_STRING_CANCEL, "Скасувати"
+    IDS_STRING_ABORT, "П&ерервати"
+    IDS_STRING_RETRY, "По&втор"
+    IDS_STRING_IGNORE, "&Пропустити"
+    IDS_STRING_YES, "&Так"
+    IDS_STRING_NO, "&Ні"
+    IDS_STRING_CLOSE, "За&крити"
+    IDS_STRING_HELP, "&Довідка"
+    IDS_STRING_TRYAGAIN, "&Ще спроба"
+    IDS_STRING_CONTINUE, "П&родовжити"
+}
+
+MDI_MOREWINDOWS DIALOG 20, 20, 232, 122
+STYLE DS_MODALFRAME | WS_POPUP | WS_CAPTION | WS_SYSMENU
+CAPTION "Вибір вікна"
+FONT 8, "MS Shell Dlg"
+BEGIN
+    LISTBOX         MDI_IDC_LISTBOX, 5, 7, 222, 90, WS_VSCROLL | WS_HSCROLL /* defined in mdi.h */
+    DEFPUSHBUTTON   "OK", IDOK, 75, 100, 35, 14
+    PUSHBUTTON      "Скасувати", IDCANCEL, 120, 100, 35, 14
+END

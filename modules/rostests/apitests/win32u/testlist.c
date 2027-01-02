@@ -52,7 +52,6 @@ extern void func_DesktopWindowCallsChild(void);
 extern void func_MenuWindowCalls(void);
 extern void func_MenuWindowInfoEarly(void);
 extern void func_MenuWindowProcChange(void);
-extern void func_NotifyWinEventCall(void);
 extern void func_NtUserConvertMemHandle(void);
 extern void func_NtUserCountClipboardFormats(void);
 extern void func_NtUserCreateAcceleratorTable(void);
@@ -67,6 +66,7 @@ extern void func_NtUserGetCursorInfo(void);
 extern void func_NtUserGetKeyboardLayoutName(void);
 extern void func_NtUserGetThreadState(void);
 extern void func_NtUserGetTitleBarInfo(void);
+extern void func_NtUserGetWindowCompositionAttribute(void);
 extern void func_NtUserMessageCall(void);
 extern void func_NtUserProcessConnect(void);
 extern void func_NtUserRedrawWindow(void);
@@ -82,6 +82,7 @@ extern void func_SendMessageCopyDataSize(void);
 #ifdef _M_AMD64
 extern void func_SyscallDirectCall(void);
 #endif
+extern void func_Win32uExports(void);
 extern void func_WindowStateCall(void);
 
 const struct test winetest_testlist[] =
@@ -139,7 +140,6 @@ const struct test winetest_testlist[] =
     { "MenuWindowCalls", func_MenuWindowCalls },
     { "MenuWindowInfoEarly", func_MenuWindowInfoEarly },
     { "MenuWindowProcChange", func_MenuWindowProcChange },
-    { "NotifyWinEventCall", func_NotifyWinEventCall },
     { "NtUserConvertMemHandle", func_NtUserConvertMemHandle },
     { "NtUserCountClipboardFormats", func_NtUserCountClipboardFormats },
     { "NtUserCreateAcceleratorTable", func_NtUserCreateAcceleratorTable },
@@ -154,6 +154,7 @@ const struct test winetest_testlist[] =
     { "NtUserGetKeyboardLayoutName", func_NtUserGetKeyboardLayoutName },
     { "NtUserGetThreadState", func_NtUserGetThreadState },
     { "NtUserGetTitleBarInfo", func_NtUserGetTitleBarInfo },
+    { "NtUserGetWindowCompositionAttribute", func_NtUserGetWindowCompositionAttribute },
     { "NtUserMessageCall", func_NtUserMessageCall },
     { "NtUserProcessConnect", func_NtUserProcessConnect },
     { "NtUserRedrawWindow", func_NtUserRedrawWindow },
@@ -169,6 +170,7 @@ const struct test winetest_testlist[] =
 #ifdef _M_AMD64
     { "SyscallDirectCall", func_SyscallDirectCall },
 #endif
+    { "Win32uExports", func_Win32uExports },
     { "WindowStateCall", func_WindowStateCall },
 
     { 0, 0 }

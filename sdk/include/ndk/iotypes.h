@@ -704,9 +704,16 @@ typedef struct _FILE_INTERNAL_INFORMATION
     LARGE_INTEGER IndexNumber;
 } FILE_INTERNAL_INFORMATION, *PFILE_INTERNAL_INFORMATION;
 
+#define FILE_RENAME_REPLACE_IF_EXISTS                     0x00000001
+#define FILE_RENAME_POSIX_SEMANTICS                       0x00000002
+
 typedef struct _FILE_RENAME_INFORMATION
 {
-    BOOLEAN ReplaceIfExists;
+    union
+    {
+        BOOLEAN ReplaceIfExists;
+        ULONG Flags;
+    } DUMMYUNIONNAME;
     HANDLE  RootDirectory;
     ULONG FileNameLength;
     WCHAR FileName[1];

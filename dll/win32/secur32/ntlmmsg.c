@@ -42,7 +42,8 @@ WINE_DEFAULT_DEBUG_CHANNEL(ntlm);
 #define NTLM_SERVER_FLAGS (NTLMSSP_NEGOTIATE_UNICODE | NTLMSSP_NEGOTIATE_OEM | NTLMSSP_REQUEST_TARGET | \
                            NTLMSSP_NEGOTIATE_SIGN | NTLMSSP_NEGOTIATE_SEAL | NTLMSSP_NEGOTIATE_NTLM | \
                            NTLMSSP_NEGOTIATE_ALWAYS_SIGN | NTLMSSP_NEGOTIATE_NTLM2 | NTLMSSP_NEGOTIATE_VERSION | \
-                           NTLMSSP_NEGOTIATE_128 | NTLMSSP_NEGOTIATE_KEY_EXCHANGE | NTLMSSP_NEGOTIATE_56)
+                           NTLMSSP_NEGOTIATE_128 | NTLMSSP_NEGOTIATE_KEY_EXCHANGE | NTLMSSP_NEGOTIATE_56 | \
+                           NTLMSSP_NEGOTIATE_IDENTIFY)
 
 typedef struct
 {
@@ -268,22 +269,53 @@ static void NtlmMic(const BYTE *Key, PNegoHelper Context, const BYTE *Authentica
 SECURITY_STATUS NtlmBuildNegotiate(PNegoHelper Context, BYTE *Buffer, ULONG Size, ULONG *Length)
 {
     ULONG Flags = NTLM_CLIENT_FLAGS | Context->want_flags;
+    char Domain[NTLM_MAX_NAME], Machine[MAX_COMPUTERNAME_LENGTH + 1];
+    ULONG DomainLength = 0, MachineLength = 0;
 
-    *Length = NTLM_NEGOTIATE_SIZE;
-    if (Size < NTLM_NEGOTIATE_SIZE)
+    if (Flags & (NTLMSSP_NEGOTIATE_SIGN | NTLMSSP_NEGOTIATE_SEAL))
+        Flags |= NTLMSSP_NEGOTIATE_LM_SESSION_KEY;
+    if (Context->identity)
+        DomainLength = NtlmLocalNames(Domain, sizeof(Domain), Machine, sizeof(Machine), &MachineLength);
+    if (MachineLength)
+        Flags |= NTLMSSP_NEGOTIATE_DOMAIN_SUPPLIED | NTLMSSP_NEGOTIATE_WORKSTATION_SUPPLIED;
+
+    *Length = NTLM_NEGOTIATE_SIZE + MachineLength + DomainLength;
+    if (Size < *Length)
         return SEC_E_BUFFER_TOO_SMALL;
 
     memset(Buffer, 0, NTLM_NEGOTIATE_SIZE);
     memcpy(Buffer, NtlmSignature, sizeof(NtlmSignature));
     NtlmPutUlong(Buffer + 8, NTLM_NEGOTIATE);
     NtlmPutUlong(Buffer + 12, Flags);
-    NtlmPutField(Buffer + 16, 0, NTLM_NEGOTIATE_SIZE);
-    NtlmPutField(Buffer + 24, 0, NTLM_NEGOTIATE_SIZE);
+    NtlmPutField(Buffer + 16, DomainLength, NTLM_NEGOTIATE_SIZE + MachineLength);
+    NtlmPutField(Buffer + 24, MachineLength, NTLM_NEGOTIATE_SIZE);
     NtlmPutVersion(Buffer + 32);
+    memcpy(Buffer + NTLM_NEGOTIATE_SIZE, Machine, MachineLength);
+    memcpy(Buffer + NTLM_NEGOTIATE_SIZE + MachineLength, Domain, DomainLength);
 
-    if (!NtlmSaveMessage(&Context->negotiate_msg, &Context->negotiate_len, Buffer, NTLM_NEGOTIATE_SIZE))
+    Context->neg_flags = Flags;
+    if (!NtlmSaveMessage(&Context->negotiate_msg, &Context->negotiate_len, Buffer, *Length))
         return SEC_E_INSUFFICIENT_MEMORY;
     return SEC_E_OK;
+}
+
+static BOOL NtlmFromThisMachine(const BYTE *Negotiate, ULONG NegotiateLength, ULONG Flags)
+{
+    char Domain[NTLM_MAX_NAME], Machine[MAX_COMPUTERNAME_LENGTH + 1];
+    ULONG DomainLength, MachineLength;
+    NTLM_FIELD DomainField, MachineField;
+
+    if (!(Flags & NTLMSSP_NEGOTIATE_DOMAIN_SUPPLIED) || !(Flags & NTLMSSP_NEGOTIATE_WORKSTATION_SUPPLIED) ||
+        !NtlmGetField(Negotiate, NegotiateLength, 16, &DomainField) ||
+        !NtlmGetField(Negotiate, NegotiateLength, 24, &MachineField))
+    {
+        return FALSE;
+    }
+
+    DomainLength = NtlmLocalNames(Domain, sizeof(Domain), Machine, sizeof(Machine), &MachineLength);
+    return MachineLength && MachineField.Length == MachineLength && DomainField.Length == DomainLength &&
+           !memcmp(MachineField.Data, Machine, MachineLength) &&
+           (!DomainLength || !memcmp(DomainField.Data, Domain, DomainLength));
 }
 
 SECURITY_STATUS NtlmBuildChallenge(PNegoHelper Context, const BYTE *Negotiate, ULONG NegotiateLength,
@@ -329,8 +361,13 @@ SECURITY_STATUS NtlmBuildChallenge(PNegoHelper Context, const BYTE *Negotiate, U
     if (!SystemFunction036(Context->server_challenge, sizeof(Context->server_challenge)))
         return SEC_E_INTERNAL_ERROR;
 
+    if (NtlmFromThisMachine(Negotiate, NegotiateLength, ClientFlags) && NtlmCreateLocalCall(Context))
+        Flags |= NTLMSSP_NEGOTIATE_LOCAL_CALL;
+
     memset(Buffer, 0, NTLM_CHALLENGE_SIZE);
     memcpy(Buffer, NtlmSignature, sizeof(NtlmSignature));
+    NtlmPutUlong(Buffer + 32, (ULONG)Context->local_id);
+    NtlmPutUlong(Buffer + 36, (ULONG)(Context->local_id >> 32));
     NtlmPutUlong(Buffer + 8, NTLM_CHALLENGE);
     NameBytes = NtlmPutString(Buffer + NTLM_CHALLENGE_SIZE, Computer, ComputerLength,
                               (Flags & NTLMSSP_NEGOTIATE_UNICODE) != 0);
@@ -420,8 +457,37 @@ SECURITY_STATUS NtlmBuildAuthenticate(PNegoHelper Context, const BYTE *Challenge
     if (!NtlmSaveMessage(&Context->challenge_msg, &Context->challenge_len, Challenge, ChallengeLength))
         return SEC_E_INSUFFICIENT_MEMORY;
 
+    if (Context->identity && (ServerFlags & NTLMSSP_NEGOTIATE_LOCAL_CALL) && ChallengeLength >= 40 &&
+        NtlmAnswerLocalCall(Context, NtlmGetUlong(Challenge + 32) | ((ULONGLONG)NtlmGetUlong(Challenge + 36) << 32),
+                            ExportedKey))
+    {
+        if (Size < NTLM_AUTHENTICATE_SIZE)
+        {
+            Status = SEC_E_BUFFER_TOO_SMALL;
+            goto Done;
+        }
+        Flags |= NTLMSSP_NEGOTIATE_LOCAL_CALL;
+        memset(Buffer, 0, NTLM_AUTHENTICATE_SIZE);
+        memcpy(Buffer, NtlmSignature, sizeof(NtlmSignature));
+        NtlmPutUlong(Buffer + 8, NTLM_AUTHENTICATE);
+        for (Offset = 12; Offset < 60; Offset += 8)
+            NtlmPutField(Buffer + Offset, 0, NTLM_AUTHENTICATE_SIZE);
+        NtlmPutUlong(Buffer + 60, Flags);
+        NtlmPutVersion(Buffer + 64);
+        *Length = NTLM_AUTHENTICATE_SIZE;
+        Context->neg_flags = Flags;
+        if (!NtlmSetSessionKey(Context, ExportedKey))
+            Status = SEC_E_INSUFFICIENT_MEMORY;
+        goto Done;
+    }
+
     if (!Context->have_credentials)
     {
+        if (Context->refuse_anonymous)
+        {
+            Status = SEC_E_LOGON_DENIED;
+            goto Done;
+        }
         Flags |= NTLMSSP_NEGOTIATE_ANONYMOUS;
         LmResponse[0] = 0;
         LmLength = 1;
@@ -722,6 +788,16 @@ SECURITY_STATUS NtlmAcceptAuthenticate(PNegoHelper Context, const BYTE *Authenti
     }
 
     Flags = NtlmGetUlong(Authenticate + 60) & (Context->neg_flags | NTLMSSP_NEGOTIATE_ANONYMOUS);
+    if (Flags & NTLMSSP_NEGOTIATE_LOCAL_CALL)
+    {
+        if (!NtlmCompleteLocalCall(Context, ExportedKey))
+            return SEC_E_LOGON_DENIED;
+        Context->neg_flags = Flags & ~NTLMSSP_NEGOTIATE_ANONYMOUS;
+        Status = NtlmSetSessionKey(Context, ExportedKey) ? SEC_E_OK : SEC_E_INSUFFICIENT_MEMORY;
+        RtlSecureZeroMemory(ExportedKey, sizeof(ExportedKey));
+        return Status;
+    }
+
     Unicode = (Flags & NTLMSSP_NEGOTIATE_UNICODE) != 0;
     DomainLength = NtlmGetString(&DomainField, Unicode, Domain, ARRAY_SIZE(Domain));
     UserLength = NtlmGetString(&UserField, Unicode, User, ARRAY_SIZE(User));
@@ -804,6 +880,9 @@ void NtlmFreeContext(PNegoHelper Context)
         RtlSecureZeroMemory(Context->session_key, NTLM_KEY_SIZE);
     if (Context->token)
         CloseHandle(Context->token);
+    if (Context->local_port)
+        CloseHandle(Context->local_port);
+    NtlmReleaseIdentity(Context->identity);
     HeapFree(GetProcessHeap(), 0, Context->user);
     HeapFree(GetProcessHeap(), 0, Context->domain);
     HeapFree(GetProcessHeap(), 0, Context->password);

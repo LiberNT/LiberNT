@@ -732,9 +732,11 @@ static BOOL cache_containers_add(const char *cache_prefix, LPCWSTR path,
     CharLowerW(mutex_name);
     cache_container_create_object_name(mutex_name, '!');
 
-    if ((pContainer->mutex = CreateMutexW(NULL, FALSE, mutex_name)) == NULL)
+    pContainer->mutex = CreateMutexExW(NULL, mutex_name, 0, SYNCHRONIZE);
+    if (!pContainer->mutex)
     {
         ERR("couldn't create mutex (error is %ld)\n", GetLastError());
+        free(pContainer->cache_prefix);
         free(pContainer->path);
         free(pContainer);
         return FALSE;

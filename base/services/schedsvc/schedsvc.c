@@ -366,6 +366,17 @@ static int detect_encoding(const void *buffer, DWORD size)
     }
 }
 
+#ifdef __LIBERNT__
+static HRESULT get_lookup_error(void)
+{
+    DWORD error = GetLastError();
+
+    return HRESULT_FROM_WIN32(error == ERROR_PATH_NOT_FOUND ? ERROR_FILE_NOT_FOUND : error);
+}
+#else
+#define get_lookup_error() HRESULT_FROM_WIN32(GetLastError())
+#endif
+
 static HRESULT read_xml(const WCHAR *name, WCHAR **xml)
 {
     char *src, *buff;
@@ -376,9 +387,13 @@ static HRESULT read_xml(const WCHAR *name, WCHAR **xml)
 
     attrs = GetFileAttributesW(name);
     if (attrs == INVALID_FILE_ATTRIBUTES)
-        return HRESULT_FROM_WIN32(GetLastError());
+        return get_lookup_error();
     if (attrs & FILE_ATTRIBUTE_DIRECTORY)
+#ifdef __LIBERNT__
+        return HRESULT_FROM_WIN32(ERROR_FILE_NOT_FOUND);
+#else
         return HRESULT_FROM_WIN32(ERROR_PATH_NOT_FOUND);
+#endif
 
     hfile = CreateFileW(name, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, 0);
     if (hfile == INVALID_HANDLE_VALUE)
@@ -1085,9 +1100,9 @@ HRESULT __cdecl SchRpcDelete(const WCHAR *path, DWORD flags)
 
     if (!RemoveDirectoryW(full_name))
     {
-        hr = HRESULT_FROM_WIN32(GetLastError());
+        hr = get_lookup_error();
         if (hr == HRESULT_FROM_WIN32(ERROR_DIRECTORY))
-            hr = DeleteFileW(full_name) ? S_OK : HRESULT_FROM_WIN32(GetLastError());
+            hr = DeleteFileW(full_name) ? S_OK : get_lookup_error();
     }
 
     free(full_name);

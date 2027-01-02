@@ -63,32 +63,32 @@ NTSTATUS APIENTRY D3DKMTQueryResourceInfo(D3DKMT_QUERYRESOURCEINFO *Query)
     return STATUS_SUCCESS;
 }
 
-DWORD_PTR NTAPI NtUserCallOneParam(DWORD_PTR Param, DWORD Routine)
+LONG NTAPI DwmKmDxSurface(ULONG_PTR Param)
 {
     DWM_DX_SURFACE_EXCHANGE *Exchange = (DWM_DX_SURFACE_EXCHANGE *)Param;
 
-    if (Routine != DWM_ROUTINE_DXSURFACE || Exchange->StructSize != sizeof(*Exchange) || Exchange->Window != (ULONG_PTR)WINDOW)
-        return (DWORD_PTR)STATUS_INVALID_PARAMETER;
+    if (Exchange->StructSize != sizeof(*Exchange) || Exchange->Window != (ULONG_PTR)WINDOW)
+        return STATUS_INVALID_PARAMETER;
     if (Exchange->Action == DWM_DX_SURFACE_CANCEL_GDI)
     {
         ++CancelCalls;
-        return (DWORD_PTR)STATUS_SUCCESS;
+        return STATUS_SUCCESS;
     }
     if (Exchange->Action != DWM_DX_SURFACE_ISSUE_GDI)
-        return (DWORD_PTR)STATUS_INVALID_PARAMETER;
+        return STATUS_INVALID_PARAMETER;
     ++IssueCalls;
     if (SystemMemory)
     {
         Exchange->Flags = DWM_DX_ISSUE_GDI_SYSTEM_MEMORY;
         Exchange->GlobalShare = 0;
         Exchange->UpdateId = 0;
-        return (DWORD_PTR)STATUS_SUCCESS;
+        return STATUS_SUCCESS;
     }
     Exchange->Flags = 0;
     Exchange->GlobalShare = SHARE;
     Exchange->UpdateId = 9;
     Exchange->Info = Info();
-    return (DWORD_PTR)STATUS_SUCCESS;
+    return STATUS_SUCCESS;
 }
 
 static HRESULT

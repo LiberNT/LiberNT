@@ -1,0 +1,74 @@
+/*
+ * PROJECT:     LiberNT user32
+ * LICENSE:     LGPL-2.1-or-later (https://spdx.org/licenses/LGPL-2.1-or-later)
+ * PURPOSE:     no-NO resources, from the translations of Wine
+ * COPYRIGHT:   Copyright the authors of the Wine nb_NO.po translation
+ */
+
+LANGUAGE LANG_NORWEGIAN, SUBLANG_NORWEGIAN_BOKMAL
+
+SYSMENU MENU
+{
+    MENUITEM "Gjenopp&rett", 61728
+    MENUITEM "&Flytt", 61456
+    MENUITEM "&Størrelse", 61440
+    MENUITEM "Mi&nimer", 61472
+    MENUITEM "Ma&ksimer", 61488
+    MENUITEM SEPARATOR
+    MENUITEM "&Lukk\tAlt+F4", 61536
+}
+
+SYSMENUMDI MENU
+{
+    MENUITEM "Gjenopp&rett", 61728
+    MENUITEM "&Flytt", 61456
+    MENUITEM "&Størrelse", 61440
+    MENUITEM "Mi&nimer", 61472
+    MENUITEM "Ma&ksimer", 61488
+    MENUITEM SEPARATOR
+    MENUITEM "&Lukk\tCtrl+F4", 61536
+    MENUITEM SEPARATOR
+    MENUITEM "Nes&te\tCtrl+F6", 61504
+}
+
+EDITMENU MENU
+{
+    POPUP ""
+    BEGIN
+        MENUITEM "&Angre", EM_UNDO
+        MENUITEM SEPARATOR
+        MENUITEM "Klipp u&t", WM_CUT
+        MENUITEM "&Kopier", WM_COPY
+        MENUITEM "&Lim inn", WM_PASTE
+        MENUITEM "&Slett", WM_CLEAR
+        MENUITEM SEPARATOR
+        MENUITEM "Merk &alt", EM_SETSEL
+    END
+}
+
+STRINGTABLE
+{
+    IDS_ERROR "Feil"
+    IDS_MDI_MOREWINDOWS "&Mer Windows..."
+    IDS_STRING_OK, "OK"
+    IDS_STRING_CANCEL, "Avbryt"
+    IDS_STRING_ABORT, "&Stopp"
+    IDS_STRING_RETRY, "P&røv igjen"
+    IDS_STRING_IGNORE, "&Ignorer"
+    IDS_STRING_YES, "&Ja"
+    IDS_STRING_NO, "&Nei"
+    IDS_STRING_CLOSE, "&Lukk"
+    IDS_STRING_HELP, "Hjelp"
+    IDS_STRING_TRYAGAIN, "P&røv igjen"
+    IDS_STRING_CONTINUE, "&Fortsett"
+}
+
+MDI_MOREWINDOWS DIALOG 20, 20, 232, 122
+STYLE DS_MODALFRAME | WS_POPUP | WS_CAPTION | WS_SYSMENU
+CAPTION "Velg vindu"
+FONT 8, "MS Shell Dlg"
+BEGIN
+    LISTBOX         MDI_IDC_LISTBOX, 5, 7, 222, 90, WS_VSCROLL | WS_HSCROLL /* defined in mdi.h */
+    DEFPUSHBUTTON   "OK", IDOK, 75, 100, 35, 14
+    PUSHBUTTON      "Avbryt", IDCANCEL, 120, 100, 35, 14
+END

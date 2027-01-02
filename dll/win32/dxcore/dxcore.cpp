@@ -1171,12 +1171,78 @@ DXC_D3DKMT_ENTRY(CreateSynchronizationObject, D3DKMT_CREATESYNCHRONIZATIONOBJECT
 DXC_D3DKMT_ENTRY(WaitForSynchronizationObject, const D3DKMT_WAITFORSYNCHRONIZATIONOBJECT)
 DXC_D3DKMT_ENTRY(SignalSynchronizationObject, const D3DKMT_SIGNALSYNCHRONIZATIONOBJECT)
 DXC_D3DKMT_ENTRY(SetVidPnSourceOwner, const D3DKMT_SETVIDPNSOURCEOWNER)
-DXC_D3DKMT_ENTRY(SetDisplayPrivateDriverFormat, const D3DKMT_SETDISPLAYPRIVATEDRIVERFORMAT)
-DXC_D3DKMT_ENTRY(RegisterTrimNotification, D3DKMT_REGISTERTRIMNOTIFICATION)
-DXC_D3DKMT_ENTRY(UnregisterTrimNotification, D3DKMT_UNREGISTERTRIMNOTIFICATION)
 DXC_D3DKMT_ENTRY(SetVidPnSourceOwner1, const D3DKMT_SETVIDPNSOURCEOWNER1)
 
 #undef DXC_D3DKMT_ENTRY
+
+/* No graphics kernel service stands behind this entry any more */
+extern "C" NTSTATUS APIENTRY DxcD3DKMTSetDisplayPrivateDriverFormat(const D3DKMT_SETDISPLAYPRIVATEDRIVERFORMAT *Args)
+{
+    UNREFERENCED_PARAMETER(Args);
+    return STATUS_PROCEDURE_NOT_FOUND;
+}
+
+struct TrimRegistration
+{
+    TrimRegistration *next;
+    PFND3DKMT_TRIMNOTIFICATIONCALLBACK callback;
+    void *context;
+};
+
+static SRWLOCK g_trim_lock = SRWLOCK_INIT;
+static TrimRegistration *g_trim_registrations;
+
+/* TODO: call the registered callbacks when video memory has to be trimmed */
+extern "C" NTSTATUS APIENTRY DxcD3DKMTRegisterTrimNotification(D3DKMT_REGISTERTRIMNOTIFICATION *Args)
+{
+    PFND3DKMT_TRIMNOTIFICATIONCALLBACK callback = Args->Callback;
+    void *context = Args->Context;
+    TrimRegistration *registration;
+
+    registration = static_cast<TrimRegistration *>(HeapAlloc(GetProcessHeap(), 0, sizeof(*registration)));
+    if (!registration)
+        return STATUS_NO_MEMORY;
+    registration->callback = callback;
+    registration->context = context;
+    AcquireSRWLockExclusive(&g_trim_lock);
+    registration->next = g_trim_registrations;
+    g_trim_registrations = registration;
+    ReleaseSRWLockExclusive(&g_trim_lock);
+    Args->Handle = registration;
+    return STATUS_SUCCESS;
+}
+
+/* A handle removes its registration, a callback without a handle all registrations of that callback */
+extern "C" NTSTATUS APIENTRY DxcD3DKMTUnregisterTrimNotification(D3DKMT_UNREGISTERTRIMNOTIFICATION *Args)
+{
+    PFND3DKMT_TRIMNOTIFICATIONCALLBACK callback = Args->Callback;
+    void *handle = Args->Handle;
+    TrimRegistration *removed = NULL;
+    TrimRegistration **link;
+    TrimRegistration *registration;
+    NTSTATUS status = handle ? STATUS_INVALID_PARAMETER : STATUS_SUCCESS;
+
+    AcquireSRWLockExclusive(&g_trim_lock);
+    for (link = &g_trim_registrations; (registration = *link);)
+    {
+        if (handle ? registration != handle : registration->callback != callback)
+        {
+            link = &registration->next;
+            continue;
+        }
+        *link = registration->next;
+        registration->next = removed;
+        removed = registration;
+        status = STATUS_SUCCESS;
+    }
+    ReleaseSRWLockExclusive(&g_trim_lock);
+    while ((registration = removed))
+    {
+        removed = registration->next;
+        HeapFree(GetProcessHeap(), 0, registration);
+    }
+    return status;
+}
 
 /* FIXME: every resource list tried is refused; whether a list of primary resources can ever be pinned is not known */
 extern "C" NTSTATUS APIENTRY DxcD3DKMTPinDirectFlipResources(const D3DKMT_PINDIRECTFLIPRESOURCES *Args)
@@ -1193,16 +1259,19 @@ extern "C" NTSTATUS APIENTRY DxcD3DKMTUnpinDirectFlipResources(const D3DKMT_UNPI
 }
 
 /* TODO: starting a Miracast display device; its argument structure is not public, the call fails as without a sink */
-extern "C" NTSTATUS APIENTRY DxcD3DKMTNetDispStartMiracastDisplayDevice(void *Args)
+extern "C" NTSTATUS APIENTRY DxcD3DKMTNetDispStartMiracastDisplayDevice(void *Argument1, void *Argument2)
 {
-    UNREFERENCED_PARAMETER(Args);
+    UNREFERENCED_PARAMETER(Argument1);
+    UNREFERENCED_PARAMETER(Argument2);
     return (NTSTATUS)0x80000008;
 }
 
 /* TODO: starting a Miracast display device; its argument structure is not public, the call fails as without a sink */
-extern "C" NTSTATUS APIENTRY DxcD3DKMTNetDispStartMiracastDisplayDevice2(void *Args)
+extern "C" NTSTATUS APIENTRY DxcD3DKMTNetDispStartMiracastDisplayDevice2(void *Argument1, void *Argument2, void *Argument3)
 {
-    UNREFERENCED_PARAMETER(Args);
+    UNREFERENCED_PARAMETER(Argument1);
+    UNREFERENCED_PARAMETER(Argument2);
+    UNREFERENCED_PARAMETER(Argument3);
     return (NTSTATUS)0x80000008;
 }
 

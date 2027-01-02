@@ -106,7 +106,9 @@ static void TestClass(LPCWSTR pszClass, BOOL fOwned, int nCmdShow)
 START_TEST(ShellHookShowActive)
 {
     WNDCLASSW wc = { 0 };
-    HWND hwndHook;
+    MINIMIZEDMETRICS mm = { sizeof(mm) };
+    INT iArrange;
+    HWND hwndHook, hwndTaskman = NULL;
 
     wc.lpfnWndProc = HookWndProc;
     wc.hInstance = GetModuleHandleW(NULL);
@@ -128,6 +130,21 @@ START_TEST(ShellHookShowActive)
             DestroyWindow(hwndHook);
         return;
     }
+    ok(SystemParametersInfoW(SPI_GETMINIMIZEDMETRICS, sizeof(mm), &mm, 0), "SPI_GETMINIMIZEDMETRICS failed\n");
+    iArrange = mm.iArrange;
+    if (!(iArrange & ARW_HIDE))
+    {
+        mm.iArrange |= ARW_HIDE;
+        ok(SystemParametersInfoW(SPI_SETMINIMIZEDMETRICS, sizeof(mm), &mm, 0), "SPI_SETMINIMIZEDMETRICS failed\n");
+    }
+    if (!GetTaskmanWindow())
+    {
+        hwndTaskman = CreateWindowExW(WS_EX_TOOLWINDOW, L"ShellHookShowActive", L"", WS_POPUP, 0, 0, 1, 1, NULL, NULL,
+                                      wc.hInstance, NULL);
+        ok(hwndTaskman != NULL, "CreateWindowExW failed with %lu\n", GetLastError());
+        SetTaskmanWindow(hwndTaskman);
+        ok(GetTaskmanWindow() == hwndTaskman, "SetTaskmanWindow failed\n");
+    }
 
     TestClass(L"ShellHookShowActive", FALSE, SW_SHOWNORMAL);
     TestClass(L"ShellHookShowActiveSaveBits", FALSE, SW_SHOWNORMAL);
@@ -136,6 +153,16 @@ START_TEST(ShellHookShowActive)
     TestClass(L"#32770", FALSE, SW_SHOWNORMAL);
     TestClass(L"#32770", TRUE, SW_SHOWNORMAL);
 
+    if (hwndTaskman)
+    {
+        SetTaskmanWindow(NULL);
+        DestroyWindow(hwndTaskman);
+    }
+    if (!(iArrange & ARW_HIDE))
+    {
+        mm.iArrange = iArrange;
+        ok(SystemParametersInfoW(SPI_SETMINIMIZEDMETRICS, sizeof(mm), &mm, 0), "SPI_SETMINIMIZEDMETRICS failed\n");
+    }
     DeregisterShellHookWindow(hwndHook);
     DestroyWindow(hwndHook);
 }

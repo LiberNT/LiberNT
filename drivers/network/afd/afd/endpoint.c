@@ -53,6 +53,7 @@ AfdFreeSocket(PAFD_FCB FCB)
         AfdFreeWindow(FCB->Send.Window);
     if (FCB->PendingSendWindow)
         AfdFreeWindow(FCB->PendingSendWindow);
+    AfdFreeSendRest(FCB);
 
     AfdFreeIfSet(FCB->Context, AFD_TAG_SOCKET_CONTEXT);
     AfdFreeIfSet(FCB->AddressFrom, TAG_AFD_TDI_CONNECTION_INFORMATION);

@@ -1,0 +1,74 @@
+/*
+ * PROJECT:     LiberNT user32
+ * LICENSE:     LGPL-2.1-or-later (https://spdx.org/licenses/LGPL-2.1-or-later)
+ * PURPOSE:     de-DE resources, from the translations of Wine
+ * COPYRIGHT:   Copyright the authors of the Wine de.po translation
+ */
+
+LANGUAGE LANG_GERMAN, SUBLANG_NEUTRAL
+
+SYSMENU MENU
+{
+    MENUITEM "&Wiederherstellen", 61728
+    MENUITEM "&Verschieben", 61456
+    MENUITEM "&Größe", 61440
+    MENUITEM "Mi&nimieren", 61472
+    MENUITEM "Ma&ximieren", 61488
+    MENUITEM SEPARATOR
+    MENUITEM "&Schließen\tAlt+F4", 61536
+}
+
+SYSMENUMDI MENU
+{
+    MENUITEM "&Wiederherstellen", 61728
+    MENUITEM "&Verschieben", 61456
+    MENUITEM "&Größe", 61440
+    MENUITEM "Mi&nimieren", 61472
+    MENUITEM "Ma&ximieren", 61488
+    MENUITEM SEPARATOR
+    MENUITEM "&Schließen\tStrg+F4", 61536
+    MENUITEM SEPARATOR
+    MENUITEM "Nächs&ter\tStrg+F6", 61504
+}
+
+EDITMENU MENU
+{
+    POPUP ""
+    BEGIN
+        MENUITEM "&Rückgängig", EM_UNDO
+        MENUITEM SEPARATOR
+        MENUITEM "&Ausschneiden", WM_CUT
+        MENUITEM "&Kopieren", WM_COPY
+        MENUITEM "E&infügen", WM_PASTE
+        MENUITEM "&Löschen", WM_CLEAR
+        MENUITEM SEPARATOR
+        MENUITEM "Alles &markieren", EM_SETSEL
+    END
+}
+
+STRINGTABLE
+{
+    IDS_ERROR "Fehler"
+    IDS_MDI_MOREWINDOWS "&Mehr Fenster..."
+    IDS_STRING_OK, "OK"
+    IDS_STRING_CANCEL, "Abbrechen"
+    IDS_STRING_ABORT, "Abbr&uch"
+    IDS_STRING_RETRY, "&Wiederholen"
+    IDS_STRING_IGNORE, "&Ignorieren"
+    IDS_STRING_YES, "&Ja"
+    IDS_STRING_NO, "&Nein"
+    IDS_STRING_CLOSE, "&Schließen"
+    IDS_STRING_HELP, "&Hilfe"
+    IDS_STRING_TRYAGAIN, "&Erneut versuchen"
+    IDS_STRING_CONTINUE, "&Fortsetzen"
+}
+
+MDI_MOREWINDOWS DIALOG 20, 20, 232, 122
+STYLE DS_MODALFRAME | WS_POPUP | WS_CAPTION | WS_SYSMENU
+CAPTION "Fenster auswählen"
+FONT 8, "MS Shell Dlg"
+BEGIN
+    LISTBOX         MDI_IDC_LISTBOX, 5, 7, 222, 90, WS_VSCROLL | WS_HSCROLL /* defined in mdi.h */
+    DEFPUSHBUTTON   "OK", IDOK, 75, 100, 35, 14
+    PUSHBUTTON      "Abbrechen", IDCANCEL, 120, 100, 35, 14
+END

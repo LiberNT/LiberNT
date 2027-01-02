@@ -6,6 +6,7 @@ include_directories(
 )
 
 list(APPEND SOURCE
+    DebugFileNames.c
     LegacyHelpers.c
     LongImageName.c
     LongPaths.c

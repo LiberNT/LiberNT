@@ -65,12 +65,14 @@ list(APPEND SOURCE
     LoopbackRange.c
     memory.c
     ioctlsocket.c
+    LargeSend.c
     nonblocking.c
     nostartup.c
     open_osfhandle.c
     pollable_event.c
     recv.c
     SelectManySockets.c
+    SelectWritable.c
     SendAfterReset.c
     SendBuffers.c
     send.c

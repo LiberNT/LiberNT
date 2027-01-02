@@ -6,12 +6,12 @@
  */
 
 #include <ntoskrnl.h>
+#include <internal/psw32.h>
 #define NDEBUG
 #include <debug.h>
 
 /* PRIVATE DATA ***************************************************************/
 
-extern PKWIN32_POWEREVENT_CALLOUT PopEventCallout;
 
 static WORK_QUEUE_ITEM PopSystemTimeChangeWorkItem;
 static volatile LONG PopSystemTimeChangeQueued;
@@ -688,16 +688,70 @@ PoNotifyVSyncChange(
     PopVSyncState = State;
 }
 
+/* FALSE when no window manager of the session took the event */
+static
+BOOLEAN
+PopTellSession(
+    _In_ ULONG SessionId,
+    _In_ ULONG Event,
+    _In_ ULONG_PTR Code,
+    _In_ ULONG_PTR Argument)
+{
+    W32_POWER_EVENT_CALLOUT Parameters;
+
+    PAGED_CODE();
+
+    RtlZeroMemory(&Parameters, sizeof(Parameters));
+    Parameters.Header.Flags = W32_CALLOUT_FOR_SESSION;
+    Parameters.Header.SessionId = &SessionId;
+    Parameters.Event = Event;
+    Parameters.Code = Code;
+    Parameters.Argument = Argument;
+    return NT_SUCCESS(PsInvokeWin32Callout(W32CalloutPowerEvent, &Parameters)) && Parameters.Taken;
+}
+
+VOID
+PopTellSessions(
+    _In_ ULONG Event,
+    _In_ ULONG_PTR Code,
+    _In_ ULONG_PTR Argument)
+{
+    KAPC_STATE ApcState;
+    PVOID Session;
+
+    PAGED_CODE();
+
+    if (!PsWin32CalloutsEstablished())
+        return;
+    for (Session = MmGetNextSession(NULL); Session != NULL; Session = MmGetNextSession(Session))
+    {
+        if (!NT_SUCCESS(MmAttachSession(Session, &ApcState)))
+            continue;
+        (VOID)PopTellSession(MmGetSessionIdEx(PsGetCurrentProcess()), Event, Code, Argument);
+        MmDetachSession(Session, &ApcState);
+    }
+}
+
+BOOLEAN
+PopTellConsoleSession(
+    _In_ ULONG Event,
+    _In_ ULONG_PTR Code,
+    _In_ ULONG_PTR Argument)
+{
+    ULONG ConsoleId = RtlGetActiveConsoleId();
+
+    PAGED_CODE();
+
+    return PsWin32CalloutsEstablished() && ConsoleId != MAXULONG &&
+           PopTellSession(ConsoleId, Event, Code, Argument);
+}
+
 static
 VOID
 NTAPI
 PopNotifySystemTimeWorker(
     _In_ PVOID Context)
 {
-    WIN32_POWEREVENT_PARAMETERS Parameters;
-    KAPC_STATE ApcState;
-    PVOID Session;
-
     UNREFERENCED_PARAMETER(Context);
 
     InterlockedExchange(&PopSystemTimeChangeQueued, FALSE);
@@ -705,18 +759,7 @@ PopNotifySystemTimeWorker(
     if (SetSystemTimeCallback != NULL)
         ExNotifyCallback(SetSystemTimeCallback, NULL, NULL);
 
-    if (PopEventCallout == NULL)
-        return;
-    Parameters.EventNumber = PsW32SystemTime;
-    Parameters.Code = 0;
-    for (Session = MmGetNextSession(NULL); Session != NULL; Session = MmGetNextSession(Session))
-    {
-        if (!NT_SUCCESS(MmAttachSession(Session, &ApcState)))
-            continue;
-        if (MmIsSessionImageAddress((PVOID)PopEventCallout))
-            (VOID)PopEventCallout(&Parameters);
-        MmDetachSession(Session, &ApcState);
-    }
+    PopTellSessions(W32_POWER_EVENT, 0, W32_POWER_EVENT_SYSTEM_TIME);
 }
 
 VOID

@@ -6,7 +6,7 @@
  */
 
 #include <ntifs.h>
-#include "subsystems/win/win32k/drivers/displays/cdd/redirection.c"
+#include "subsystems/win/win32k/cdd/redirection.c"
 #include <hostrt.h>
 
 static ULONG TheBits[8 * 8];

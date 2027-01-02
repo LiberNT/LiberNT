@@ -26,3 +26,18 @@ host_c_test(NAME dbghelp.make_path SOURCE t_make_path.c COMPONENT dbghelp DEFINE
 host_c_test(NAME dbghelp.sessions SOURCE t_sessions.c COMPONENT dbghelp
             DEFINES _WINSOCK2API_ _WINSOCKAPI_ WINE_NO_TRACE_MSGS WINE_NO_DEBUG_MSGS wcsnicmp=_wcsnicmp
             OPTIONS -ftrivial-auto-var-init=pattern -fsanitize=address -fno-omit-frame-pointer LIBS -fsanitize=address)
+host_c_test(NAME dbghelp.stabs SOURCE t_stabs.c COMPONENT dbghelp
+            DEFINES _WINSOCK2API_ _WINSOCKAPI_
+            SOURCES ${REACTOS_HOST_SOURCE_ROOT}/dll/win32/dbghelp/storage.c ${REACTOS_HOST_SOURCE_ROOT}/dll/win32/dbghelp/symbol.c
+                    ${REACTOS_HOST_SOURCE_ROOT}/dll/win32/dbghelp/type.c ${REACTOS_HOST_SOURCE_ROOT}/dll/win32/dbghelp/source.c
+            OPTIONS -Wno-error=implicit-function-declaration -fsanitize=address -fno-omit-frame-pointer LIBS -fsanitize=address)
+host_c_test(NAME dbghelp.pdb SOURCE t_pdb.c COMPONENT dbghelp
+            DEFINES _WINSOCK2API_ _WINSOCKAPI_
+            SOURCES ${REACTOS_HOST_SOURCE_ROOT}/dll/win32/dbghelp/storage.c ${REACTOS_HOST_SOURCE_ROOT}/dll/win32/dbghelp/symbol.c
+                    ${REACTOS_HOST_SOURCE_ROOT}/dll/win32/dbghelp/type.c ${REACTOS_HOST_SOURCE_ROOT}/dll/win32/dbghelp/source.c
+            OPTIONS -Wno-error=implicit-function-declaration -fsanitize=address -fno-omit-frame-pointer LIBS -fsanitize=address)
+host_c_test(NAME dbghelp.codeview_ranges SOURCE t_codeview_ranges.c COMPONENT dbghelp
+            DEFINES _WINSOCK2API_ _WINSOCKAPI_
+            SOURCES ${REACTOS_HOST_SOURCE_ROOT}/dll/win32/dbghelp/storage.c ${REACTOS_HOST_SOURCE_ROOT}/dll/win32/dbghelp/symbol.c
+                    ${REACTOS_HOST_SOURCE_ROOT}/dll/win32/dbghelp/type.c ${REACTOS_HOST_SOURCE_ROOT}/dll/win32/dbghelp/source.c
+            OPTIONS -Wno-error=implicit-function-declaration -fsanitize=address -fno-omit-frame-pointer LIBS -fsanitize=address)
