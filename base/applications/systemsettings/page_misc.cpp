@@ -631,8 +631,6 @@ ApplyContrastScheme(int index)
 
     if (!SystemParametersInfoW(SPI_GETHIGHCONTRAST, sizeof(contrast), &contrast, 0))
         return;
-    if (contrast.lpszDefaultScheme)
-        LocalFree(contrast.lpszDefaultScheme);
     on = (contrast.dwFlags & HCF_HIGHCONTRASTON) != 0;
 
     if (index < 0)
@@ -690,8 +688,6 @@ AddContrastThemes(PageBuilder &page)
     {
         if ((contrast.dwFlags & HCF_HIGHCONTRASTON) && contrast.lpszDefaultScheme)
             current = contrast.lpszDefaultScheme;
-        if (contrast.lpszDefaultScheme)
-            LocalFree(contrast.lpszDefaultScheme);
     }
     names.push_back(Str(IDS_NONE));
     for (UINT i = 0; i < _countof(ContrastSchemes); i++)

@@ -224,11 +224,54 @@ BOOL WINAPI SystemParametersInfoForDpi( UINT action, UINT val, PVOID ptr, UINT w
 }
 
 
+static RTL_SRWLOCK HighContrastLock = RTL_SRWLOCK_INIT;
+static WCHAR HighContrastSchemeW[MAX_PATH];
+static CHAR HighContrastSchemeA[MAX_PATH * 4];
+
+static BOOL
+QueryHighContrast(UINT uiParam, UINT fWinIni, HIGHCONTRASTW *Request, WCHAR *Scheme)
+{
+    DWORD Size = MAX_PATH * sizeof(WCHAR);
+
+    Request->cbSize = sizeof(*Request);
+    Request->dwFlags = 0;
+    Request->lpszDefaultScheme = NULL;
+    if (!NtUserSystemParametersInfo(SPI_GETHIGHCONTRAST, uiParam, Request, fWinIni))
+        return FALSE;
+    if (RegGetValueW(HKEY_CURRENT_USER, L"Control Panel\\Accessibility\\HighContrast", L"High Contrast Scheme",
+            RRF_RT_REG_SZ, NULL, Scheme, &Size) != ERROR_SUCCESS)
+        Scheme[0] = 0;
+    return TRUE;
+}
+
+static BOOL
+GetHighContrastW(UINT uiParam, LPHIGHCONTRASTW HighContrast, UINT fWinIni)
+{
+    HIGHCONTRASTW Request;
+    WCHAR Scheme[MAX_PATH];
+
+    if (!HighContrast || HighContrast->cbSize != sizeof(HIGHCONTRASTW))
+        return NtUserSystemParametersInfo(SPI_GETHIGHCONTRAST, uiParam, HighContrast, fWinIni);
+    if (!QueryHighContrast(uiParam, fWinIni, &Request, Scheme))
+        return FALSE;
+
+    RtlAcquireSRWLockExclusive(&HighContrastLock);
+    if (wcscmp(HighContrastSchemeW, Scheme))
+        RtlCopyMemory(HighContrastSchemeW, Scheme, (wcslen(Scheme) + 1) * sizeof(WCHAR));
+    RtlReleaseSRWLockExclusive(&HighContrastLock);
+
+    HighContrast->dwFlags = Request.dwFlags;
+    HighContrast->lpszDefaultScheme = HighContrastSchemeW;
+    return TRUE;
+}
+
 /***********************************************************************
  *		SystemParametersInfoW (USER32.@)
  */
 BOOL WINAPI RealSystemParametersInfoW( UINT action, UINT val, void *ptr, UINT winini )
 {
+    if (action == SPI_GETHIGHCONTRAST)
+        return GetHighContrastW(val, ptr, winini);
     return NtUserSystemParametersInfo( action, val, ptr, winini );
 }
 
@@ -338,23 +381,33 @@ BOOL WINAPI RealSystemParametersInfoA( UINT uiAction, UINT uiParam,
         break;
     }
 
-    case SPI_GETHIGHCONTRAST:			/*     66  WINVER >= 0x400 */
+    case SPI_GETHIGHCONTRAST:
     {
-	HIGHCONTRASTW tmp;
-        LPHIGHCONTRASTA lphcA = pvParam;
-	if (lphcA && lphcA->cbSize == sizeof(HIGHCONTRASTA))
-	{
-	    tmp.cbSize = sizeof(HIGHCONTRASTW);
-	    ret = RealSystemParametersInfoW( uiAction, uiParam, &tmp, fuWinIni );
-	    if (ret)
-	    {
-		lphcA->dwFlags = tmp.dwFlags;
-		lphcA->lpszDefaultScheme = NULL;  /* FIXME? */
-	    }
-	}
-	else
-	    ret = FALSE;
-	break;
+        LPHIGHCONTRASTA HighContrast = (LPHIGHCONTRASTA)pvParam;
+        HIGHCONTRASTW Wide;
+        WCHAR Scheme[MAX_PATH];
+        CHAR AnsiScheme[sizeof(HighContrastSchemeA)];
+        int Length;
+
+        if (!HighContrast || HighContrast->cbSize != sizeof(HIGHCONTRASTA))
+        {
+            SetLastError(ERROR_INVALID_PARAMETER);
+            return FALSE;
+        }
+        if (!QueryHighContrast(uiParam, fuWinIni, &Wide, Scheme))
+            return FALSE;
+        Length = WideCharToMultiByte(CP_ACP, 0, Scheme, -1, AnsiScheme, sizeof(AnsiScheme), NULL, NULL);
+        if (!Length)
+            return FALSE;
+
+        RtlAcquireSRWLockExclusive(&HighContrastLock);
+        if (strcmp(HighContrastSchemeA, AnsiScheme))
+            RtlCopyMemory(HighContrastSchemeA, AnsiScheme, Length);
+        RtlReleaseSRWLockExclusive(&HighContrastLock);
+
+        HighContrast->dwFlags = Wide.dwFlags;
+        HighContrast->lpszDefaultScheme = HighContrastSchemeA;
+        return TRUE;
     }
 
     case SPI_GETDESKWALLPAPER:                  /*     115 */
