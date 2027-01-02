@@ -378,6 +378,7 @@ set(COMPAT_RUNTIME_MODULES
     shfolder
     shlwapi
     slc
+    slwga
     sndvolsso
     snmpapi
     softpub

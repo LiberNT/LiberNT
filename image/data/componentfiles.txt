@@ -880,6 +880,7 @@ windows/system32/shlwapi.dll
 windows/system32/shsvcs.dll
 windows/system32/shutdown.exe
 windows/system32/slc.dll
+windows/system32/slwga.dll
 windows/system32/smss.exe
 windows/system32/sndvolsso.dll
 windows/system32/snmpapi.dll
@@ -1453,6 +1454,7 @@ windows/syswow64/shfolder.dll
 windows/syswow64/shlwapi.dll
 windows/syswow64/shutdown.exe
 windows/syswow64/slc.dll
+windows/syswow64/slwga.dll
 windows/syswow64/sndvolsso.dll
 windows/syswow64/snmpapi.dll
 windows/syswow64/softpub.dll
