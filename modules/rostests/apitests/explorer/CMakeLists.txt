@@ -23,6 +23,7 @@ list(APPEND SOURCE
     SecondaryClockPanel.c
     SecondaryTaskbarFullScreen.c
     SecondaryTaskbars.c
+    ShellFonts.c
     ShowDesktopHotkey.c
     StartButton.c
     StartSearchCommand.c
