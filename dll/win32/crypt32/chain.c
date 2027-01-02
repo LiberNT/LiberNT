@@ -2836,6 +2836,10 @@ static void CRYPT_VerifyChainRevocation(const CertificateChainEngine *engine,
  const CERT_CHAIN_PARA *pChainPara, DWORD chainFlags)
 {
     DWORD cContext;
+#ifdef __LIBERNT__
+    BOOL partial = !!(chain->TrustStatus.dwErrorStatus & CERT_TRUST_IS_PARTIAL_CHAIN);
+    BOOL trusted = !partial && !(chain->TrustStatus.dwErrorStatus & CERT_TRUST_IS_UNTRUSTED_ROOT);
+#endif
 
     if (chainFlags & CERT_CHAIN_REVOCATION_CHECK_END_CERT)
         cContext = 1;
@@ -2846,8 +2850,13 @@ static void CRYPT_VerifyChainRevocation(const CertificateChainEngine *engine,
 
         for (i = 0, cContext = 0; i < chain->cChain; i++)
         {
+#ifdef __LIBERNT__
+            if (i < chain->cChain - 1 || partial ||
+             chainFlags & CERT_CHAIN_REVOCATION_CHECK_CHAIN)
+#else
             if (i < chain->cChain - 1 ||
              chainFlags & CERT_CHAIN_REVOCATION_CHECK_CHAIN)
+#endif
                 cContext += chain->rgpChain[i]->cElement;
             else
                 cContext += chain->rgpChain[i]->cElement - 1;
@@ -2862,6 +2871,10 @@ static void CRYPT_VerifyChainRevocation(const CertificateChainEngine *engine,
         CERT_REVOCATION_STATUS revocationStatus =
          { sizeof(revocationStatus), 0 };
         BOOL ret;
+#ifdef __LIBERNT__
+        DWORD rootIndex = MAXDWORD;
+        BOOL rootRevoked = FALSE;
+#endif
 
         revocationFlags = CERT_VERIFY_REV_CHAIN_FLAG;
         if (chainFlags & CERT_CHAIN_REVOCATION_CHECK_CACHE_ONLY)
@@ -2890,6 +2903,22 @@ static void CRYPT_VerifyChainRevocation(const CertificateChainEngine *engine,
             revocationPara.dwUrlRetrievalTimeout = engine->dwUrlRetrievalTimeout;
         if (!revocationPara.dwUrlRetrievalTimeout && (chainFlags & CERT_CHAIN_REVOCATION_ACCUMULATIVE_TIMEOUT))
             revocationPara.dwUrlRetrievalTimeout = CHAIN_DEFAULT_ACCUMULATIVE_URL_TIMEOUT;
+        if (!partial)
+        {
+            const CERT_SIMPLE_CHAIN *last = chain->rgpChain[chain->cChain - 1];
+            PCCERT_CONTEXT root = last->rgpElement[last->cElement - 1]->pCertContext;
+
+            for (i = 0, rootIndex = last->cElement - 1; i < chain->cChain - 1; i++)
+                rootIndex += chain->rgpChain[i]->cElement;
+            if (trusted && rootIndex < cContext)
+            {
+                revocationPara.pIssuerCert = root;
+                rootRevoked = !CertVerifyRevocation(X509_ASN_ENCODING,
+                 CERT_CONTEXT_REVOCATION_TYPE, 1, (void **)&root,
+                 revocationFlags, &revocationPara, &revocationStatus) &&
+                 revocationStatus.dwError == CRYPT_E_REVOKED;
+            }
+        }
 #endif
         for (i = 0, iContext = 0; iContext < cContext && i < chain->cChain; i++)
         {
@@ -2904,6 +2933,22 @@ static void CRYPT_VerifyChainRevocation(const CertificateChainEngine *engine,
                      chain->rgpChain[i]->rgpElement[j + 1]->pCertContext;
                 else
                     revocationPara.pIssuerCert = NULL;
+#ifdef __LIBERNT__
+                if (iContext == rootIndex)
+                {
+                    revocationStatus.dwError = CRYPT_E_REVOKED;
+                    ret = !rootRevoked;
+                }
+                else if (!trusted || rootRevoked)
+                {
+                    revocationStatus.dwError = CRYPT_E_REVOCATION_OFFLINE;
+                    ret = FALSE;
+                }
+                else
+                    ret = CertVerifyRevocation(X509_ASN_ENCODING,
+                     CERT_CONTEXT_REVOCATION_TYPE, 1, (void **)&certToCheck,
+                     revocationFlags, &revocationPara, &revocationStatus);
+#else
                 ret = CertVerifyRevocation(X509_ASN_ENCODING,
                  CERT_CONTEXT_REVOCATION_TYPE, 1, (void **)&certToCheck,
                  revocationFlags, &revocationPara, &revocationStatus);
@@ -2911,6 +2956,7 @@ static void CRYPT_VerifyChainRevocation(const CertificateChainEngine *engine,
                 if (!ret && chainFlags & CERT_CHAIN_REVOCATION_CHECK_CHAIN
                     && revocationStatus.dwError == CRYPT_E_NO_REVOCATION_CHECK && revocationPara.pIssuerCert == NULL)
                     ret = TRUE;
+#endif
 
                 if (!ret)
                 {
@@ -2949,6 +2995,9 @@ static void CRYPT_VerifyChainRevocation(const CertificateChainEngine *engine,
                         /* FIXME: set element's pRevocationInfo member */
                         element->TrustStatus.dwErrorStatus |= error;
                     }
+#ifdef __LIBERNT__
+                    chain->rgpChain[i]->TrustStatus.dwErrorStatus |= error;
+#endif
                     chain->TrustStatus.dwErrorStatus |= error;
                 }
             }
