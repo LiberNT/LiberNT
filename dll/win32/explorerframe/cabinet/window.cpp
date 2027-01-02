@@ -197,6 +197,8 @@ CCabinetWindow::CCabinetWindow() :
     m_WindowIcons(),
     m_DetailsIconHandle(NULL),
     m_DetailsBitmap(NULL),
+    m_FullScreen(FALSE),
+    m_RestoreStyle(0),
     m_InHistoryNavigation(FALSE),
     m_FocusViewOnNavigate(FALSE),
     m_NavigationDepth(0),
@@ -2172,7 +2174,9 @@ CCabinetWindow::SavePlacement()
     WCHAR name[32];
     HKEY key;
 
-    if (!GetWindowPlacement(m_hwnd, &placement))
+    if (m_FullScreen)
+        placement = m_RestorePlacement;
+    else if (!GetWindowPlacement(m_hwnd, &placement))
         return;
     StringCchPrintfW(name, _countof(name), L"Placement%u", GetDpiForWindow(m_hwnd));
     if (RegCreateKeyExW(HKEY_CURRENT_USER, L"Software\\LiberNT\\Explorer", 0, NULL, 0, KEY_SET_VALUE, NULL, &key,
@@ -3224,25 +3228,42 @@ void
 CCabinetWindow::NavigateHistory(int delta)
 {
     CabinetTab *tab = ActiveTab();
+
+    if (tab)
+        NavigateHistory(tab->Browser, delta);
+}
+
+HRESULT
+CCabinetWindow::NavigateHistory(IExplorerBrowser *browser, int delta)
+{
+    CabinetTab *tab = NULL;
+    HRESULT hr;
     int target;
 
+    for (int i = 0; i < m_TabCount; i++)
+    {
+        if (m_Tabs[i].Browser == browser)
+            tab = &m_Tabs[i];
+    }
     if (!tab)
-        return;
+        return E_FAIL;
     target = tab->HistoryIndex + delta;
     if (target < 0 || target >= tab->HistoryCount)
-        return;
+        return E_FAIL;
     FreeViewState(&tab->PendingView);
     if (tab->HistoryView[target].Focus)
         tab->PendingView.Focus = ILClone(tab->HistoryView[target].Focus);
     tab->PendingView.Scroll = tab->HistoryView[target].Scroll;
     tab->PendingView.HasScroll = tab->HistoryView[target].HasScroll;
     m_InHistoryNavigation = TRUE;
-    if (SUCCEEDED(BrowseTab(tab, tab->History[target])))
+    hr = BrowseTab(tab, tab->History[target]);
+    if (SUCCEEDED(hr))
         tab->HistoryIndex = target;
     else
         FreeViewState(&tab->PendingView);
     m_InHistoryNavigation = FALSE;
     UpdateCommands();
+    return hr;
 }
 
 void
@@ -3669,6 +3690,57 @@ CCabinetWindow::NavigationRoot(IShellItem *item)
     }
     CoTaskMemFree(name);
     return found;
+}
+
+void
+CCabinetWindow::SetFullScreen(BOOL fullScreen)
+{
+    MONITORINFO monitor = { sizeof(monitor) };
+    LONG style = GetWindowLongW(m_hwnd, GWL_STYLE);
+
+    if (!m_FullScreen == !fullScreen)
+        return;
+    if (fullScreen)
+    {
+        m_RestorePlacement.length = sizeof(m_RestorePlacement);
+        if (!GetWindowPlacement(m_hwnd, &m_RestorePlacement) ||
+            !GetMonitorInfoW(MonitorFromWindow(m_hwnd, MONITOR_DEFAULTTONEAREST), &monitor))
+            return;
+        const RECT &rc = monitor.rcMonitor;
+        m_FullScreen = TRUE;
+        m_RestoreStyle = style;
+        SetWindowLongW(m_hwnd, GWL_STYLE, style & ~(WS_CAPTION | WS_THICKFRAME | WS_MAXIMIZEBOX | WS_MAXIMIZE));
+        SetWindowPos(m_hwnd, HWND_TOP, rc.left, rc.top, rc.right - rc.left, rc.bottom - rc.top,
+                     SWP_NOACTIVATE | SWP_FRAMECHANGED);
+        return;
+    }
+    m_FullScreen = FALSE;
+    SetWindowLongW(m_hwnd, GWL_STYLE, (style & (WS_VISIBLE | WS_MINIMIZE)) |
+                                      (m_RestoreStyle & ~(WS_VISIBLE | WS_MINIMIZE | WS_MAXIMIZE)));
+    if (!IsWindowVisible(m_hwnd))
+        m_RestorePlacement.showCmd = SW_HIDE;
+    SetWindowPlacement(m_hwnd, &m_RestorePlacement);
+    SetWindowPos(m_hwnd, NULL, 0, 0, 0, 0,
+                 SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
+}
+
+void
+CCabinetWindow::SetResizable(BOOL resizable)
+{
+    LONG style = m_FullScreen ? m_RestoreStyle : GetWindowLongW(m_hwnd, GWL_STYLE);
+
+    if (resizable)
+        style |= WS_THICKFRAME | WS_MAXIMIZEBOX;
+    else
+        style &= ~(WS_THICKFRAME | WS_MAXIMIZEBOX);
+    if (m_FullScreen)
+    {
+        m_RestoreStyle = style;
+        return;
+    }
+    SetWindowLongW(m_hwnd, GWL_STYLE, style);
+    SetWindowPos(m_hwnd, NULL, 0, 0, 0, 0,
+                 SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
 }
 
 void
@@ -5720,11 +5792,12 @@ CCabinetWindow::HandleMessage(UINT msg, WPARAM wParam, LPARAM lParam)
             RECT client;
             UINT dpi = GetDpiForWindow(m_hwnd);
             int border = GetSystemMetricsForDpi(SM_CYSIZEFRAME, dpi) + GetSystemMetricsForDpi(SM_CXPADDEDBORDER, dpi);
-            if (hit != HTCLIENT)
+            if (hit != HTCLIENT || m_FullScreen)
                 return hit;
             ScreenToClient(m_hwnd, &pt);
             GetClientRect(m_hwnd, &client);
-            if (ClientCaption() && !IsZoomed(m_hwnd) && pt.y < border)
+            if (ClientCaption() && !IsZoomed(m_hwnd) && pt.y < border &&
+                (GetWindowLongW(m_hwnd, GWL_STYLE) & WS_THICKFRAME))
             {
                 if (pt.x < border * 2)
                     return HTTOPLEFT;

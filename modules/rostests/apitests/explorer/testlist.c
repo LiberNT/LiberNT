@@ -36,6 +36,7 @@ extern void func_EarzuListHeader(void);
 extern void func_FilesNavSelection(void);
 extern void func_FilesNavigation(void);
 extern void func_FolderIcons(void);
+extern void func_FolderAutomation(void);
 extern void func_FolderNavigation(void);
 extern void func_MinimizeTarget(void);
 extern void func_OpenFolderCalls(void);
@@ -114,6 +115,7 @@ const struct test winetest_testlist[] =
     { "FilesNavSelection", func_FilesNavSelection },
     { "FilesNavigation", func_FilesNavigation },
     { "FolderIcons", func_FolderIcons },
+    { "FolderAutomation", func_FolderAutomation },
     { "FolderNavigation", func_FolderNavigation },
     { "MinimizeTarget", func_MinimizeTarget },
     { "OpenFolderCalls", func_OpenFolderCalls },
