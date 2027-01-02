@@ -5,9 +5,13 @@ include_directories(${LIBERNT_SOURCE_DIR}/sdk/lib/skiplist)
 list(APPEND SOURCE
     forms.c
     jobs.c
+    jobstate.c
+    jobstate.h
     main.c
     monitors.c
     notifications.c
+    outputpath.c
+    outputpath.h
     ports.c
     precomp.h
     printerdata.c

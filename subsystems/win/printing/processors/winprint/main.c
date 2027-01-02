@@ -6,6 +6,7 @@
  */
 
 #include "precomp.h"
+#include "jobstate.h"
 
 // Local Constants
 static PCWSTR _pwszDatatypes[] = {
@@ -57,7 +58,7 @@ ClosePrintProcessor(HANDLE hPrintProcessor)
         DllFreeSplStr(pHandle->pwszPrinterPort);
 
     // Finally free the WINSPOOL_HANDLE structure itself.
-    DllFreeSplMem(pHandle);
+    LntWinprintFreeJob(pHandle);
     dwErrorCode = ERROR_SUCCESS;
 
 Cleanup:
@@ -68,10 +69,17 @@ Cleanup:
 BOOL WINAPI
 ControlPrintProcessor(HANDLE hPrintProcessor, DWORD Command)
 {
+    PWINPRINT_HANDLE pHandle = (PWINPRINT_HANDLE)hPrintProcessor;
+
     TRACE("ControlPrintProcessor(%p, %lu)\n", hPrintProcessor, Command);
 
-    UNIMPLEMENTED;
-    return FALSE;
+    if (!pHandle)
+    {
+        SetLastError(ERROR_INVALID_HANDLE);
+        return FALSE;
+    }
+
+    return LntWinprintControlJob(pHandle, Command);
 }
 
 /**
@@ -203,7 +211,9 @@ OpenPrintProcessor(PWSTR pPrinterName, PPRINTPROCESSOROPENDATA pPrintProcessorOp
     }
 
     // Create a new WINPRINT_HANDLE structure and fill the relevant fields.
-    pHandle = DllAllocSplMem(sizeof(WINPRINT_HANDLE));
+    pHandle = LntWinprintAllocateJob();
+    if (!pHandle)
+        return NULL;
 
     // Check what datatype was given.
     if (_wcsicmp(pPrintProcessorOpenData->pDatatype, L"RAW") == 0)
@@ -230,7 +240,7 @@ OpenPrintProcessor(PWSTR pPrinterName, PPRINTPROCESSOROPENDATA pPrintProcessorOp
 
 Cleanup:
     if (pHandle)
-        DllFreeSplMem(pHandle);
+        LntWinprintFreeJob(pHandle);
 
     SetLastError(dwErrorCode);
     return hReturnValue;
