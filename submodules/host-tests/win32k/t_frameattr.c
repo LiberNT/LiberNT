@@ -591,6 +591,16 @@ static VOID TestCaptionButtons(VOID)
     Out = Fill(&Main);
     HOST_CHECK_MSG(Out.CaptionState == State && RectIs(&Out.CaptionButtons[DWM_CAPTION_BUTTON_MAXIMIZE], 46, 1, 92, 30),
                    "an extended frame loses its caption buttons");
+
+    PutProp(&Main, DWM_PROP_FRAME_ALPHA, 0);
+    PutProp(&Main, DWM_PROP_THEMED_FRAME, 1);
+    PutProp(&Main, DWM_PROP_CAPTION_STATE, (ULONG_PTR)(LONG_PTR)(LONG)State);
+    Out = Fill(&Main);
+    HOST_CHECK_MSG(Out.CaptionState == State, "the sign-extended state of a 32-bit program is published as %lx",
+                   (unsigned long)Out.CaptionState);
+    HOST_CHECK_MSG(RectIs(&Out.CaptionButtons[DWM_CAPTION_BUTTON_CLOSE], 354, 1, 400, 30) &&
+                   RectIs(&Out.CaptionButtons[DWM_CAPTION_BUTTON_MAXIMIZE], 46, 1, 92, 30),
+                   "a 32-bit program has no caption buttons");
 }
 
 /* WS_EX_WINDOWEDGE alone is no frame: a dialog that gave its whole area to the client has no edge to draw */
