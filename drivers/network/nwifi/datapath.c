@@ -15,6 +15,10 @@
 #define SNAP_LLC_SSAP       0xAA
 #define SNAP_LLC_CONTROL    0x03
 
+/* Space a miniport may retreat into to grow the 802.11 header in place. A fourth address (6 bytes), QoS control (2),
+ * HT control (4) and a TKIP, CCMP or GCMP header (8) take 20; the rest is margin. NDIS adds an MDL to a longer retreat. */
+#define NWIFI_TX_HEADROOM   64
+
 /* Per-NBL context accessor (the pool rounds this structure for NDIS alignment). */
 #define NWIFI_NBL_CTX(_nbl) \
     ((PNWIFI_NBL_CONTEXT)NET_BUFFER_LIST_CONTEXT_DATA_START(_nbl))
@@ -84,13 +88,14 @@ NwifiBuildNbl(
     _In_ NDIS_HANDLE Pool,
     _In_ PUCHAR FrameBuffer,
     _In_ ULONG FrameLength,
+    _In_ ULONG Headroom,
     _In_opt_ PNET_BUFFER_LIST OriginalNbl)
 {
     PMDL Mdl;
     PNET_BUFFER_LIST Nbl;
     PNWIFI_NBL_CONTEXT Ctx;
 
-    Mdl = NdisAllocateMdl(Adapter->FilterHandle, FrameBuffer, FrameLength);
+    Mdl = NdisAllocateMdl(Adapter->FilterHandle, FrameBuffer, Headroom + FrameLength);
     if (Mdl == NULL)
     {
         return NULL;
@@ -100,7 +105,7 @@ NwifiBuildNbl(
                                                 NWIFI_NBL_CONTEXT_SIZE,
                                                 0,
                                                 Mdl,
-                                                0,
+                                                Headroom,
                                                 FrameLength);
     if (Nbl == NULL)
     {
@@ -225,6 +230,7 @@ NwifiTranslateTxFrame(
     ULONG EthLength;
     ULONG PayloadLength;
     ULONG FrameLength;
+    PUCHAR Buffer;
     PUCHAR Frame;
     PIEEE80211_MAC_HEADER MacHeader;
     PRFC1042_SNAP_HEADER Snap;
@@ -249,12 +255,13 @@ NwifiTranslateTxFrame(
 
     /* New 802.11 frame: MAC header + SNAP + payload (Ethernet addrs/type dropped). */
     FrameLength = IEEE80211_MAC_HEADER_LEN + RFC1042_SNAP_HEADER_LEN + PayloadLength;
-    Frame = (PUCHAR)NwifiAllocate(FrameLength);
-    if (Frame == NULL)
+    Buffer = (PUCHAR)NwifiAllocate(NWIFI_TX_HEADROOM + FrameLength);
+    if (Buffer == NULL)
     {
         return NULL;
     }
 
+    Frame = Buffer + NWIFI_TX_HEADROOM;
     MacHeader = (PIEEE80211_MAC_HEADER)Frame;
     MacHeader->FrameControl[0] = IEEE80211_FC0_VERSION_0 |
                                  IEEE80211_FC0_TYPE_DATA |
@@ -286,10 +293,10 @@ NwifiTranslateTxFrame(
     Payload = Frame + IEEE80211_MAC_HEADER_LEN + RFC1042_SNAP_HEADER_LEN;
     RtlCopyMemory(Payload, &Eth[ETH_HEADER_LEN], PayloadLength);
 
-    Nbl = NwifiBuildNbl(Adapter, Adapter->TxNblPool, Frame, FrameLength, OriginalNbl);
+    Nbl = NwifiBuildNbl(Adapter, Adapter->TxNblPool, Buffer, FrameLength, NWIFI_TX_HEADROOM, OriginalNbl);
     if (Nbl == NULL)
     {
-        NwifiFree(Frame);
+        NwifiFree(Buffer);
         return NULL;
     }
 
@@ -481,6 +488,7 @@ NwifiInjectL2Frame(
     _In_opt_ PNWIFI_SEND_WAIT SendWait)
 {
     ULONG FrameLength;
+    PUCHAR Buffer;
     PUCHAR Frame;
     PIEEE80211_MAC_HEADER MacHeader;
     PRFC1042_SNAP_HEADER Snap;
@@ -495,12 +503,13 @@ NwifiInjectL2Frame(
     }
 
     FrameLength = IEEE80211_MAC_HEADER_LEN + RFC1042_SNAP_HEADER_LEN + PayloadLength;
-    Frame = (PUCHAR)NwifiAllocate(FrameLength);
-    if (Frame == NULL)
+    Buffer = (PUCHAR)NwifiAllocate(NWIFI_TX_HEADROOM + FrameLength);
+    if (Buffer == NULL)
     {
         return NDIS_STATUS_RESOURCES;
     }
 
+    Frame = Buffer + NWIFI_TX_HEADROOM;
     MacHeader = (PIEEE80211_MAC_HEADER)Frame;
     MacHeader->FrameControl[0] = IEEE80211_FC0_VERSION_0 |
                                  IEEE80211_FC0_TYPE_DATA |
@@ -533,10 +542,10 @@ NwifiInjectL2Frame(
     RtlCopyMemory(Frame + IEEE80211_MAC_HEADER_LEN + RFC1042_SNAP_HEADER_LEN,
                   Payload, PayloadLength);
 
-    Nbl = NwifiBuildNbl(Adapter, Adapter->TxNblPool, Frame, FrameLength, NULL);
+    Nbl = NwifiBuildNbl(Adapter, Adapter->TxNblPool, Buffer, FrameLength, NWIFI_TX_HEADROOM, NULL);
     if (Nbl == NULL)
     {
-        NwifiFree(Frame);
+        NwifiFree(Buffer);
         return NDIS_STATUS_RESOURCES;
     }
 
@@ -710,7 +719,7 @@ NwifiTranslateRxFrame(
     Eth[ETH_TYPE_OFFSET + 1] = Snap->EtherType[1];
     RtlCopyMemory(&Eth[ETH_HEADER_LEN], Payload, PayloadLength);
 
-    Nbl = NwifiBuildNbl(Adapter, Adapter->RxNblPool, Eth, EthLength, NULL);
+    Nbl = NwifiBuildNbl(Adapter, Adapter->RxNblPool, Eth, EthLength, 0, NULL);
     if (Nbl == NULL)
     {
         NwifiFree(Eth);

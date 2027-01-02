@@ -742,10 +742,11 @@ NdisMAllocateNetBufferSGList(
     MdlOffset = NET_BUFFER_CURRENT_MDL_OFFSET(NetBuffer);
     Length    = NET_BUFFER_DATA_LENGTH(NetBuffer);
 
-    if (Mdl == NULL || Length == 0)
+    if (Mdl == NULL || Length == 0 || Length > MAXULONG - MdlOffset)
         return NDIS_STATUS_INVALID_PARAMETER;
 
-    CurrentVa = (PUCHAR)MmGetMdlVirtualAddress(Mdl) + MdlOffset;
+    CurrentVa = MmGetMdlVirtualAddress(Mdl);
+    Length += MdlOffset;
 
     /* NDIS_SG_LIST_WRITE_TO_DEVICE == 0x01 — for TX direction (most sends).
      * The symbol isn't in the ReactOS NDIS headers yet; use the literal. */
