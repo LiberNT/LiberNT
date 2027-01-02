@@ -277,7 +277,7 @@ NpCancelDataQueueIrp(IN PDEVICE_OBJECT DeviceObject,
 
     if (DeviceObject)
     {
-        NpReleaseVcb();
+        NpReleaseExclusiveVcb();
         FsRtlExitFileSystem();
     }
 

@@ -379,7 +379,6 @@ DriverEntry(IN PDRIVER_OBJECT DriverObject,
     Status = NpCreateDefaultPipeSecurityDescriptor(NULL, &NpVcb->DefaultPipeSecurityDescriptor);
     if (!NT_SUCCESS(Status))
     {
-        ExDeleteResourceLite(&NpVcb->Lock);
         IoDeleteDevice(DeviceObject);
         NpUninitializeAliases();
         return Status;
@@ -391,7 +390,6 @@ DriverEntry(IN PDRIVER_OBJECT DriverObject,
         ASSERT(NpVcb->RootDcb == NULL);
         ASSERT(NpVcb->DefaultPipeSecurityDescriptor != NULL);
         ExFreePoolWithTag(NpVcb->DefaultPipeSecurityDescriptor, NPFS_CCB_TAG);
-        ExDeleteResourceLite(&NpVcb->Lock);
         IoDeleteDevice(DeviceObject);
         NpUninitializeAliases();
         return Status;

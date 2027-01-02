@@ -47,7 +47,7 @@ NpCommonCleanup(IN PDEVICE_OBJECT DeviceObject,
         NpSetClosingPipeState(Ccb, Irp, NamedPipeEnd, &DeferredList);
     }
 
-    NpReleaseVcb();
+    NpReleaseExclusiveVcb();
     NpCompleteDeferredIrps(&DeferredList);
 
     return STATUS_SUCCESS;

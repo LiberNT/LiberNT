@@ -254,7 +254,7 @@ typedef struct _NP_NONPAGED_CCB
 {
     NODE_TYPE_CODE NodeType;
     PNP_EVENT_BUFFER EventBuffer[2];
-    ERESOURCE Lock;
+    ULONG_PTR Lock;
 } NP_NONPAGED_CCB, *PNP_NONPAGED_CCB;
 
 /* A Client Control Block (CCB) */
@@ -297,7 +297,8 @@ typedef struct _NP_VCB
     ULONG ReferenceCount;
     PNP_DCB RootDcb;
     UNICODE_PREFIX_TABLE PrefixTable;
-    ERESOURCE Lock;
+    ULONG_PTR Lock;
+    PKTHREAD LockOwner;
     RTL_GENERIC_TABLE EventTable;
     NP_WAIT_QUEUE WaitQueue;
     PSECURITY_DESCRIPTOR DefaultPipeSecurityDescriptor;
@@ -342,27 +343,43 @@ typedef struct _NP_CLIENT_PROCESS
 /* Functions to lock/unlock the global VCB lock */
 
 FORCEINLINE
+BOOLEAN
+NpIsVcbLockedExclusive(VOID)
+{
+    return ReadPointerNoFence((PVOID volatile *)&NpVcb->LockOwner) == KeGetCurrentThread();
+}
+
+FORCEINLINE
 VOID
 NpAcquireSharedVcb(VOID)
 {
-    /* Acquire the lock in shared mode */
-    ExAcquireResourceSharedLite(&NpVcb->Lock, TRUE);
+    ASSERT(!NpIsVcbLockedExclusive());
+    ExAcquirePushLockShared(&NpVcb->Lock);
+}
+
+FORCEINLINE
+VOID
+NpReleaseSharedVcb(VOID)
+{
+    ExReleasePushLockShared(&NpVcb->Lock);
 }
 
 FORCEINLINE
 VOID
 NpAcquireExclusiveVcb(VOID)
 {
-    /* Acquire the lock in exclusive mode */
-    ExAcquireResourceExclusiveLite(&NpVcb->Lock, TRUE);
+    ASSERT(!NpIsVcbLockedExclusive());
+    ExAcquirePushLockExclusive(&NpVcb->Lock);
+    WritePointerNoFence((PVOID volatile *)&NpVcb->LockOwner, KeGetCurrentThread());
 }
 
 FORCEINLINE
 VOID
-NpReleaseVcb(VOID)
+NpReleaseExclusiveVcb(VOID)
 {
-    /* Release the lock */
-    ExReleaseResourceLite(&NpVcb->Lock);
+    ASSERT(NpIsVcbLockedExclusive());
+    WritePointerNoFence((PVOID volatile *)&NpVcb->LockOwner, NULL);
+    ExReleasePushLockExclusive(&NpVcb->Lock);
 }
 
 //

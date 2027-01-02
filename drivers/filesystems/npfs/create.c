@@ -502,7 +502,7 @@ NpFsdCreate(IN PDEVICE_OBJECT DeviceObject,
                                  &DeferredList);
 
 Quickie:
-    NpReleaseVcb();
+    NpReleaseExclusiveVcb();
     NpCompleteDeferredIrps(&DeferredList);
     FsRtlExitFileSystem();
 
@@ -970,7 +970,7 @@ NpFsdCreateNamedPipe(IN PDEVICE_OBJECT DeviceObject,
                                          &DeferredList);
 
 Quickie:
-    NpReleaseVcb();
+    NpReleaseExclusiveVcb();
     NpCompleteDeferredIrps(&DeferredList);
     FsRtlExitFileSystem();
 

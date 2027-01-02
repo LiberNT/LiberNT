@@ -158,6 +158,7 @@ extern void func_ProcessImageRename(void);
 extern void func_ProcessInitModuleName(void);
 extern void func_PipeRelisten(void);
 extern void func_PipeTransactMoreData(void);
+extern void func_PipeWriterSwitches(void);
 extern void func_PipeZeroLengthRead(void);
 extern void func_WaitNamedPipeName(void);
 extern void func_WTSGetServiceSessionId(void);
@@ -591,6 +592,7 @@ const struct test winetest_testlist[] =
     { "ProcessInitModuleName",       func_ProcessInitModuleName },
     { "PipeRelisten",                func_PipeRelisten },
     { "PipeTransactMoreData",        func_PipeTransactMoreData },
+    { "PipeWriterSwitches",          func_PipeWriterSwitches },
     { "PipeZeroLengthRead",          func_PipeZeroLengthRead },
     { "WaitNamedPipeName",           func_WaitNamedPipeName },
     { "WTSGetServiceSessionId",      func_WTSGetServiceSessionId },

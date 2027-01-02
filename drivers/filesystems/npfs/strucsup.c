@@ -135,7 +135,6 @@ NpDeleteCcb(IN PNP_CCB Ccb,
         NpUninitializeDataQueue(&Ccb->DataQueue[FILE_PIPE_INBOUND]);
         NpUninitializeDataQueue(&Ccb->DataQueue[FILE_PIPE_OUTBOUND]);
         NpCheckForNotify(Ccb->Fcb->ParentDcb, FALSE, ListEntry);
-        ExDeleteResourceLite(&Ccb->NonPagedCcb->Lock);
         NpFreeAttributes(&Ccb->ConnectionAttributes);
         NpFreeAttributes(&Ccb->HandleAttributes[FILE_PIPE_CLIENT_END]);
         NpFreeAttributes(&Ccb->HandleAttributes[FILE_PIPE_SERVER_END]);
@@ -165,7 +164,7 @@ NpInitializeVcb(VOID)
 
     NpVcb->NodeType = NPFS_NTC_VCB;
     RtlInitializeUnicodePrefix(&NpVcb->PrefixTable);
-    ExInitializeResourceLite(&NpVcb->Lock);
+    ExInitializePushLock(&NpVcb->Lock);
     RtlInitializeGenericTable(&NpVcb->EventTable,
                               NpEventTableCompareRoutine,
                               NpEventTableAllocate,
@@ -415,7 +414,7 @@ NpCreateCcb(IN PNP_FCB Fcb,
     Fcb->CurrentInstances++;
     Fcb->ServerOpenCount++;
     InitializeListHead(&Ccb->IrpList);
-    ExInitializeResourceLite(&Ccb->NonPagedCcb->Lock);
+    ExInitializePushLock(&Ccb->NonPagedCcb->Lock);
     *NewCcb = Ccb;
     return STATUS_SUCCESS;
 }

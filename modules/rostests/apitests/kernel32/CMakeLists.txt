@@ -161,6 +161,7 @@ list(APPEND SOURCE
     ProcessImageRename.c
     PipeRelisten.c
     PipeTransactMoreData.c
+    PipeWriterSwitches.c
     PipeZeroLengthRead.c
     WaitNamedPipeName.c
     WTSGetServiceSessionId.c

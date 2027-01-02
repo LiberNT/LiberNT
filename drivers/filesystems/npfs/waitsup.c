@@ -211,7 +211,7 @@ NpCancelWaiter(IN PNP_WAIT_QUEUE WaitQueue,
     {
         WaitEntry = Linkage;
         Linkage = (PNP_WAIT_QUEUE_ENTRY)Linkage->WaitQueue;
-        ObDereferenceObject(WaitEntry->FileObject);
+        ObDereferenceObjectDeferDelete(WaitEntry->FileObject);
         ExFreePool(WaitEntry);
     }
 

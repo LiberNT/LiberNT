@@ -46,7 +46,7 @@ NpCommonClose(IN PDEVICE_OBJECT DeviceObject,
         --NpVcb->ReferenceCount;
     }
 
-    NpReleaseVcb();
+    NpReleaseExclusiveVcb();
     NpCompleteDeferredIrps(&DeferredList);
 
     Irp->IoStatus.Status = STATUS_SUCCESS;
