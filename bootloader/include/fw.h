@@ -230,6 +230,8 @@ FwPrepareRuntimeServices(
     _Inout_ struct _VIRTUAL_EFI_RUNTIME_SERVICES* Services);
 
 extern BOOLEAN FwDebugEnabled;
+extern BOOLEAN FwBootmarkScreen;
+extern BOOLEAN FwBootMenuScreen;
 
 VOID
 FwDebugEnable(VOID);
@@ -237,6 +239,14 @@ FwDebugEnable(VOID);
 VOID
 FwDebugPrint(
     _In_ PCSTR Text);
+
+VOID
+FwBootmarkPrint(
+    _In_z_ _Printf_format_string_ PCSTR Format,
+    ...);
+
+VOID
+FwBootmarkReset(VOID);
 
 VOID
 FwDebugAnnounce(

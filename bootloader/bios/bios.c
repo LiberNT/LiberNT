@@ -183,15 +183,16 @@ FwDebugPrint(
     if (!FwDebugEnabled)
         return;
 
+    /* The mirror goes first: if any write below hangs, the screen already shows the line */
+    if (FwDebugScreen || (FwBootmarkScreen && !FwBootMenuScreen))
+        BiosConsoleWrite(Text, (ULONG)strlen(Text));
+
     for (Next = Text; *Next; Next++)
     {
         if (*Next == '\n')
             FwArchDebugPutChar('\r');
         FwArchDebugPutChar((UCHAR)*Next);
     }
-
-    if (FwDebugScreen)
-        BiosConsoleWrite(Text, (ULONG)strlen(Text));
 }
 
 VOID

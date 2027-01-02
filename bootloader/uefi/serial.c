@@ -24,7 +24,6 @@ static ULONG UefiSerialCount;
 static BOOLEAN UefiSerialProbed;
 static BOOLEAN UefiSerialFirmwareDisabled;
 static BOOLEAN UefiSerialUseConsole;
-static BOOLEAN UefiSerialConsoleWritten;
 static BOOLEAN UefiSerialConsoleProbed;
 static BOOLEAN UefiSerialConsole;
 
@@ -269,7 +268,6 @@ UefiSerialPutChar(
     if (UefiSerialUseConsole)
     {
         GlobalSystemTable->ConOut->OutputString(GlobalSystemTable->ConOut, Text);
-        UefiSerialConsoleWritten = TRUE;
     }
     else if (FwLateDebugPutChar)
         FwLateDebugPutChar(Character);
@@ -376,6 +374,7 @@ FwDebugPrint(
 {
     PCSTR Next;
     ULONG Port;
+    BOOLEAN Mirror;
 
     if (!FwDebugEnabled)
         return;
@@ -383,7 +382,36 @@ FwDebugPrint(
     if (!UefiSerialProbed && !BootServicesExitedFlag)
         UefiSerialProbe();
 
-    UefiSerialConsoleWritten = FALSE;
+    /* The mirror goes first: if any write below hangs, the screen already shows the line */
+    Mirror = !BootServicesExitedFlag && GlobalSystemTable && GlobalSystemTable->ConOut &&
+             (FwDebugScreen || (FwBootmarkScreen && !FwBootMenuScreen)) &&
+             !(UefiSerialProbed && UefiSerialCount == 0 && UefiSerialUseConsole);
+
+    if (Mirror)
+    {
+        CHAR16 Wide[128];
+        ULONG Count = 0;
+
+        for (Next = Text; *Next; Next++)
+        {
+            if (*Next == '\n')
+                Wide[Count++] = L'\r';
+            Wide[Count++] = (UCHAR)*Next;
+            if (Count >= RTL_NUMBER_OF(Wide) - 2)
+            {
+                Wide[Count] = UNICODE_NULL;
+                GlobalSystemTable->ConOut->OutputString(GlobalSystemTable->ConOut, Wide);
+                Count = 0;
+            }
+        }
+        Wide[Count] = UNICODE_NULL;
+        if (Count)
+            GlobalSystemTable->ConOut->OutputString(GlobalSystemTable->ConOut, Wide);
+    }
+
+    BootLogWrite(Text);
+    UdpLogWrite(Text);
+
     if (!BootServicesExitedFlag && UefiSerialCount && UefiSerialFirmwareWrites)
     {
         BOOLEAN DirectWritten = FALSE;
@@ -412,31 +440,6 @@ FwDebugPrint(
                 UefiSerialPutChar('\r');
             UefiSerialPutChar(*Next);
         }
-    }
-    UdpLogWrite(Text);
-    BootLogWrite(Text);
-
-    if (FwDebugScreen && !UefiSerialConsoleWritten && !BootServicesExitedFlag && GlobalSystemTable &&
-        GlobalSystemTable->ConOut)
-    {
-        CHAR16 Wide[128];
-        ULONG Count = 0;
-
-        for (Next = Text; *Next; Next++)
-        {
-            if (*Next == '\n')
-                Wide[Count++] = L'\r';
-            Wide[Count++] = (UCHAR)*Next;
-            if (Count >= RTL_NUMBER_OF(Wide) - 2)
-            {
-                Wide[Count] = UNICODE_NULL;
-                GlobalSystemTable->ConOut->OutputString(GlobalSystemTable->ConOut, Wide);
-                Count = 0;
-            }
-        }
-        Wide[Count] = UNICODE_NULL;
-        if (Count)
-            GlobalSystemTable->ConOut->OutputString(GlobalSystemTable->ConOut, Wide);
     }
 }
 

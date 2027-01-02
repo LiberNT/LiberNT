@@ -73,6 +73,7 @@ BmStartApplication(
 
     if (Entry->FirmwareDevice)
     {
+        FwBootmarkPrint("Boot manager: starting %ls", Entry->FirmwarePath);
         Started = FwStartFirmwareApplication(Entry->FirmwareDevice, Entry->FirmwarePath, Entry->FirmwareOptions);
         if (!Started)
             FwPrint(L"%s could not be started.\r\n", Entry->FirmwarePath);
@@ -85,6 +86,8 @@ BmStartApplication(
         FwPrint(L"The boot entry has no application device or path.\r\n");
         return FALSE;
     }
+
+    FwBootmarkPrint("Boot manager: starting %ls", Path);
 
     if (BcdDevice.Ramdisk && BcdDevice.RamdiskPath[0] != UNICODE_NULL)
     {
