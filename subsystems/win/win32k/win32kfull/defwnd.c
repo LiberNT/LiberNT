@@ -683,6 +683,35 @@ W32kDefSetSizeMovePos(
                      HitTest == HTCAPTION ? SWP_NOSIZE : 0);
 }
 
+/* A window maximized or arranged on another monitor than its normal place takes that place along */
+static
+VOID
+W32kDefCarryNormalPlace(
+    _In_ PW32K_WINDOW Window,
+    _In_ const RECT *Area,
+    _Inout_ PRECT Normal)
+{
+    LONG Border = W32kWindowBorderWidth(Window, Window->Style, Window->ExStyle) - W32kGetSystemMetric(SM_CXBORDER);
+    SIZE Borders;
+    RECT From;
+    RECT FromWork;
+    RECT To;
+    RECT ToWork;
+
+    ASSERT(W32kIsUserLockedExclusive());
+    ASSERT(!(Window->Style & (WS_CHILD | WS_MINIMIZE)));
+
+    if (!W32kGetMonitorRectsLocked(Normal, MONITOR_DEFAULTTONEAREST, &From, &FromWork) ||
+        !W32kGetMonitorRectsLocked(Area, MONITOR_DEFAULTTONEAREST, &To, &ToWork) || RtlEqualMemory(&From, &To, sizeof(From)))
+    {
+        return;
+    }
+    ASSERT(From.right > From.left);
+    ASSERT(From.bottom > From.top);
+    Borders.cx = Borders.cy = max(Border, 0);
+    MultiWorkCarryPlace(&From, &To, &ToWork, &Borders, Normal);
+}
+
 static
 VOID
 W32kDefDropInZone(
@@ -692,19 +721,22 @@ W32kDefDropInZone(
     _In_ const MINMAXINFO *MinMax,
     _In_ const RECT *Normal)
 {
+    RECT Place = *Normal;
+
     ASSERT(W32kIsUserLockedExclusive());
     ASSERT(Zone != 0);
 
+    W32kDefCarryNormalPlace(Window, Area, &Place);
     if (Zone != W32K_ARRANGE_TOP)
     {
-        W32kArrangeWindow(Window, Zone, Area, &MinMax->ptMinTrackSize, Normal);
+        W32kArrangeWindow(Window, Zone, Area, &MinMax->ptMinTrackSize, &Place);
         return;
     }
     W32kForgetArrangement(Window);
     W32kShowWindow(Window, SW_MAXIMIZE);
     if (W32kWindowAlive(Window) && (Window->Style & WS_MAXIMIZE))
     {
-        Window->NormalRect = *Normal;
+        Window->NormalRect = Place;
         W32kUpdateWindowView(Window);
     }
 }

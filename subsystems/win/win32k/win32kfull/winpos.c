@@ -1438,20 +1438,31 @@ W32kGetWindowParentRect(
 
 static
 VOID
-W32kGetWindowMonitorRects(
+W32kGetPlaceMonitorRects(
     _In_ PW32K_WINDOW Window,
+    _In_ BOOLEAN Minimized,
     _Out_ PRECT Monitor,
     _Out_ PRECT Work)
 {
     RECT Rect = Window->WindowRect;
 
     /* A minimized window belongs to the monitor of its restored rectangle */
-    if (Window->Style & WS_MINIMIZE)
+    if (Minimized)
     {
         Rect = Window->NormalRect;
         W32kParentToScreenRect(Window, &Rect);
     }
     W32kGetMonitorRectsLocked(&Rect, MONITOR_DEFAULTTOPRIMARY, Monitor, Work);
+}
+
+static
+VOID
+W32kGetWindowMonitorRects(
+    _In_ PW32K_WINDOW Window,
+    _Out_ PRECT Monitor,
+    _Out_ PRECT Work)
+{
+    W32kGetPlaceMonitorRects(Window, (Window->Style & WS_MINIMIZE) != 0, Monitor, Work);
 }
 
 static
@@ -1470,11 +1481,12 @@ static
 VOID
 W32kGetMaximizedRect(
     _In_ PW32K_WINDOW Window,
+    _In_ BOOLEAN Minimized,
     _Out_ PRECT Rect)
 {
     RECT Work;
 
-    W32kGetWindowMonitorRects(Window, Rect, &Work);
+    W32kGetPlaceMonitorRects(Window, Minimized, Rect, &Work);
     if ((Window->Style & WS_MAXIMIZEBOX) && (Window->Style & WS_CAPTION) == WS_CAPTION &&
         !(Window->Style & WS_CHILD))
         *Rect = Work;
@@ -1503,9 +1515,12 @@ W32kUpdateMaximizedPosition(
         Window->MaxPosition.x = Window->MaxPosition.y = -1;
 }
 
+/* Minimized is for a window at its icon position, also when it has lost WS_MINIMIZE already */
+static
 MINMAXINFO
-W32kGetMinMaxInfo(
-    _Inout_ PW32K_WINDOW Window)
+W32kGetMinMaxInfoFrom(
+    _Inout_ PW32K_WINDOW Window,
+    _In_ BOOLEAN Minimized)
 {
     W32K_THREAD_LOCK Lock;
     MINMAXINFO MinMax;
@@ -1554,7 +1569,7 @@ W32kGetMinMaxInfo(
         return MinMax;
 
     /* Values the application left alone follow the monitor of the window */
-    W32kGetMaximizedRect(Window, &Maximized);
+    W32kGetMaximizedRect(Window, Minimized || (Window->Style & WS_MINIMIZE), &Maximized);
     W32kGetPrimaryMonitorRect(&Primary);
     if (MinMax.ptMaxSize.x == (Primary.right - Primary.left) + 2 * Overhang &&
         MinMax.ptMaxSize.y == (Primary.bottom - Primary.top) + 2 * Overhang)
@@ -1572,6 +1587,13 @@ W32kGetMinMaxInfo(
     ASSERT(MinMax.ptMaxTrackSize.x >= MinMax.ptMinTrackSize.x);
     ASSERT(MinMax.ptMaxTrackSize.y >= MinMax.ptMinTrackSize.y);
     return MinMax;
+}
+
+MINMAXINFO
+W32kGetMinMaxInfo(
+    _Inout_ PW32K_WINDOW Window)
+{
+    return W32kGetMinMaxInfoFrom(Window, FALSE);
 }
 
 typedef struct _W32K_ICON_ARRANGE
@@ -2075,7 +2097,7 @@ W32kMinMaximize(
             }
             if ((OldStyle & WS_MINIMIZE) && (Window->Flags & W32K_WINDOW_RESTORE_MAX))
             {
-                MinMax = W32kGetMinMaxInfo(Window);
+                MinMax = W32kGetMinMaxInfoFrom(Window, TRUE);
                 if (Window->Flags & W32K_WINDOW_KERNEL_DESTROYED)
                     return SWP_NOSIZE | SWP_NOMOVE;
                 W32kSetWindowStateStyle(Window, WS_MAXIMIZE, 0);
@@ -2179,7 +2201,8 @@ W32kGetWindowPlacementLocked(
     Placement->rcNormalPosition = Window->NormalRect;
 }
 
-/* The placement of a top-level window that is no tool window is in the work area coordinates of the monitor of its normal position */
+/* The placement of a top-level window that is no tool window leaves out what the taskbar takes from the left and the top of
+ * the monitor of its normal position */
 static
 BOOLEAN
 W32kPlacementWorkOrigin(
@@ -2197,8 +2220,8 @@ W32kPlacementWorkOrigin(
     if ((Window->Flags & W32K_WINDOW_DESKTOP) || (Window->Style & WS_CHILD) || (Window->ExStyle & WS_EX_TOOLWINDOW))
         return FALSE;
     W32kGetMonitorRectsLocked(Normal, MONITOR_DEFAULTTONEAREST, &Monitor, &Work);
-    Origin->x = Work.left;
-    Origin->y = Work.top;
+    Origin->x = Work.left - Monitor.left;
+    Origin->y = Work.top - Monitor.top;
     return TRUE;
 }
 
