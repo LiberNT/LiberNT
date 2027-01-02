@@ -30,6 +30,7 @@ list(APPEND SOURCE
     DesktopWallpaper.cpp
     CascadeVerbs.cpp
     DefaultContextMenu.cpp
+    DesktopIconVerb.cpp
     DesktopBackgroundMenu.cpp
     CShellDispatch.cpp
     CShellLink.cpp
