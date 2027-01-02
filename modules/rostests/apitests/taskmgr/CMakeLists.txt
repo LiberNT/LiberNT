@@ -12,6 +12,7 @@ add_executable(taskmgr_apitest
     hardware_text.c
     launch.c
     performance_layout.c
+    sampling.cpp
     shortcuts.c
     small_layout.c
     small_screen.c

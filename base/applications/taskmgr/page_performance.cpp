@@ -426,7 +426,7 @@ struct PerformancePage : Page
             else if (disk->perfValid)
                 FmtPct(disk->activePct, buf, cch);
             else
-                FmtRate(disk->readBps + disk->writeBps, buf, cch);
+                StringCchCopyW(buf, cch, L"Unavailable");
             break;
         }
         case RES_NET:
@@ -715,9 +715,15 @@ struct PerformancePage : Page
             else
                 StringCchCopyW(st[n].value, 64, L"Unavailable");
             st[n++].label = L"Average response time";
-            FmtRate(disk->readBps, st[n].value, 64);
+            if (disk->perfValid)
+                FmtRate(disk->readBps, st[n].value, 64);
+            else
+                StringCchCopyW(st[n].value, 64, L"Unavailable");
             st[n++].label = L"Read speed";
-            FmtRate(disk->writeBps, st[n].value, 64);
+            if (disk->perfValid)
+                FmtRate(disk->writeBps, st[n].value, 64);
+            else
+                StringCchCopyW(st[n].value, 64, L"Unavailable");
             st[n++].label = L"Write speed";
 
             FmtBytes(disk->capacity, rst[rn].value, 64);

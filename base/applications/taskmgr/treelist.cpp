@@ -775,7 +775,7 @@ static LRESULT CALLBACK TLProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         if (y < t->headerH)
         {
             int col = HeaderColHit(t, x, y);
-            if (col >= 0 && t->owner)
+            if (col >= 0 && t->owner && !(t->cols[col].flags & TLC_NOSORT))
             {
                 int id = t->cols[col].id;
                 BOOL desc = (t->sortCol == id) ? !t->sortDesc : TRUE;
