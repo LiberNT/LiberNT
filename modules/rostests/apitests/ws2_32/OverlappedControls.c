@@ -95,7 +95,7 @@ static void TestEvent(UINT Index)
     ok(WaitForSingleObject(Overlapped.hEvent, 2000) == WAIT_OBJECT_0, "%s: the event is not set\n", Controls[Index].Name);
     ok(WSAGetOverlappedResult(Socket, &Overlapped, &Returned, FALSE, &Flags), "%s: error %d\n", Controls[Index].Name, WSAGetLastError());
     ok(Returned == Bytes(Controls[Index].Completed), "%s, event: %lu bytes\n", Controls[Index].Name, Returned);
-    ok(Overlapped.InternalHigh == Bytes(Controls[Index].Completed), "%s, event: %Iu bytes inside\n", Controls[Index].Name, Overlapped.InternalHigh);
+    ok(Overlapped.InternalHigh == Bytes(Controls[Index].Completed), "%s, event: %Iu bytes inside\n", Controls[Index].Name, (size_t)Overlapped.InternalHigh);
     closesocket(Socket);
     WSACloseEvent(Overlapped.hEvent);
 }
@@ -130,7 +130,7 @@ static void TestPort(UINT Index)
     Ask(Socket, Index, &Overlapped, NULL);
     ok(GetQueuedCompletionStatus(Port, &Count, &Key, &Finished, 2000), "%s: no packet, error %lu\n", Controls[Index].Name, GetLastError());
     ok(Finished == (LPOVERLAPPED)&Overlapped, "%s: packet of %p\n", Controls[Index].Name, Finished);
-    ok(Key == 77, "%s: key %Iu\n", Controls[Index].Name, Key);
+    ok(Key == 77, "%s: key %Iu\n", Controls[Index].Name, (size_t)Key);
     ok(Count == Bytes(Controls[Index].Completed), "%s, port: %lu bytes\n", Controls[Index].Name, Count);
     closesocket(Socket);
     CloseHandle(Port);
