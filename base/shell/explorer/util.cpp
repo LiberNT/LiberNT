@@ -666,3 +666,38 @@ ShellDrawTrayGlyph(IN HDC hdc, IN const RECT *prc, IN UINT nIconId)
 {
     ShellDrawTrayGlyphEx(hdc, prc, nIconId, ShellTaskbarIsLight(), FALSE);
 }
+
+static ULONGLONG g_PressTick, g_ReleaseTick;
+
+VOID ShellNotePress(const MSG *Msg)
+{
+    switch (Msg->message)
+    {
+        case WM_LBUTTONDOWN: case WM_RBUTTONDOWN: case WM_NCLBUTTONDOWN: case WM_NCRBUTTONDOWN: case WM_LBUTTONDBLCLK:
+        case WM_RBUTTONDBLCLK: case WM_NCLBUTTONDBLCLK: case WM_NCRBUTTONDBLCLK:
+            g_PressTick = GetTickCount64();
+            g_ReleaseTick = 0;
+            break;
+        case WM_LBUTTONUP: case WM_RBUTTONUP: case WM_NCLBUTTONUP: case WM_NCRBUTTONUP:
+            g_ReleaseTick = GetTickCount64();
+            break;
+    }
+}
+
+ULONGLONG ShellPressTick(VOID)
+{
+    return g_PressTick;
+}
+
+BOOL ShellClosedByPress(ULONGLONG Dismissed, UINT Guard)
+{
+    const ULONGLONG Now = GetTickCount64();
+
+    if (Now - Dismissed < Guard)
+        return TRUE;
+    /* A key that opens the pop-up does so long after a release, so an old release does not count as the click */
+    if (!g_PressTick || (g_ReleaseTick && Now - g_ReleaseTick > SHELL_CLICK_AFTER_RELEASE_MS) ||
+        (!g_ReleaseTick && Now - g_PressTick > SHELL_CLICK_HELD_MS))
+        return FALSE;
+    return Dismissed + SHELL_CLICK_BEFORE_PRESS_MS >= g_PressTick;
+}

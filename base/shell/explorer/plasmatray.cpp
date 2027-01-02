@@ -950,7 +950,7 @@ public:
                 Hide();
             return S_FALSE;
         }
-        if (GetTickCount64() - m_LastDismiss < 300)
+        if (ShellClosedByPress(m_LastDismiss, SHELL_REOPEN_GUARD_MS))
         {
             ShellClosePlasmaStyle(&Style);
             return S_FALSE;

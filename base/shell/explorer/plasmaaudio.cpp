@@ -839,8 +839,9 @@ public:
         LoadStringW(hExplorerInstance, m_Entries[i].bCapture ? IDS_PA_RECORDVIA : IDS_PA_PLAYVIA, szText, _countof(szText));
         AppendMenuW(hMenu, MF_STRING | (m_Entries[i].bDefault ? MF_CHECKED : 0), PA_MENU_DEFAULT, szText);
         ClientToScreen(hwnd, &pt);
-        if (TrackPopupMenuEx(hMenu, TPM_LEFTALIGN | TPM_TOPALIGN | TPM_RETURNCMD | TPM_NONOTIFY, pt.x, pt.y, hwnd, NULL) ==
-            PA_MENU_DEFAULT)
+        MapWindowPoints(hwnd, NULL, (POINT *)&rc, 2);
+        if (LntTrackButtonMenu(hMenu, TPM_LEFTALIGN | TPM_TOPALIGN | TPM_RETURNCMD | TPM_NONOTIFY, pt.x, pt.y, hwnd, NULL,
+                               &rc) == PA_MENU_DEFAULT)
         {
             MakeDefault(i);
         }
@@ -991,8 +992,9 @@ public:
         AppendMenuW(hMenu, MF_STRING | (bIn ? MF_CHECKED : 0), PA_MENU_MUTEIN, szText);
         /* TODO: "Show virtual devices": the endpoint list has no virtual devices to reveal */
         ClientToScreen(hwnd, &pt);
-        Choice = (UINT)TrackPopupMenuEx(hMenu, TPM_LEFTALIGN | TPM_TOPALIGN | TPM_RETURNCMD | TPM_NONOTIFY, pt.x, pt.y,
-                                        hwnd, NULL);
+        MapWindowPoints(hwnd, NULL, (POINT *)&rcButton, 2);
+        Choice = (UINT)LntTrackButtonMenu(hMenu, TPM_LEFTALIGN | TPM_TOPALIGN | TPM_RETURNCMD | TPM_NONOTIFY, pt.x, pt.y,
+                                          hwnd, NULL, &rcButton);
         DestroyMenu(hMenu);
         if (Choice == PA_MENU_MUTEOUT)
             MuteAll(FALSE, !bOut);

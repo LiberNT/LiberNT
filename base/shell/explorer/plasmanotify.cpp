@@ -621,8 +621,10 @@ public:
             AppendMenuW(hMenu, MF_STRING, PND_HOUR + i, szText);
         }
         ClientToScreen(hwnd, &pt);
-        Command = (UINT)TrackPopupMenuEx(hMenu, TPM_LEFTALIGN | TPM_TOPALIGN | TPM_RETURNCMD | TPM_NONOTIFY, pt.x, pt.y,
-                                         hwnd, NULL);
+        RECT rcButton = m_rcSwitch;
+        MapWindowPoints(hwnd, NULL, (POINT *)&rcButton, 2);
+        Command = (UINT)LntTrackButtonMenu(hMenu, TPM_LEFTALIGN | TPM_TOPALIGN | TPM_RETURNCMD | TPM_NONOTIFY, pt.x, pt.y,
+                                           hwnd, NULL, &rcButton);
         DestroyMenu(hMenu);
         Until = Now;
         Until.wSecond = Until.wMilliseconds = 0;

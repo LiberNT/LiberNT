@@ -174,7 +174,7 @@ QuickLinks_Track(IN HWND hwndOwner, IN const RECT *prcStart, IN const POINT *ppt
     SetForegroundWindow(hwndOwner);
     if (!ppt)
         PostMessageW(hwndOwner, WM_KEYDOWN, VK_DOWN, 0);
-    Id = (UINT)TrackPopupMenuEx(hMenu, uFlags, pt.x, pt.y, hwndOwner, ppt ? NULL : &Params);
+    Id = (UINT)LntTrackButtonMenu(hMenu, uFlags, pt.x, pt.y, hwndOwner, ppt ? NULL : &Params, prcStart);
     PostMessageW(hwndOwner, WM_NULL, 0, 0);
     DestroyMenu(hMenu);
 

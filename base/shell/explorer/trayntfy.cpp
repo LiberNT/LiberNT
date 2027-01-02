@@ -432,7 +432,9 @@ public:
         for (UINT i = 0; i < _countof(Messages); i++)
         {
             Event.uMsg = Messages[i];
-            ::SendMessageW(m_hwndPager, TNWM_TRAYICONEVENT, 0, (LPARAM)&Event);
+            /* The click only closed the menu of this icon */
+            if (!::SendMessageW(m_hwndPager, TNWM_TRAYICONEVENT, 0, (LPARAM)&Event))
+                break;
         }
         return 0;
     }

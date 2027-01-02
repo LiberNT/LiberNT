@@ -7,6 +7,7 @@
  */
 
 #include "precomp.h"
+#include <libernt/buttonmenu.h>
 
 #include <atlsimpcoll.h>
 #include <dbt.h>
@@ -238,9 +239,7 @@ static void _ShowContextMenu(CSysTray * pSysTray)
     POINT pt;
     GetCursorPos(&pt);
 
-    DWORD id = TrackPopupMenuEx(hPopup, flags,
-        pt.x, pt.y,
-        pSysTray->GetHWnd(), NULL);
+    DWORD id = LntTrackButtonMenu(hPopup, flags, pt.x, pt.y, pSysTray->GetHWnd(), NULL, NULL);
 
     if (id > 0)
     {
@@ -280,9 +279,7 @@ static void _ShowContextMenuR(CSysTray * pSysTray)
     POINT pt;
     GetCursorPos(&pt);
 
-    DWORD id = TrackPopupMenuEx(hPopup, flags,
-        pt.x, pt.y,
-        pSysTray->GetHWnd(), NULL);
+    DWORD id = LntTrackButtonMenu(hPopup, flags, pt.x, pt.y, pSysTray->GetHWnd(), NULL, NULL);
 
     if (id == IDS_HOTPLUG_REMOVE_2)
     {

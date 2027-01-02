@@ -23,6 +23,7 @@ list(APPEND SOURCE
     SecondaryClockPanel.c
     SecondaryTaskbarFullScreen.c
     SecondaryTaskbars.c
+    SecondClick.c
     ShowDesktopHotkey.c
     StartButton.c
     StartSearchCommand.c
@@ -52,3 +53,11 @@ set_module_type(explorer_apitest_window win32gui UNICODE)
 add_importlibs(explorer_apitest_window user32 msvcrt kernel32)
 add_rostests_file(TARGET explorer_apitest_window)
 add_dependencies(explorer_apitest explorer_apitest_window)
+
+spec2def(buttonmenu_module.dll buttonmenu_module.spec)
+
+add_library(buttonmenu_module MODULE ButtonMenuModule.c ${CMAKE_CURRENT_BINARY_DIR}/buttonmenu_module.def)
+set_module_type(buttonmenu_module win32dll)
+add_importlibs(buttonmenu_module user32 kernel32 msvcrt)
+add_rostests_file(TARGET buttonmenu_module)
+add_dependencies(explorer_apitest buttonmenu_module)

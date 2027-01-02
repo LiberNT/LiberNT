@@ -3435,8 +3435,7 @@ public:
         if (IsMenuVisible())
             return S_FALSE;
 
-        ULONGLONG now = GetTickCount64();
-        if (bFromClick && now - m_LastDismiss < 300)
+        if (bFromClick && ShellClosedByPress(m_LastDismiss, SHELL_REOPEN_GUARD_MS))
             return S_FALSE;
 
         m_uPosition = uPos;
