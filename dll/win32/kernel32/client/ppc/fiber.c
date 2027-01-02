@@ -67,3 +67,23 @@ SwitchToFiber(_In_ LPVOID Fiber)
     NewFiber->FiberContext.Gpr13 = (ULONG_PTR)Teb;
     RtlRestoreContext(&NewFiber->FiberContext, NULL);
 }
+
+VOID
+WINAPI
+BasepInitializeFiberContext(
+    _Inout_ PFIBER Fiber,
+    _In_ LPFIBER_START_ROUTINE Start,
+    _In_opt_ PVOID Parameter)
+{
+    /* A function pointer names a {code, TOC} descriptor */
+    const ULONG_PTR *Descriptor = (const ULONG_PTR *)BaseFiberStartup;
+    PCONTEXT Context = &Fiber->FiberContext;
+
+    /* The first 32 bytes are the frame header of the callee */
+    Context->Gpr1 = ((ULONG_PTR)Fiber->StackBase & ~(ULONG_PTR)15) - 32;
+    Context->Iar = Descriptor[0];
+    Context->Gpr2 = Descriptor[1];
+    Context->Gpr3 = (ULONG_PTR)Start;
+    Context->Gpr4 = (ULONG_PTR)Parameter;
+    Context->ContextFlags = CONTEXT_FULL;
+}

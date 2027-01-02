@@ -60,25 +60,60 @@ ThemeScreenRectToWindow(const WINDOWINFO *wi, RECT *Rect)
     }
 }
 
+static VOID
+ThemeClassicCaptionButtonsPos(const WINDOWINFO *wi, RECT *Rects)
+{
+    LONG Right = wi->rcWindow.right - wi->rcWindow.left - (LONG)wi->cxWindowBorders;
+    LONG Top = (LONG)wi->cyWindowBorders;
+    LONG Width = GetSystemMetrics(SM_CXSIZE);
+    LONG Height = GetSystemMetrics(SM_CYSIZE);
+
+    ZeroMemory(Rects, 4 * sizeof(*Rects));
+    if (wi->dwExStyle & WS_EX_TOOLWINDOW)
+    {
+        SetRect(&Rects[CLOSEBUTTON], Right - GetSystemMetrics(SM_CXSMSIZE), Top + 2,
+                Right - 2, Top + GetSystemMetrics(SM_CYSMSIZE) - 2);
+        return;
+    }
+    SetRect(&Rects[CLOSEBUTTON], Right - Width, Top + 2, Right - 2, Top + Height - 2);
+    if (!(wi->dwStyle & (WS_MINIMIZEBOX | WS_MAXIMIZEBOX)))
+        return;
+    Right -= Width + 1;
+    SetRect(&Rects[MAXBUTTON], Right - Width + 1, Top + 2, Right - 1, Top + Height - 2);
+    Right -= Width - 2;
+    SetRect(&Rects[MINBUTTON], Right - Width + 1, Top + 2, Right - 1, Top + Height - 2);
+}
+
 static LRESULT
 ThemeHitTestCaptionButtons(HWND hWnd, const WINDOWINFO *wi, POINT Point)
 {
     PWND_DATA pwndData;
+    RECT Classic[4];
+    const RECT *Rects;
     POINT pt;
 
     if ((wi->dwStyle & (WS_CAPTION | WS_SYSMENU)) != (WS_CAPTION | WS_SYSMENU))
         return HTNOWHERE;
-    pwndData = ThemeGetWndData(hWnd);
-    if (!pwndData)
-        return HTNOWHERE;
+    if (!IsThemeActive())
+    {
+        ThemeClassicCaptionButtonsPos(wi, Classic);
+        Rects = Classic;
+    }
+    else
+    {
+        pwndData = ThemeGetWndData(hWnd);
+        if (!pwndData)
+            return HTNOWHERE;
+        Rects = pwndData->rcCaptionButtons;
+    }
     pt = ThemeWindowPoint(wi, Point);
-    if (PtInRect(&pwndData->rcCaptionButtons[CLOSEBUTTON], pt))
+    if (PtInRect(&Rects[CLOSEBUTTON], pt))
         return HTCLOSE;
-    if (PtInRect(&pwndData->rcCaptionButtons[MAXBUTTON], pt))
+    if (PtInRect(&Rects[MAXBUTTON], pt))
         return HTMAXBUTTON;
-    if (PtInRect(&pwndData->rcCaptionButtons[MINBUTTON], pt))
+    if (PtInRect(&Rects[MINBUTTON], pt))
         return HTMINBUTTON;
-    if (PtInRect(&pwndData->rcCaptionButtons[HELPBUTTON], pt))
+    if (PtInRect(&Rects[HELPBUTTON], pt))
         return HTHELP;
     return HTNOWHERE;
 }
@@ -276,15 +311,23 @@ ThemeInitDrawContext(PDRAW_CONTEXT pcontext,
                      HWND hWnd,
                      HRGN hRgn)
 {
+    PWND_DATA pwndData;
     RECT ClientRect;
+    BOOL Dark;
 
     pcontext->wi.cbSize = sizeof(pcontext->wi);
     GetWindowInfo(hWnd, &pcontext->wi);
     pcontext->hWnd = hWnd;
     pcontext->Active = IsWindowActive(hWnd, pcontext->wi.dwExStyle);
     pcontext->theme = GetNCCaptionTheme(hWnd, pcontext->wi.dwStyle);
-    pcontext->DarkMode = GetPropW(hWnd, immersive_dark_mode_propW) != NULL &&
-                         ThemeCaptionIsLight(pcontext->theme);
+    Dark = GetPropW(hWnd, immersive_dark_mode_propW) != NULL;
+    pcontext->DarkMode = Dark && ThemeCaptionIsLight(pcontext->theme);
+    pwndData = pcontext->theme ? ThemeGetWndData(hWnd) : NULL;
+    if (pwndData && pwndData->DarkFrame != Dark)
+    {
+        pwndData->DarkFrame = Dark;
+        UXTHEME_UpdateFrameMaterial(hWnd);
+    }
     pcontext->scrolltheme = GetNCScrollbarTheme(hWnd, pcontext->wi.dwStyle);
 
     pcontext->CaptionHeight = pcontext->wi.cyWindowBorders;
@@ -859,6 +902,13 @@ ThemeGetButtonState(DWORD htCurrect, DWORD htHot, DWORD htDown, BOOL Active)
     return (Active ? BUTTON_NORMAL : BUTTON_INACTIVE);
 }
 
+/* A program that turned the compositor's frame off gets the frame its own process draws */
+static BOOL
+ThemeOwnsFrame(HWND hWnd)
+{
+    return (ULONG_PTR)GetPropW(hWnd, DWM_PROP_NC_RENDERING_POLICY) == DWM_NC_RENDERING_DISABLED;
+}
+
 BOOL
 ThemeDwmHasCaptionButtons(HWND hWnd, const WINDOWINFO *wi)
 {
@@ -867,12 +917,15 @@ ThemeDwmHasCaptionButtons(HWND hWnd, const WINDOWINFO *wi)
     ULONG_PTR ExtendTop = 0;
     BOOL OwnCaption = !(wi->dwExStyle & WS_EX_NOREDIRECTIONBITMAP) && !(wi->dwStyle & WS_MINIMIZE) &&
                       ClientTop <= (LONG)wi->cyWindowBorders;
+    BOOL UseStyle = IsThemeActive();
 
-    if (!g_bThemeHooksActive || !UXTHEME_IsAppThemed() ||
-        !(GetThemeAppProperties() & STAP_ALLOW_NONCLIENT) ||
-        !ThemeHasCompositedFrame())
+    if (UseStyle && (!g_bThemeHooksActive || !UXTHEME_IsAppThemed() ||
+                    !(GetThemeAppProperties() & STAP_ALLOW_NONCLIENT) ||
+                    !ThemeHasCompositedFrame()))
         return FALSE;
-    if ((wi->dwStyle & WS_CHILD) ||
+    if (!UseStyle && !OwnCaption)
+        return FALSE;
+    if ((wi->dwStyle & WS_CHILD) || ThemeOwnsFrame(hWnd) ||
         (wi->dwStyle & (WS_CAPTION | WS_SYSMENU)) != (WS_CAPTION | WS_SYSMENU))
         return FALSE;
     if (OwnCaption)
@@ -880,6 +933,14 @@ ThemeDwmHasCaptionButtons(HWND hWnd, const WINDOWINFO *wi)
         ExtendTop = (ULONG_PTR)GetPropW(hWnd, DWM_PROP_BACKDROP_NC_EXTEND);
         if (ExtendTop <= 1 || !GetPropW(hWnd, DWM_PROP_FRAME_ALPHA))
             return FALSE;
+        if (!UseStyle)
+        {
+            RECT Classic[4];
+
+            ThemeClassicCaptionButtonsPos(wi, Classic);
+            return !IsRectEmpty(&Classic[CLOSEBUTTON]) && Classic[CLOSEBUTTON].left >= 0 &&
+                   (LONGLONG)ClientTop + (LONGLONG)(ExtendTop - 1) >= Classic[CLOSEBUTTON].bottom;
+        }
     }
     pwndData = ThemeGetWndData(hWnd);
     if (!pwndData)
@@ -929,7 +990,16 @@ ThemeDwmPublishCaptionButtons(HWND hWnd, const WINDOWINFO *wi, DWORD htHot, DWOR
 
     if (ThemeDwmHasCaptionButtons(hWnd, wi))
     {
-        Rect = &pwndData->rcCaptionButtons[CLOSEBUTTON];
+        RECT Classic[4];
+        const RECT *Rects = pwndData->rcCaptionButtons;
+        BOOL UseStyle = IsThemeActive();
+
+        if (!UseStyle)
+        {
+            ThemeClassicCaptionButtonsPos(wi, Classic);
+            Rects = Classic;
+        }
+        Rect = &Rects[CLOSEBUTTON];
         Row = DWM_CAPTION_PACK(Rect->top, Rect->bottom);
         State = DWM_CAPTION_STATE_VALID;
         if (wi->dwStyle & WS_MAXIMIZE)
@@ -938,13 +1008,15 @@ ThemeDwmPublishCaptionButtons(HWND hWnd, const WINDOWINFO *wi, DWORD htHot, DWOR
             State |= DWM_CAPTION_STATE_TOOLWINDOW;
         for (i = 0; i < DWM_CAPTION_BUTTONS; i++)
         {
-            Rect = &pwndData->rcCaptionButtons[Buttons[i]];
+            BOOL Left = UseStyle && pwndData->CaptionButtonLeft[Buttons[i]];
+
+            Rect = &Rects[Buttons[i]];
             if (IsRectEmpty(Rect))
                 continue;
             if (Buttons[i] != CLOSEBUTTON &&
                 ((wi->dwExStyle & WS_EX_TOOLWINDOW) || !(wi->dwStyle & (WS_MINIMIZEBOX | WS_MAXIMIZEBOX))))
                 continue;
-            if (pwndData->CaptionButtonLeft[Buttons[i]])
+            if (Left)
             {
                 Spans[i] = DWM_CAPTION_PACK(Rect->left, Rect->right);
             }
@@ -954,7 +1026,7 @@ ThemeDwmPublishCaptionButtons(HWND hWnd, const WINDOWINFO *wi, DWORD htHot, DWOR
 
                 Spans[i] = DWM_CAPTION_PACK(Width - Rect->right, Width - Rect->left);
             }
-            if (!pwndData->CaptionButtonLeft[Buttons[i]] != !!(wi->dwExStyle & WS_EX_LAYOUTRTL))
+            if (!Left != !!(wi->dwExStyle & WS_EX_LAYOUTRTL))
                 State |= DWM_CAPTION_STATE_RIGHT(i);
             if (htHot == HitTest[i])
                 State |= DWM_CAPTION_STATE_HOT(i);
@@ -1411,13 +1483,14 @@ DrawClassicFrame(PDRAW_CONTEXT context, RECT* prcCurrent)
 
 static void ThemeDrawMenuBar(PDRAW_CONTEXT pcontext, RECT* prcCurrent)
 {
-    /* Let the window manager paint the menu */
-    prcCurrent->top += PaintMenuBar(pcontext->hWnd,
-                                    pcontext->hDC,
-                                    pcontext->wi.cxWindowBorders,
-                                    pcontext->wi.cxWindowBorders,
-                                    prcCurrent->top,
-                                    pcontext->Active);
+    RECT rcMenu;
+
+    /* FIXME: the menu bar of an inactive window is drawn in the active colours */
+    rcMenu.left = pcontext->wi.cxWindowBorders;
+    rcMenu.right = (pcontext->wi.rcWindow.right - pcontext->wi.rcWindow.left) - pcontext->wi.cxWindowBorders;
+    rcMenu.top = prcCurrent->top;
+    rcMenu.bottom = rcMenu.top + GetSystemMetrics(SM_CYMENU);
+    prcCurrent->top += DrawMenuBarTemp(pcontext->hWnd, pcontext->hDC, &rcMenu, GetMenu(pcontext->hWnd), NULL);
 }
 
 static void ThemeRecordScrollBarPainted(PDRAW_CONTEXT pcontext, INT nBar, LONG idObject, DWORD dwStyle)
@@ -1483,7 +1556,7 @@ ThemePaintWindow(PDRAW_CONTEXT pcontext, RECT* prcCurrent, BOOL bDoDoubleBufferi
 
     if ((pcontext->wi.dwStyle & WS_CAPTION)==WS_CAPTION)
     {
-        if (!(pcontext->wi.dwStyle & WS_CHILD) &&
+        if (!(pcontext->wi.dwStyle & WS_CHILD) && !ThemeOwnsFrame(pcontext->hWnd) &&
             (ThemeDwmHasCaptionButtons(pcontext->hWnd, &pcontext->wi) ||
              GetPropW(pcontext->hWnd, DWM_PROP_THEMED_FRAME) != NULL) &&
             UXTHEME_IsDwmComposing())

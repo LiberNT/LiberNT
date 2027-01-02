@@ -298,7 +298,7 @@ ArbpQueryOrderingValue(
     RtlInitUnicodeString(&Name, ValueName);
     Status = ZwQueryValueKey(Key, &Name, KeyValuePartialInformation, NULL, 0, &Length);
     if (Status != STATUS_BUFFER_TOO_SMALL && Status != STATUS_BUFFER_OVERFLOW)
-        return Status;
+        return NT_SUCCESS(Status) ? STATUS_OBJECT_NAME_NOT_FOUND : Status;
 
     *Information = ExAllocatePoolWithTag(PagedPool, Length, TAG_ARBITER);
     if (!*Information)
@@ -313,29 +313,28 @@ ArbpQueryOrderingValue(
     return Status;
 }
 
-static
+CODE_SEG("PAGE")
 NTSTATUS
-ArbpReadOrdering(
-    _In_ PARBITER_INSTANCE Arbiter,
+NTAPI
+ArbReadOrderingValue(
     _In_ PCWSTR KeyName,
-    _In_opt_ PCWSTR ValueName,
-    _In_opt_ PARB_TRANSLATE_ORDERING TranslateOrderingFunction,
-    _Inout_ PARBITER_ORDERING_LIST OrderList)
+    _In_ PCWSTR ValueName,
+    _Out_ PIO_RESOURCE_REQUIREMENTS_LIST *Requirements,
+    _Out_ PULONG Size)
 {
     OBJECT_ATTRIBUTES ObjectAttributes;
     UNICODE_STRING KeyPath;
     PKEY_VALUE_PARTIAL_INFORMATION Information = NULL;
-    PIO_RESOURCE_REQUIREMENTS_LIST Requirements;
-    PIO_RESOURCE_LIST List;
-    PUCHAR DataEnd;
     WCHAR PathBuffer[128];
     HANDLE Key;
-    ULONG ListIndex;
     NTSTATUS Status;
 
-    if (!ValueName)
-        return STATUS_SUCCESS;
-
+    PAGED_CODE();
+    ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
+    ASSERT(KeyName != NULL);
+    ASSERT(ValueName != NULL);
+    *Requirements = NULL;
+    *Size = 0;
     KeyPath.Buffer = PathBuffer;
     KeyPath.Length = 0;
     KeyPath.MaximumLength = sizeof(PathBuffer);
@@ -347,34 +346,63 @@ ArbpReadOrdering(
     InitializeObjectAttributes(&ObjectAttributes, &KeyPath, OBJ_CASE_INSENSITIVE | OBJ_KERNEL_HANDLE, NULL, NULL);
     Status = ZwOpenKey(&Key, KEY_READ, &ObjectAttributes);
     if (!NT_SUCCESS(Status))
-        return Status == STATUS_OBJECT_NAME_NOT_FOUND ? STATUS_SUCCESS : Status;
+        return Status;
 
     Status = ArbpQueryOrderingValue(Key, ValueName, &Information);
     if (NT_SUCCESS(Status) && Information->Type == REG_SZ)
     {
-        WCHAR Redirect[64];
-        ULONG Characters = min(Information->DataLength / sizeof(WCHAR), RTL_NUMBER_OF(Redirect) - 1);
+        PCWSTR Redirect = (PCWSTR)Information->Data;
+        ULONG Count = Information->DataLength / sizeof(WCHAR);
+        PKEY_VALUE_PARTIAL_INFORMATION Target = NULL;
 
-        RtlCopyMemory(Redirect, Information->Data, Characters * sizeof(WCHAR));
-        Redirect[Characters] = UNICODE_NULL;
+        Status = STATUS_OBJECT_NAME_NOT_FOUND;
+        if (Count >= 2 && Information->DataLength <= MAXUSHORT && !(Information->DataLength % sizeof(WCHAR)) &&
+            !Redirect[Count - 1] && wcslen(Redirect) == Count - 1)
+        {
+            Status = ArbpQueryOrderingValue(Key, Redirect, &Target);
+        }
         ExFreePoolWithTag(Information, TAG_ARBITER);
-        Information = NULL;
-        Status = ArbpQueryOrderingValue(Key, Redirect, &Information);
+        Information = Target;
     }
     ZwClose(Key);
 
     if (!NT_SUCCESS(Status))
-        return Status == STATUS_OBJECT_NAME_NOT_FOUND ? STATUS_SUCCESS : Status;
-
+        return Status;
     if (Information->Type != REG_RESOURCE_REQUIREMENTS_LIST ||
         Information->DataLength < FIELD_OFFSET(IO_RESOURCE_REQUIREMENTS_LIST, List))
     {
         ExFreePoolWithTag(Information, TAG_ARBITER);
-        return STATUS_SUCCESS;
+        return STATUS_OBJECT_NAME_NOT_FOUND;
     }
+    *Size = Information->DataLength;
+    RtlMoveMemory(Information, Information->Data, *Size);
+    *Requirements = (PVOID)Information;
+    return STATUS_SUCCESS;
+}
 
-    Requirements = (PIO_RESOURCE_REQUIREMENTS_LIST)Information->Data;
-    DataEnd = Information->Data + Information->DataLength;
+static
+NTSTATUS
+ArbpReadOrdering(
+    _In_ PARBITER_INSTANCE Arbiter,
+    _In_ PCWSTR KeyName,
+    _In_opt_ PCWSTR ValueName,
+    _In_opt_ PARB_TRANSLATE_ORDERING TranslateOrderingFunction,
+    _Inout_ PARBITER_ORDERING_LIST OrderList)
+{
+    PIO_RESOURCE_REQUIREMENTS_LIST Requirements;
+    PIO_RESOURCE_LIST List;
+    PUCHAR DataEnd;
+    ULONG ListIndex, Size;
+    NTSTATUS Status;
+
+    if (!ValueName)
+        return STATUS_SUCCESS;
+
+    Status = ArbReadOrderingValue(KeyName, ValueName, &Requirements, &Size);
+    if (!NT_SUCCESS(Status))
+        return Status == STATUS_OBJECT_NAME_NOT_FOUND ? STATUS_SUCCESS : Status;
+
+    DataEnd = (PUCHAR)Requirements + Size;
     List = &Requirements->List[0];
     for (ListIndex = 0; ListIndex < Requirements->AlternativeLists; ListIndex++)
     {
@@ -398,20 +426,20 @@ ArbpReadOrdering(
             }
             if (Descriptor.Type != Arbiter->ResourceType)
                 continue;
-            if (!NT_SUCCESS(Arbiter->UnpackRequirement(&Descriptor, &Minimum, &Maximum, &Length, &Alignment)))
+            if (!NT_SUCCESS(Arbiter->UnpackRequirement(&Descriptor, &Minimum, &Maximum, &Length, &Alignment)) || Minimum > Maximum)
                 continue;
 
             Status = ArbAddOrdering(OrderList, Minimum, Maximum);
             if (!NT_SUCCESS(Status))
             {
-                ExFreePoolWithTag(Information, TAG_ARBITER);
+                ExFreePoolWithTag(Requirements, TAG_ARBITER);
                 return Status;
             }
         }
         List = (PIO_RESOURCE_LIST)&List->Descriptors[List->Count];
     }
 
-    ExFreePoolWithTag(Information, TAG_ARBITER);
+    ExFreePoolWithTag(Requirements, TAG_ARBITER);
     return STATUS_SUCCESS;
 }
 

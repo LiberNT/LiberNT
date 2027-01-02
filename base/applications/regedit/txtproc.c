@@ -116,8 +116,8 @@ static void txt_export_field(FILE *fp, LPCWSTR label, LPCWSTR value)
 
 static void txt_export_multi_sz(FILE *fp, const void *data, size_t size)
 {
-    LPCWSTR pch;
-    for (pch = data; *pch; pch += lstrlenW(pch) + 1)
+    LPCWSTR pch, end = (LPCWSTR)data + size / sizeof(WCHAR);
+    for (pch = data; pch < end && *pch; pch += lstrlenW(pch) + 1)
     {
         if (pch == data)
             txt_export_field(fp, load_str(IDS_FIELD_DATA), pch);
@@ -155,6 +155,12 @@ txt_export_data(FILE *fp, INT i, LPCWSTR value_name, DWORD value_len, DWORD type
 
         case REG_DWORD:
             txt_export_type(fp, L"REG_DWORD");
+            if (size != sizeof(DWORD))
+            {
+                txt_export_field(fp, load_str(IDS_FIELD_DATA), L"");
+                txt_export_binary(fp, data, size);
+                break;
+            }
             txt_fprintf(fp, L"%-19s0x%lx\r\n", load_str(IDS_FIELD_DATA), *(DWORD*)data);
             break;
 
@@ -257,7 +263,7 @@ static void txt_export_registry_data(FILE *fp, HKEY key, LPCWSTR path)
     txt_export_class_and_last_write(fp, key);
 
     value_name = malloc(max_value_len * sizeof(WCHAR));
-    data = malloc(max_data_bytes);
+    data = malloc(max_data_bytes + 2 * sizeof(WCHAR));
 
     i = 0;
     for (;;)
@@ -267,6 +273,7 @@ static void txt_export_registry_data(FILE *fp, HKEY key, LPCWSTR path)
         rc = RegEnumValueW(key, i, value_name, &value_len, NULL, &type, data, &data_size);
         if (rc == ERROR_SUCCESS)
         {
+            memset(data + data_size, 0, 2 * sizeof(WCHAR));
             txt_export_data(fp, i, value_name, value_len, type, data, data_size);
             i++;
         }
@@ -275,7 +282,7 @@ static void txt_export_registry_data(FILE *fp, HKEY key, LPCWSTR path)
             if (data_size > max_data_bytes)
             {
                 max_data_bytes = data_size;
-                data = realloc(data, max_data_bytes);
+                data = realloc(data, max_data_bytes + 2 * sizeof(WCHAR));
             }
             else
             {

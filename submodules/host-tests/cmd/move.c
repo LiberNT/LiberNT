@@ -5,43 +5,23 @@
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
-#include <stddef.h>
-#include <stdio.h>
-#include <stdlib.h>
-#include <string.h>
-#include <wchar.h>
+#include <hostcrt.h>
 
-#define CHECK(x) do { if (!(x)) { fprintf(stderr, "line %d: %s\n", __LINE__, #x); exit(1); } } while (0)
-#define TRUE 1
-#define FALSE 0
-#define MAX_PATH 260
-#define INVALID_HANDLE_VALUE (-1)
-#define INVALID_FILE_ATTRIBUTES 0xffffffffu
-#define FILE_ATTRIBUTE_DIRECTORY 16
-#define MOVEFILE_COPY_ALLOWED 2
-#define NO_ERROR 0
-#define ERROR_INVALID_FUNCTION 1
-#define ERROR_FILE_NOT_FOUND 2
-#define ERROR_ACCESS_DENIED 5
-#define ERROR_NOT_ENOUGH_MEMORY 8
-#define ERROR_NO_MORE_FILES 18
-#define ERROR_INVALID_NAME 123
-#define ERROR_FILENAME_EXCED_RANGE 206
-#define WCMD_LNT_MOVEMULTIPLE 1001
-#define WCMD_LNT_NOFILEFOUND 1002
-#define WCMD_LNT_SYNTAXERR 1003
-#define WCMD_LNT_FILESMOVED 1004
-#define WCMD_LNT_DIRSMOVED 1005
-#define FAILED(hr) ((hr) < 0)
+static void *Allocate(size_t Size);
+static void Release(void *Entry);
 
-typedef int BOOL, HANDLE, RETURN_CODE;
-typedef unsigned DWORD;
-typedef wchar_t WCHAR;
-typedef struct { DWORD dwFileAttributes; WCHAR cFileName[MAX_PATH]; } WIN32_FIND_DATAW;
+#define malloc Allocate
+#define free Release
+#include "base/shell/cmd/builtins.c"
+#undef malloc
+#undef free
+#include <hostwine.h>
 
 enum { Changed, Interrupted, TwoSources, Directory, NoMemory };
-static WCHAR param1[] = L"*.log", param2[] = L"out";
-static int Case, Searches, Closes, Moves, Allocations, Live, errorlevel;
+WCHAR quals[MAXSTRING], param1[MAXSTRING], param2[MAXSTRING];
+int errorlevel;
+struct batch_context *context;
+static int Case, Searches, Closes, Moves, Allocations, Live, Reports, Listed;
 static DWORD Error, Report;
 
 static void *
@@ -61,34 +41,35 @@ Release(void *Entry)
     free(Entry);
 }
 
-static BOOL
-WCMD_get_fullpath(const WCHAR *Name, size_t Size, WCHAR *Path, WCHAR **Part)
+BOOL
+WCMD_get_fullpath(const WCHAR *Name, SIZE_T Size, WCHAR *Path, WCHAR **Part)
 {
-    CHECK(wcslen(Name) < Size);
+    HOST_CHECK(wcslen(Name) < Size);
     wcscpy(Path, Name);
     if (Part)
         *Part = Path;
     return TRUE;
 }
 
-static HANDLE
-FindFirstFileW(const WCHAR *Pattern, WIN32_FIND_DATAW *Data)
+HANDLE WINAPI
+FindFirstFileW(LPCWSTR Pattern, LPWIN32_FIND_DATAW Data)
 {
+    HOST_CHECK(!wcscmp(Pattern, L"*.log"));
     ++Searches;
     Data->dwFileAttributes = 0;
     wcscpy(Data->cFileName, L"a.log");
-    return Searches;
+    return (HANDLE)(ULONG_PTR)Searches;
 }
 
-static BOOL
-FindNextFileW(HANDLE Search, WIN32_FIND_DATAW *Data)
+BOOL WINAPI
+FindNextFileW(HANDLE Search, LPWIN32_FIND_DATAW Data)
 {
     if (Case == Interrupted)
     {
         Error = ERROR_ACCESS_DENIED;
         return FALSE;
     }
-    if ((Case != Changed || Search > 1) && Data->cFileName[0] == L'a')
+    if ((Case != Changed || Search != (HANDLE)1) && Data->cFileName[0] == L'a')
     {
         wcscpy(Data->cFileName, L"b.log");
         return TRUE;
@@ -97,65 +78,100 @@ FindNextFileW(HANDLE Search, WIN32_FIND_DATAW *Data)
     return FALSE;
 }
 
-static BOOL
-WCMD_move_force(void)
+BOOL WINAPI
+FindClose(HANDLE Search)
 {
-    return FALSE;
+    ++Closes;
+    Error = 0;
+    return TRUE;
 }
 
-static BOOL
-WCMD_move_one(const WCHAR *Source, const WCHAR *Dest, DWORD Flags, BOOL List, BOOL *Force, BOOL *Skipped)
+BOOL WINAPI
+MoveFileExW(LPCWSTR Source, LPCWSTR Dest, DWORD Flags)
 {
-    CHECK(Flags == MOVEFILE_COPY_ALLOWED);
-    CHECK(List);
-    CHECK(!*Force);
-    CHECK(!wcscmp(Source, Moves ? L"b.log" : L"a.log"));
+    HOST_CHECK(Flags == MOVEFILE_COPY_ALLOWED);
+    HOST_CHECK(!wcscmp(Source, Moves ? L"b.log" : L"a.log"));
     if (Case >= Directory)
-        CHECK(!wcscmp(Dest, Moves ? L"out\\b.log" : L"out\\a.log"));
+        HOST_CHECK(!wcscmp(Dest, Moves ? L"out\\b.log" : L"out\\a.log"));
     else
-        CHECK(!wcscmp(Dest, L"out"));
-    *Skipped = FALSE;
+        HOST_CHECK(!wcscmp(Dest, L"out"));
     ++Moves;
     return TRUE;
 }
 
-#define lstrlenW wcslen
-#define lstrcpyW wcscpy
-#define ARRAY_SIZE(x) (sizeof(x) / sizeof((x)[0]))
-#define GetFileAttributesW(path) (Case >= Directory ? FILE_ATTRIBUTE_DIRECTORY : INVALID_FILE_ATTRIBUTES)
-#define GetLastError() Error
-#define FindClose(handle) do { ++Closes; Error = 0; } while (0)
-#define WCMD_print_system_message(code) (Report = (code))
-#define WCMD_output_stderr(message) (Report = (message))
-#define WCMD_LoadMessage(id) (id)
-#define WCMD_output_asis(text) ((void)0)
-#define WCMD_output(id, count) CHECK((id) == WCMD_LNT_FILESMOVED && (count) == (DWORD)Moves)
-#define StringCchPrintfW(dst, size, fmt, a, b) swprintf(dst, size, !wcscmp(fmt, L"%s%s") ? L"%ls%ls" : L"%ls\\%ls", a, b)
-#define StringCchCopyW(dst, size, value) swprintf(dst, size, L"%ls", value)
-#define malloc Allocate
-#define free Release
-#include "move.h"
+DWORD WINAPI
+GetFileAttributesW(LPCWSTR Path)
+{
+    return Case >= Directory && !wcscmp(Path, L"out") ? FILE_ATTRIBUTE_DIRECTORY : INVALID_FILE_ATTRIBUTES;
+}
+
+DWORD WINAPI GetLastError(void) { return Error; }
+DWORD WINAPI GetEnvironmentVariableW(LPCWSTR Name, LPWSTR Value, DWORD Size) { return 0; }
+WCHAR *WCMD_LoadMessage(UINT Id) { return (WCHAR *)(ULONG_PTR)Id; }
+
+DWORD WINAPI
+FormatMessageW(DWORD Flags, LPCVOID Source, DWORD Id, DWORD Language, LPWSTR Buffer, DWORD Size, va_list *Arguments)
+{
+    Report = Id;
+    ++Reports;
+    return 0;
+}
+
+RETURN_CODE WCMD_output_flush(void) { return NO_ERROR; }
+HLOCAL WINAPI LocalFree(HLOCAL Memory) { return NULL; }
+
+RETURN_CODE
+WCMD_output_asis(const WCHAR *Text)
+{
+    if (!wcscmp(Text, Listed ? L"b.log" : L"a.log"))
+        ++Listed;
+    else
+        HOST_CHECK(!wcscmp(Text, L"\r\n"));
+    return NO_ERROR;
+}
+
+RETURN_CODE
+WCMD_output_asis_stderr(const WCHAR *Text)
+{
+    return NO_ERROR;
+}
+
+void WINAPIV
+WCMD_output_stderr(const WCHAR *Message, ...)
+{
+    Report = (DWORD)(ULONG_PTR)Message;
+    ++Reports;
+}
+
+void WINAPIV
+WCMD_output(const WCHAR *Message, ...)
+{
+    va_list Arguments;
+
+    va_start(Arguments, Message);
+    HOST_CHECK(Message == (const WCHAR *)WCMD_LNT_FILESMOVED && va_arg(Arguments, DWORD) == (DWORD)Moves);
+    va_end(Arguments);
+}
 
 int
 main(void)
 {
-    int Failures = 0;
+    static const DWORD Expected[] = { 0, ERROR_ACCESS_DENIED, WCMD_LNT_MOVEMULTIPLE, 0, ERROR_NOT_ENOUGH_MEMORY };
 
     for (Case = Changed; Case <= NoMemory; ++Case)
     {
-        static const DWORD Expected[] = { 0, ERROR_ACCESS_DENIED, WCMD_LNT_MOVEMULTIPLE, 0, ERROR_NOT_ENOUGH_MEMORY };
         int Status;
 
-        Searches = Closes = Moves = Allocations = Live = 0;
+        Searches = Closes = Moves = Allocations = Live = Reports = Listed = 0;
         Error = Report = 0;
+        wcscpy(param1, L"*.log");
+        wcscpy(param2, L"out");
         Status = WCMD_move();
-        if (Searches != 1 || Closes != 1 || Live || Report != Expected[Case] ||
-            Status != !!Expected[Case] || Moves != (Case == Changed ? 1 : Case == Directory ? 2 : 0))
-        {
-            fprintf(stderr, "case %d: searches %d, closes %d, moves %d, live %d, error %u, exit %d\n",
-                    Case, Searches, Closes, Moves, Live, Report, Status);
-            ++Failures;
-        }
+        HOST_CHECK_MSG(Searches == 1 && Closes == 1, "case %d: %d searches, %d closes", Case, Searches, Closes);
+        HOST_CHECK_MSG(!Live, "case %d: %d names left", Case, Live);
+        HOST_CHECK_MSG(Report == Expected[Case] && Reports == !!Expected[Case], "case %d: error %u, %d reports", Case, (unsigned)Report, Reports);
+        HOST_CHECK_MSG(Status == !!Expected[Case] && errorlevel == Status, "case %d: exit %d", Case, Status);
+        HOST_CHECK_MSG(Moves == (Case == Changed ? 1 : Case == Directory ? 2 : 0) && Listed == Moves, "case %d: %d moves", Case, Moves);
     }
-    return Failures;
+    return HOST_CHECK_DONE();
 }

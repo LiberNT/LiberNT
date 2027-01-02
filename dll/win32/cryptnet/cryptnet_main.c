@@ -21,6 +21,9 @@
 #define CERT_REVOCATION_PARA_HAS_EXTRA_FIELDS
 
 #include <assert.h>
+#ifdef __LIBERNT__
+#include <io.h>
+#endif
 #include <share.h>
 #include <stdio.h>
 #include <stdarg.h>
@@ -40,6 +43,9 @@
 #endif
 
 #include "wine/debug.h"
+#ifdef __LIBERNT__
+#include <libernt/capialgid.h>
+#endif
 
 WINE_DEFAULT_DEBUG_CHANNEL(cryptnet);
 
@@ -1153,7 +1159,7 @@ typedef BOOL (WINAPI *SchemeDllRetrieveEncodedObjectW)(LPCWSTR pwszUrl,
  void **ppvFreeContext, HCRYPTASYNC hAsyncRetrieve,
  PCRYPT_CREDENTIALS pCredentials, PCRYPT_RETRIEVE_AUX_INFO pAuxInfo);
 
-static BOOL CRYPT_GetRetrieveFunction(LPCWSTR pszURL,
+static BOOL CRYPT_GetRetrieveFunction(LPCWSTR pszURL, DWORD dwRetrievalFlags,
  SchemeDllRetrieveEncodedObjectW *pFunc, HCRYPTOIDFUNCADDR *phFunc)
 {
     URL_COMPONENTSW components = { sizeof(components), 0 };
@@ -1180,6 +1186,15 @@ static BOOL CRYPT_GetRetrieveFunction(LPCWSTR pszURL,
             *pFunc = HTTP_RetrieveEncodedObjectW;
             break;
         case INTERNET_SCHEME_FILE:
+#ifdef __LIBERNT__
+            /* Locations named by a certificate are retrieved without this flag */
+            if (!(dwRetrievalFlags & CRYPT_ENABLE_FILE_RETRIEVAL))
+            {
+                SetLastError(ERROR_NOT_SUPPORTED);
+                ret = FALSE;
+                break;
+            }
+#endif
             *pFunc = File_RetrieveEncodedObjectW;
             break;
         default:
@@ -1189,7 +1204,11 @@ static BOOL CRYPT_GetRetrieveFunction(LPCWSTR pszURL,
 
             if (len)
             {
+#ifdef __LIBERNT__
+                LPSTR scheme = CryptMemAlloc(len + 1);
+#else
                 LPSTR scheme = CryptMemAlloc(len);
+#endif
 
                 if (scheme)
                 {
@@ -1198,10 +1217,21 @@ static BOOL CRYPT_GetRetrieveFunction(LPCWSTR pszURL,
                     if (!set)
                         set = CryptInitOIDFunctionSet(
                          SCHEME_OID_RETRIEVE_ENCODED_OBJECTW_FUNC, 0);
+#ifdef __LIBERNT__
+                    ret = WideCharToMultiByte(CP_ACP, 0, components.lpszScheme,
+                     components.dwSchemeLength, scheme, len, NULL, NULL) == len;
+                    if (ret)
+                    {
+                        scheme[len] = 0;
+                        ret = CryptGetOIDFunctionAddress(set, X509_ASN_ENCODING,
+                         scheme, 0, (void **)pFunc, phFunc);
+                    }
+#else
                     WideCharToMultiByte(CP_ACP, 0, components.lpszScheme,
                      components.dwSchemeLength, scheme, len, NULL, NULL);
                     ret = CryptGetOIDFunctionAddress(set, X509_ASN_ENCODING,
                      scheme, 0, (void **)pFunc, phFunc);
+#endif
                     CryptMemFree(scheme);
                 }
                 else
@@ -1578,7 +1608,7 @@ BOOL WINAPI CryptRetrieveObjectByUrlW(LPCWSTR pszURL, LPCSTR pszObjectOid,
         SetLastError(ERROR_INVALID_PARAMETER);
         return FALSE;
     }
-    ret = CRYPT_GetRetrieveFunction(pszURL, &retrieve, &hRetrieve);
+    ret = CRYPT_GetRetrieveFunction(pszURL, dwRetrievalFlags, &retrieve, &hRetrieve);
     if (ret)
         ret = CRYPT_GetCreateFunction(pszObjectOid, &create, &hCreate);
     if (ret)
@@ -1733,6 +1763,21 @@ static BOOL find_cached_revocation_status(const CERT_CONTEXT *cert, const CERT_R
         return FALSE;
     }
 
+#ifdef __LIBERNT__
+    if (status->dwError == CRYPT_E_REVOKED)
+    {
+        FILETIME written;
+
+        if (!GetFileTime((HANDLE)_get_osfhandle(_fileno(file)), NULL, NULL, &written)
+                || CompareFileTime(time, &written) < 0)
+        {
+            TRACE("The certificate was possibly revoked later.\n");
+            fclose(file);
+            return FALSE;
+        }
+    }
+#endif
+
     TRACE("Using cached status %#lx, reason %#lx.\n", status->dwError, status->dwReason);
     fclose(file);
     return TRUE;
@@ -1854,6 +1899,20 @@ static DWORD verify_cert_revocation_from_dist_points_ext(const CRYPT_DATA_BLOB *
     error = verify_cert_revocation_with_crl_online(cert, crl, time, status);
 
     *next_update = crl->pCrlInfo->NextUpdate;
+#ifdef __LIBERNT__
+    if (error == CRYPT_E_REVOKED)
+    {
+        PCRL_ENTRY entry = NULL;
+
+        CertFindCertificateInCRL(cert, crl, 0, NULL, &entry);
+        if (entry && CompareFileTime(time, &entry->RevocationDate) < 0)
+        {
+            TRACE("revoked after the time to use\n");
+            error = ERROR_SUCCESS;
+            *next_update = entry->RevocationDate;
+        }
+    }
+#endif
 
     CertFreeCRLContext(crl);
     CryptMemFree(url_array);
@@ -2072,7 +2131,11 @@ static DWORD verify_signed_ocsp_response_info(const CERT_INFO *cert, const CERT_
     if ((error = check_ocsp_response_info(cert, issuer, &info->ToBeSigned, &status, next_update))) goto done;
 
     alg = &info->SignatureInfo.SignatureAlgorithm;
+#ifdef __LIBERNT__
+    if (!alg->pszObjId || !(algid = CapiAlgIdFromOid(alg->pszObjId)))
+#else
     if (!alg->pszObjId || !(algid = CertOIDToAlgId(alg->pszObjId)))
+#endif
     {
         FIXME("unhandled signature algorithm %s\n", debugstr_a(alg->pszObjId));
         error = CRYPT_E_NO_REVOCATION_CHECK;
@@ -2320,6 +2383,10 @@ static DWORD verify_cert_revocation_with_crl_offline(PCCERT_CONTEXT cert,
     }
 
     CertFindCertificateInCRL(cert, crl, 0, NULL, &entry);
+#ifdef __LIBERNT__
+    if (entry && CompareFileTime(pTime, &entry->RevocationDate) < 0)
+        return ERROR_SUCCESS;
+#endif
     if (entry)
         return CRYPT_E_REVOKED;
 

@@ -380,6 +380,16 @@ void handle_navigation_error(DocHost* doc_host, HRESULT status_code, BSTR url, I
     call_sink(doc_host->cps.wbe2, DISPID_NAVIGATEERROR, &dispparams);
     SysFreeString(V_BSTR(&var_frame_name));
 
+#ifdef __LIBERNT__
+    if(status_code == INET_E_UNKNOWN_PROTOCOL && doc_host->left_url) {
+        set_dochost_url(doc_host, doc_host->left_url);
+        free(doc_host->left_url);
+        doc_host->left_url = NULL;
+        set_doc_state(doc_host, READYSTATE_COMPLETE);
+        return;
+    }
+#endif
+
     if(!cancel) {
         IHTMLPrivateWindow *priv_window;
         IHTMLWindow2 *tmp;
@@ -824,6 +834,11 @@ static void html_window_navigate(DocHost *This, IHTMLPrivateWindow *window, BSTR
     VARIANT headers_var, post_data_var;
     BSTR empty_str;
     HRESULT hres;
+
+#ifdef __LIBERNT__
+    free(This->left_url);
+    This->left_url = This->url ? wcsdup(This->url) : NULL;
+#endif
 
     hres = set_dochost_url(This, url);
     if(FAILED(hres))

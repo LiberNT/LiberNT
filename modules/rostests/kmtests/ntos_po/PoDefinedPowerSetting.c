@@ -19,6 +19,7 @@ static const GUID WirelessPowerSavingModes[] =
 
 typedef struct _DEFINED_SETTING_CONTEXT
 {
+    KEVENT Called;
     volatile LONG Calls;
     ULONG Length;
     GUID Value;
@@ -44,32 +45,55 @@ DefinedSettingCallback(
     if (Value != NULL && ValueLength == sizeof(GUID))
         RtlCopyMemory(&Setting->Value, Value, sizeof(GUID));
     InterlockedIncrement(&Setting->Calls);
+    KeSetEvent(&Setting->Called, IO_NO_INCREMENT, FALSE);
     return STATUS_SUCCESS;
 }
 
 START_TEST(PoDefinedPowerSetting)
 {
+    UNICODE_STRING KeyName = RTL_CONSTANT_STRING(L"\\Registry\\Machine\\SYSTEM\\CurrentControlSet\\Control\\Power\\PowerSettings"
+                                                 L"\\19cbb8fa-5279-450e-9fac-8a3d5fedd0c1\\12bbebe6-58d6-4636-95bb-3217ef867c1a");
+    OBJECT_ATTRIBUTES Attributes;
+    HANDLE Key;
     DEFINED_SETTING_CONTEXT Context;
     PVOID Handle = NULL;
     NTSTATUS Status;
     ULONG Index;
+    BOOLEAN Defined;
     BOOLEAN Known = FALSE;
 
+    InitializeObjectAttributes(&Attributes, &KeyName, OBJ_CASE_INSENSITIVE | OBJ_KERNEL_HANDLE, NULL, NULL);
+    Status = ZwOpenKey(&Key, KEY_QUERY_VALUE, &Attributes);
+    Defined = NT_SUCCESS(Status);
+    if (Defined)
+        ZwClose(Key);
+    else if (Status != STATUS_OBJECT_NAME_NOT_FOUND && Status != STATUS_OBJECT_PATH_NOT_FOUND)
+    {
+        ok(FALSE, "Could not open %wZ, status 0x%08lx\n", &KeyName, Status);
+        return;
+    }
+
     RtlZeroMemory(&Context, sizeof(Context));
+    KeInitializeEvent(&Context.Called, NotificationEvent, FALSE);
     Status = PoRegisterPowerSettingCallback(NULL, &WirelessPowerSavingMode, DefinedSettingCallback, &Context, &Handle);
     ok_eq_hex(Status, STATUS_SUCCESS);
     if (!NT_SUCCESS(Status))
         return;
     ok(Handle != NULL, "no registration handle\n");
 
-    ok_eq_long(Context.Calls, 1);
-    ok_eq_ulong(Context.Length, sizeof(GUID));
-    for (Index = 0; Index < RTL_NUMBER_OF(WirelessPowerSavingModes); Index++)
+    if (Defined)
+        KeWaitForSingleObject(&Context.Called, Executive, KernelMode, FALSE, NULL);
+    ok_eq_long(Context.Calls, Defined ? 1 : 0);
+    if (!skip(Defined, "Wireless Power Saving Mode is not defined, no initial value to check\n"))
     {
-        if (RtlCompareMemory(&Context.Value, &WirelessPowerSavingModes[Index], sizeof(GUID)) == sizeof(GUID))
-            Known = TRUE;
+        ok_eq_ulong(Context.Length, sizeof(GUID));
+        for (Index = 0; Index < RTL_NUMBER_OF(WirelessPowerSavingModes); Index++)
+        {
+            if (RtlCompareMemory(&Context.Value, &WirelessPowerSavingModes[Index], sizeof(GUID)) == sizeof(GUID))
+                Known = TRUE;
+        }
+        ok(Known, "the value is none of the setting's possible values\n");
     }
-    ok(Known, "the value is none of the setting's possible values\n");
 
     if (Handle != NULL)
     {

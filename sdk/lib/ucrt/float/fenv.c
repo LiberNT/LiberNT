@@ -472,22 +472,6 @@ static unsigned short __getsw(void)
     return sw;
 }
 
-static void __setsw(unsigned short sw)
-{
-    unsigned int x87env[7];
-#ifdef _MSC_VER
-    __asm { fnstenv x87env }
-#else
-    __asm__ __volatile__("fnstenv %0" : "=m"(x87env));
-#endif
-    x87env[1] = (x87env[1] & ~(unsigned int)X87_FLAG_MASK) | (sw & X87_FLAG_MASK);
-#ifdef _MSC_VER
-    __asm { fldenv x87env }
-#else
-    __asm__ __volatile__("fldenv %0" :: "m"(x87env));
-#endif
-}
-
 static void fenv_hw_get(unsigned int* ctl, unsigned int* stat)
 {
     unsigned int cw = __getcw();
@@ -529,8 +513,34 @@ static void fenv_hw_set(const unsigned int* ctl, const unsigned int* stat)
         default: cw |= X87_PC_64; break;
     }
     if (ctl[0] & FENV_X_AFFINE) cw |= X87_IC;
-    __setcw((unsigned short)cw);
-    __setsw((unsigned short)bits_from_flags(stat[0]));
+    /* Control and status must load together through one fldenv.  Writing
+     * the control word first re-raises a still-pending unmasked exception
+     * at the next non-control instruction, before the status update runs.
+     * Writing the status first is no better: fnstenv masks the exceptions
+     * only in the live control word, while the stored image still carries
+     * the original one, so the fldenv inside the status write combines the
+     * previous unmasked control word with the newly restored sticky bits
+     * and raises inside the restore itself.  A single fldenv with both
+     * fields replaced installs the target combination atomically; if that
+     * combination leaves an exception unmasked and pending, delivery on
+     * the next floating-point instruction is the correct semantics of the
+     * restored environment. */
+    {
+        unsigned int x87env[7];
+#ifdef _MSC_VER
+        __asm { fnstenv x87env }
+#else
+        __asm__ __volatile__("fnstenv %0" : "=m"(x87env));
+#endif
+        x87env[0] = cw;
+        x87env[1] = (x87env[1] & ~(unsigned int)X87_FLAG_MASK) |
+                    (bits_from_flags(stat[0]) & X87_FLAG_MASK);
+#ifdef _MSC_VER
+        __asm { fldenv x87env }
+#else
+        __asm__ __volatile__("fldenv %0" :: "m"(x87env));
+#endif
+    }
 
     if (has_sse2())
         __setcsr(csr_from_sse_ctl(ctl[1], stat[1]));
@@ -547,6 +557,28 @@ static void fenv_hw_reset(void)
     if (has_sse2())
         __setcsr(MXCSR_DEFAULT);
 }
+
+/* Clearing exception status must never go through a control-word write:
+ * restoring a control word that leaves an exception unmasked while its
+ * status bit is still pending redelivers the fault immediately, before
+ * the status bits can be cleared.  fnclex is a control instruction and
+ * cannot itself raise the pending fault. */
+static void fenv_hw_clearstat(void)
+{
+    unsigned int csr;
+
+#ifdef _MSC_VER
+    __asm { fnclex }
+#else
+    __asm__ __volatile__("fnclex");
+#endif
+    if (has_sse2())
+    {
+        csr = __getcsr();
+        __setcsr(csr & ~MXCSR_FLAG_MASK);
+    }
+}
+#define FENV_HW_HAS_CLEARSTAT 1
 
 #else
 
@@ -687,9 +719,19 @@ int __cdecl fesetenv(fenv_t const* env)
 int __cdecl fegetround(void)
 {
     unsigned int ctl[FENV_UNITS], stat[FENV_UNITS];
+    unsigned int round;
+    int unit;
 
     fenv_hw_get(ctl, stat);
-    return ctl[0] & FE_ROUND_MASK;
+    round = ctl[0] & FE_ROUND_MASK;
+    for (unit = 1; unit < FENV_UNITS; unit++)
+    {
+        if (!fenv_unit_active(unit))
+            continue;
+        if ((ctl[unit] & FE_ROUND_MASK) != round)
+            return -1;
+    }
+    return round;
 }
 
 int __cdecl fesetround(int round)
@@ -709,7 +751,11 @@ int __cdecl fesetround(int round)
 
 int __cdecl __fpe_flt_rounds(void)
 {
-    switch (fegetround())
+    int round = fegetround();
+
+    if (round < 0)
+        return round;
+    switch (round)
     {
         case FE_TOWARDZERO: return 0;
         case FE_TONEAREST: return 1;
@@ -781,10 +827,7 @@ int __cdecl feholdexcept(fenv_t* env)
     fegetenv(env);
     fenv_hw_get(ctl, stat);
     for (unit = 0; unit < FENV_UNITS; unit++)
-    {
-        ctl[unit] |= FENV_FLAG_MASK;
         stat[unit] = 0;
-    }
     fenv_hw_set(ctl, stat);
     return 0;
 }
@@ -823,6 +866,8 @@ static unsigned int ctl_from_cw(unsigned int cw)
     {
         case _PC_24: ctl |= FENV_X_24; break;
         case _PC_53: ctl |= FENV_X_53; break;
+        /* Windows resolves the conflicting both-bits combination as 24-bit precision. */
+        case _PC_24 | _PC_53: ctl |= FENV_X_24; break;
     }
     if (cw & _IC_AFFINE) ctl |= FENV_X_AFFINE;
     switch (cw & _MCW_DN)
@@ -833,6 +878,21 @@ static unsigned int ctl_from_cw(unsigned int cw)
     }
     return ctl;
 }
+
+#ifndef FENV_HW_HAS_CLEARSTAT
+/* Architectures without a deferred floating-point fault mechanism clear
+ * exception status through the generic exchange. */
+static void fenv_hw_clearstat(void)
+{
+    unsigned int ctl[FENV_UNITS], stat[FENV_UNITS];
+    int unit;
+
+    fenv_hw_get(ctl, stat);
+    for (unit = 0; unit < FENV_UNITS; unit++)
+        stat[unit] = 0;
+    fenv_hw_set(ctl, stat);
+}
+#endif
 
 static unsigned int sw_from_stat(unsigned int stat)
 {
@@ -910,11 +970,8 @@ unsigned int __cdecl _clearfp(void)
 
     fenv_hw_get(ctl, stat);
     for (unit = 0; unit < FENV_UNITS; unit++)
-    {
         all |= sw_from_stat(stat[unit]);
-        stat[unit] = 0;
-    }
-    fenv_hw_set(ctl, stat);
+    fenv_hw_clearstat();
     return all;
 }
 

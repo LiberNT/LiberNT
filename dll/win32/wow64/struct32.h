@@ -21,6 +21,8 @@
 #ifndef __WOW64_STRUCT32_H
 #define __WOW64_STRUCT32_H
 
+#include "iostatus32.h"
+
 typedef struct
 {
     ULONG Length;
@@ -30,16 +32,6 @@ typedef struct
     ULONG SecurityDescriptor;
     ULONG SecurityQualityOfService;
 } OBJECT_ATTRIBUTES32;
-
-typedef struct
-{
-    union
-    {
-        NTSTATUS Status;
-        ULONG Pointer;
-    };
-    ULONG Information;
-} IO_STATUS_BLOCK32;
 
 typedef struct
 {
@@ -292,6 +284,23 @@ typedef struct
     ULONG TotalLength;
     PS_ATTRIBUTE32 Attributes[1];
 } PS_ATTRIBUTE_LIST32;
+
+typedef struct
+{
+    UNICODE_STRING32 IsolationPrefix;
+    ULONG HandleCount;
+    ULONG Handles;
+    BOOLEAN IsolationEnabled;
+} PS_BNO_ISOLATION_PARAMETERS32;
+
+/* Wine's winternl.h does not have the native one */
+typedef struct
+{
+    UNICODE_STRING IsolationPrefix;
+    ULONG HandleCount;
+    HANDLE *Handles;
+    BOOLEAN IsolationEnabled;
+} PS_BNO_ISOLATION_PARAMETERS;
 
 typedef struct
 {

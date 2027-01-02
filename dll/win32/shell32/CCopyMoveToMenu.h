@@ -3,112 +3,70 @@
  * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
  * PURPOSE:     CopyTo and MoveTo implementation
  * COPYRIGHT:   Copyright 2020-2023 Katayama Hirofumi MZ (katayama.hirofumi.mz@gmail.com)
+ * COPYRIGHT:   Copyright 2026 LiberNT
  */
+
 #pragma once
 
-class CCopyMoveToMenu :
-    public CComObjectRootEx<CComMultiThreadModelNoCS>,
-    public IContextMenu,
-    public IObjectWithSite,
-    public IShellExtInit,
-    public IFolderFilter
+#define OFFERS(Interface) COM_INTERFACE_ENTRY_IID(IID_##Interface, Interface)
+
+/* The two extensions share their numbers: 0 copies and 1 moves, and each one answers to its own only */
+class CCopyMoveToMenu : public CComObjectRootEx<CComMultiThreadModelNoCS>, public IContextMenu, public IShellExtInit,
+    public IObjectWithSite, public IFolderFilter
 {
+public:
+    static HRESULT DoCopyMoveToFolder(BOOL Copy, HWND Window, IUnknown *Site, IShellFolder *Folder, UINT Count, PCUITEMID_CHILD_ARRAY Items);
+
+    STDMETHODIMP QueryContextMenu(HMENU Menu, UINT Position, UINT First, UINT Last, UINT Flags) override;
+    STDMETHODIMP InvokeCommand(LPCMINVOKECOMMANDINFO Info) override;
+    STDMETHODIMP GetCommandString(UINT_PTR Command, UINT Type, UINT *Reserved, LPSTR Text, UINT Count) override;
+
+    STDMETHODIMP Initialize(PCIDLIST_ABSOLUTE Folder, IDataObject *Items, HKEY Class) override;
+
+    STDMETHODIMP SetSite(IUnknown *Site) override;
+    STDMETHODIMP GetSite(REFIID Id, void **Object) override;
+
+    STDMETHODIMP ShouldShow(IShellFolder *Folder, PCIDLIST_ABSOLUTE FolderId, PCUITEMID_CHILD Item) override;
+    STDMETHODIMP GetEnumFlags(IShellFolder *Folder, PCIDLIST_ABSOLUTE FolderId, HWND *Window, DWORD *Flags) override;
+
+    DECLARE_PROTECT_FINAL_CONSTRUCT()
+
+    BEGIN_COM_MAP(CCopyMoveToMenu)
+        OFFERS(IContextMenu)
+        OFFERS(IShellExtInit)
+        OFFERS(IObjectWithSite)
+        OFFERS(IFolderFilter)
+    END_COM_MAP()
+
 protected:
-    CComPtr<IDataObject> m_pDataObject;
-    CComPtr<IUnknown> m_pSite;
+    explicit CCopyMoveToMenu(UINT Command) : m_Command(Command) {}
 
-    HRESULT DoRealFileOp(const CIDA *pCIDA, LPCMINVOKECOMMANDINFO lpici, PCUIDLIST_ABSOLUTE pidlDestination);
-    HRESULT DoAction(LPCMINVOKECOMMANDINFO lpici);
+private:
+    static int CALLBACK BrowseCallback(HWND Dialog, UINT Message, LPARAM Value, LPARAM Context);
+    static LRESULT CALLBACK DialogProc(HWND Dialog, UINT Message, WPARAM Wide, LPARAM Long, UINT_PTR Id, DWORD_PTR Context);
+    void PrepareDialog(HWND Dialog);
+    void CheckTypedFolder(HWND Dialog);
+    BOOL IsTarget(PCIDLIST_ABSOLUTE Folder, HWND Window);
+    HRESULT OfferItems(PCIDLIST_ABSOLUTE Folder, HWND Window, BOOL Drop);
+    CStringW GetTitle();
 
-public:
-    CComHeapPtr<ITEMIDLIST> m_pidlFolder;
-    WNDPROC m_fnOldWndProc;
-    BOOL m_bIgnoreTextBoxChange;
-
-    CCopyMoveToMenu();
-
-    virtual UINT GetCaptionStringID() const = 0;
-    virtual UINT GetButtonStringID() const = 0;
-    virtual UINT GetActionTitleStringID() const = 0;
-    virtual UINT GetFileOp() const = 0;
-    virtual LPCSTR GetVerb() const = 0;
-    STDMETHODIMP QueryContextMenuImpl(BOOL IsCopyOp, HMENU hMenu, UINT indexMenu, UINT idCmdFirst, UINT idCmdLast, UINT uFlags);
-
-    // IContextMenu
-    STDMETHODIMP GetCommandString(UINT_PTR idCommand, UINT uFlags, UINT *lpReserved, LPSTR lpszName, UINT uMaxNameLen) override;
-    STDMETHODIMP InvokeCommand(LPCMINVOKECOMMANDINFO lpcmi) override;
-
-    // IShellExtInit
-    STDMETHODIMP Initialize(PCIDLIST_ABSOLUTE pidlFolder, IDataObject *pdtobj, HKEY hkeyProgID) override;
-
-    // IObjectWithSite
-    STDMETHODIMP SetSite(IUnknown *pUnkSite) override;
-    STDMETHODIMP GetSite(REFIID riid, void **ppvSite) override;
-
-    STDMETHODIMP ShouldShow(IShellFolder *psf, PCIDLIST_ABSOLUTE pidlFolder, PCUITEMID_CHILD pidlItem) override;
-    STDMETHODIMP GetEnumFlags(IShellFolder *psf, PCIDLIST_ABSOLUTE pidlFolder, HWND *phwnd, DWORD *pgrfFlags) override;
-
-    static HRESULT DoCopyMoveToFolder(BOOL Copy, HWND hWnd, IUnknown *pSite, IShellFolder *pSF, UINT cidl, PCUITEMID_CHILD_ARRAY pidls);
+    const UINT m_Command;
+    CComPtr<IDataObject> m_Items;
+    CComPtr<IUnknown> m_Site;
+    CComHeapPtr<ITEMIDLIST> m_Source;
 };
 
-class CCopyToMenu
-    : public CComCoClass<CCopyToMenu, &CLSID_CopyToMenu>
-    , public CCopyMoveToMenu
+template <UINT Command, const CLSID *ClassId, UINT Registry>
+class CCopyMoveToMenuOf :
+    public CCopyMoveToMenu,
+    public CComCoClass<CCopyMoveToMenuOf<Command, ClassId, Registry>, ClassId>
 {
 public:
-    CComHeapPtr<ITEMIDLIST> m_pidlFolder;
-    WNDPROC m_fnOldWndProc;
-    BOOL m_bIgnoreTextBoxChange;
+    CCopyMoveToMenuOf() : CCopyMoveToMenu(Command) {}
 
-    CCopyToMenu() { }
-
-    // IContextMenu
-    STDMETHODIMP QueryContextMenu(HMENU hMenu, UINT indexMenu, UINT idCmdFirst, UINT idCmdLast, UINT uFlags) override;
-
-    DECLARE_REGISTRY_RESOURCEID(IDR_COPYTOMENU)
-    DECLARE_NOT_AGGREGATABLE(CCopyToMenu)
-
-    DECLARE_PROTECT_FINAL_CONSTRUCT()
-
-    BEGIN_COM_MAP(CCopyToMenu)
-        COM_INTERFACE_ENTRY_IID(IID_IContextMenu, IContextMenu)
-        COM_INTERFACE_ENTRY_IID(IID_IShellExtInit, IShellExtInit)
-        COM_INTERFACE_ENTRY_IID(IID_IObjectWithSite, IObjectWithSite)
-        COM_INTERFACE_ENTRY_IID(IID_IFolderFilter, IFolderFilter)
-    END_COM_MAP()
-
-    UINT GetCaptionStringID() const override { return IDS_COPYITEMS; }
-    UINT GetButtonStringID() const override { return IDS_COPYBUTTON; }
-    UINT GetActionTitleStringID() const override { return IDS_COPYTOTITLE; }
-    UINT GetFileOp() const override { return FO_COPY; }
-    LPCSTR GetVerb() const override { return "copyto"; }
+    DECLARE_REGISTRY_RESOURCEID(Registry)
+    DECLARE_NOT_AGGREGATABLE(CCopyMoveToMenuOf)
 };
 
-class CMoveToMenu
-    : public CComCoClass<CMoveToMenu, &CLSID_MoveToMenu>
-    , public CCopyMoveToMenu
-{
-public:
-    CMoveToMenu() { }
-
-    // IContextMenu
-    STDMETHODIMP QueryContextMenu(HMENU hMenu, UINT indexMenu, UINT idCmdFirst, UINT idCmdLast, UINT uFlags) override;
-
-    DECLARE_REGISTRY_RESOURCEID(IDR_MOVETOMENU)
-    DECLARE_NOT_AGGREGATABLE(CMoveToMenu)
-
-    DECLARE_PROTECT_FINAL_CONSTRUCT()
-
-    BEGIN_COM_MAP(CMoveToMenu)
-        COM_INTERFACE_ENTRY_IID(IID_IContextMenu, IContextMenu)
-        COM_INTERFACE_ENTRY_IID(IID_IShellExtInit, IShellExtInit)
-        COM_INTERFACE_ENTRY_IID(IID_IObjectWithSite, IObjectWithSite)
-        COM_INTERFACE_ENTRY_IID(IID_IFolderFilter, IFolderFilter)
-    END_COM_MAP()
-
-    UINT GetCaptionStringID() const override { return IDS_MOVEITEMS; }
-    UINT GetButtonStringID() const override { return IDS_MOVEBUTTON; }
-    UINT GetActionTitleStringID() const override { return IDS_MOVETOTITLE; }
-    UINT GetFileOp() const override { return FO_MOVE; }
-    LPCSTR GetVerb() const override { return "moveto"; }
-};
+typedef CCopyMoveToMenuOf<0, &CLSID_CopyToMenu, IDR_COPYTOMENU> CCopyToMenu;
+typedef CCopyMoveToMenuOf<1, &CLSID_MoveToMenu, IDR_MOVETOMENU> CMoveToMenu;

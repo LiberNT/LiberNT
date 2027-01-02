@@ -6,6 +6,7 @@
 #include <ntddvol.h>
 #include <ntdddisk.h>
 #include <wdmguid.h>
+#include <ndk/iofuncs.h>
 #include <ndk/psfuncs.h>
 #include <ntdddisk.h>
 #include <section_attribs.h>
@@ -70,6 +71,7 @@ typedef struct _DEVICE_INFORMATION
     LIST_ENTRY SymbolicLinksListHead;
     LIST_ENTRY ReplicatedUniqueIdsListHead;
     LIST_ENTRY AssociatedDevicesHead;
+    PIRP OfflineScan;
     UNICODE_STRING SymbolicName;
     PMOUNTDEV_UNIQUE_ID UniqueId;
     UNICODE_STRING DeviceName;

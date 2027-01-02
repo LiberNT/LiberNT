@@ -83,7 +83,7 @@ DxgkPresentCoreGdiCommandDdi(
     return HasRenderKm ? DxgkPresentGdiCommandDdiRenderKm : DxgkPresentGdiCommandDdiNone;
 }
 
-#if (REACTOS_WDDM_TARGET_LEVEL >= 1200)
+#if (LIBERNT_WDDM_TARGET_LEVEL >= 1200)
 /*
  * Sync refresh counts are public 32-bit serial numbers.  Targets are expected
  * to be within one signed 32-bit interval of the current count; this comparison

@@ -20,7 +20,7 @@
 #define BTHUSB_MAX_EVENT            (2 + 255)
 #define BTHUSB_MAX_ACL_IN           1021
 #define BTHUSB_ACL_READ_SIZE        1024
-#define BTHUSB_READS_PER_PIPE       2
+#define BTHUSB_READS_PER_PIPE       3
 #define BTHUSB_MAX_QUEUED_PACKETS   64
 #define BTHUSB_COMMAND_TIMEOUT_MS   3000
 #define BTHUSB_MAX_READ_FAILURES    8
@@ -117,6 +117,16 @@ WDF_DECLARE_CONTEXT_TYPE_WITH_NAME(BTHUSB_PDO, BthUsbGetPdo)
 NTSTATUS
 BthUsbConfigure(
     _In_ PBTHUSB_DEVICE Dev);
+
+NTSTATUS
+BthUsbControlTransfer(
+    _In_ PBTHUSB_DEVICE Dev,
+    _In_ UCHAR RequestType,
+    _In_ UCHAR Request,
+    _In_ USHORT Value,
+    _In_ USHORT Index,
+    _Inout_updates_bytes_(*Length) PVOID Buffer,
+    _Inout_ PULONG Length);
 
 VOID
 BthUsbUnconfigure(

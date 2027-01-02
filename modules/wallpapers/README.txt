@@ -27,6 +27,8 @@ terms, current clearance status, and required provenance record.
 | Sunlit Meadow.jpg        | Unrecorded   | Unrecorded      | User supplied          |
 | Misty Forest.jpg        | Unsplash     | Daniil Silantev | unsplash.com            |
 | Fog Ridge.jpg           | Pexels       | raulling        | pexels.com              |
+| Galaxy Stream.jpg       | GPL-3.0-only | LiberNT         | Drawn by a script       |
+| LiberNT Sky.jpg         | See LICENSE  | LiberNT         | Drawn by a script       |
 |-------------------------|--------------|-----------------|-------------------------|
 
 * The exact content type and account tier are not recorded. These images must
@@ -47,6 +49,12 @@ other wallpapers. Its provenance record is in LICENSE.txt.
 the contributor "raulling", free to use under the Pexels License. It was
 resampled from 7000 x 4667 to 1920 x 1280 using the same JPEG settings as the
 other wallpapers. Its size is 324,085 bytes, down from 4,742,546 bytes. Its
+provenance record is in LICENSE.txt.
+
+"Galaxy Stream.jpg" and "LiberNT Sky.jpg" are drawn by scripts, without any
+third-party picture. They are 2560 x 1440 progressive JPEG files at quality 92
+without chroma subsampling, because quality 82 dulls the small stars and shows
+blocks in the dark gradients. "LiberNT Sky" shows the LiberNT logo. Their
 provenance record is in LICENSE.txt.
 
 "Sea Bridge" is the default wallpaper. Changing it means updating

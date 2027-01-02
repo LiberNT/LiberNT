@@ -437,8 +437,6 @@ CmpPostCallbacks(
             Post.CallContext = Call->Items[i - 1].CallContext;
             Post.ObjectContext = CmpGetCallbackObjectContext(Call->KeyBody,
                                                              Entry->Cookie);
-            Post.ReturnStatus = Final;
-            Post.Status = Final;
 
             Saved = CmpSetCallbackScope(&Entry->Altitude);
 
@@ -448,9 +446,10 @@ CmpPostCallbacks(
 
             CmpSetCallbackScope(Saved);
 
-            if (Result == STATUS_CALLBACK_BYPASS) Final = Post.ReturnStatus;
-            else if (!NT_SUCCESS(Result)) Final = Result;
+            if (Result == STATUS_CALLBACK_BYPASS) Post.Status = Post.ReturnStatus;
         }
+
+        Final = Post.ReturnStatus;
     }
 
     for (i = 0; i < Call->Count; i++)

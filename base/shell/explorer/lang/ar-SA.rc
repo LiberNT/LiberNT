@@ -111,6 +111,7 @@ BEGIN
     IDS_SM2_UNPIN "إزالة التثبيت من قائمة ابدأ"
     IDS_SM2_MOVELEFT "نقل إلى اليسار"
     IDS_SM2_MOVERIGHT "نقل إلى اليمين"
+    IDS_SM2_UNINSTALL "إلغاء التثبيت"
     IDS_SM2_SEARCH "البحث في البرامج والملفات"
     IDS_SM2_APPS "التطبيقات"
     IDS_SM2_RECENTFILES "الملفات الأخيرة"

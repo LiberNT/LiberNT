@@ -318,7 +318,18 @@ void RTFRouteToken(RTF_Info *info)
 		p = RTFGetDestinationCallback (info, info->rtfMinor);
 		if (p != NULL)
 		{
+#ifdef __LIBERNT__
+			if (info->destDepth >= maxDestDepth)
+			{
+				RTFSkipGroup (info);
+				return;
+			}
+			info->destDepth++;
+#endif
 			(*p) (info);
+#ifdef __LIBERNT__
+			info->destDepth--;
+#endif
 			return;
 		}
 	}
@@ -393,6 +404,10 @@ int RTFGetToken(RTF_Info *info)
 	RTFFuncPtr	p;
 
 	/* don't try to return anything once EOF is reached */
+#ifdef __LIBERNT__
+	if (info->ended)
+		info->rtfClass = rtfEOF;
+#endif
 	if (info->rtfClass == rtfEOF) {
 		return rtfEOF;
 	}
@@ -409,6 +424,10 @@ int RTFGetToken(RTF_Info *info)
 			&& (info->rtfMajor == '\r' || info->rtfMajor == '\n' || info->rtfMajor == '\0')))
 			break;
 	}
+#ifdef __LIBERNT__
+	if (info->rtfClass == rtfEOF)
+		info->ended = TRUE;
+#endif
 	return (info->rtfClass);
 }
 
@@ -714,6 +733,10 @@ static int GetChar(RTF_Info *info)
 
 	if ((c = _RTFGetChar(info)) != EOF)
 	{
+#ifdef __LIBERNT__
+		if (info->rtfTextLen >= rtfBufSiz - 1)
+			info->rtfTextLen = rtfBufSiz - 2;
+#endif
 		info->rtfTextBuf[info->rtfTextLen++] = c;
 		info->rtfTextBuf[info->rtfTextLen] = '\0';
 	}
@@ -882,6 +905,9 @@ static void ReadFontTbl(RTF_Info *info)
                                 while (info->rtfClass == rtfText
                                         && !RTFCheckCM (info, rtfText, ';'))
 				{
+#ifdef __LIBERNT__
+					if (bp < buf + sizeof(buf) - 1)
+#endif
 					*bp++ = info->rtfMajor;
 					RTFGetToken (info);
 				}
@@ -1136,6 +1162,9 @@ static void ReadStyleSheet(RTF_Info *info)
 						RTFUngetToken (info);
 						break;
 					}
+#ifdef __LIBERNT__
+					if (bp < buf + sizeof(buf) - 1)
+#endif
 					*bp++ = info->rtfMajor;
 					RTFGetToken (info);
 				}
@@ -2473,7 +2502,13 @@ static void SpecialChar (RTF_Info *info)
 	case rtfOptDest:
 		/* the next token determines destination, if it's unknown, skip the group */
 		/* this way we filter out the garbage coming from unknown destinations */ 
+#ifdef __LIBERNT__
+		do
+			RTFGetToken(info);
+		while (RTFCheckCMM(info, rtfControl, rtfSpecialChar, rtfOptDest));
+#else
 		RTFGetToken(info); 
+#endif
 		if (info->rtfClass != rtfDestination)
 			RTFSkipGroup(info);
 		else

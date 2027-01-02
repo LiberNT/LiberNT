@@ -17,7 +17,9 @@ set(COMPAT_RUNTIME_MODULES
     amstream
     apphelp
     appxalluserstore
+    appxdeploymentclient
     atl
+    atlthunk
     audioses
     authz
     avicap32
@@ -29,6 +31,7 @@ set(COMPAT_RUNTIME_MODULES
     bcryptprimitives
     bluetoothapis
     browseui
+    bthprops
     cabinet
     cabview
     cfgmgr32
@@ -41,7 +44,9 @@ set(COMPAT_RUNTIME_MODULES
     comdlg32
     coml2
     compstui
+    comsvcs
     concrt140
+    coremessaging
     credui
     crypt32
     cryptbase
@@ -77,6 +82,7 @@ set(COMPAT_RUNTIME_MODULES
     d3dx10_43
     d3dx11_42
     d3dx11_43
+    dataclen
     dbgcore
     dbghelp
     d3d10
@@ -145,11 +151,13 @@ set(COMPAT_RUNTIME_MODULES
     fmifs
     fontext
     fontsub
+    frameworkudk_system
     fwpuclnt
     gameinput
     gameux
     gamingtcui
     gdi32
+    gdi32full
     gdiplus
     getuname
     glu32
@@ -184,6 +192,7 @@ set(COMPAT_RUNTIME_MODULES
     ksuser
     ktmw32
     l3codeca.acm
+    liberpy
     libjpeg
     libpng
     libtiff
@@ -237,6 +246,7 @@ set(COMPAT_RUNTIME_MODULES
     mscoree
     msctf
     msctfime
+    msctfp
     msdmo
     msftedit
     msg711.acm
@@ -385,6 +395,7 @@ set(COMPAT_RUNTIME_MODULES
     thumbcache
     traffic
     twinapi
+    twinapi_appcore
     tzres
     ucrtbase
     uianimation
@@ -420,8 +431,13 @@ set(COMPAT_RUNTIME_MODULES
     winscard
     wintypes
     winusb
+    windows_applicationmodel
     windows_data_pdf
+    windows_globalization
+    windows_graphics
+    windows_security_authentication_onlineid
     windows_storage
+    windows_system_profile_systemid
     windows_ui
     windowscodecs
     winegstreamer
@@ -496,7 +512,7 @@ set(COMPAT_RUNTIME_MODULES
     xolehlp
     zipfldr)
 
-if(NOT EXISTS "${REACTOS_SOURCE_DIR}/submodules/mesa/include/vulkan/vulkan.h")
+if(NOT EXISTS "${LIBERNT_SOURCE_DIR}/submodules/mesa/include/vulkan/vulkan.h")
     list(REMOVE_ITEM COMPAT_RUNTIME_MODULES vulkan-1)
 endif()
 
@@ -512,6 +528,8 @@ endif()
 # runtimes cannot see them, as "<loading module>=<loaded module>".
 set(COMPAT_RUNTIME_DYNAMIC_MODULES
     "activeds=adsnt"
+    "combase=windows_globalization"
+    "combase=windows_graphics"
     "uxtheme=lnttheme")
 
 if(MSVC)

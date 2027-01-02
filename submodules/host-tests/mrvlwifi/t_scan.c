@@ -4,47 +4,9 @@
  * PURPOSE:     Marvell scan command construction and scan response parsing
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
-#include <stdio.h>
-#include <string.h>
 
-#define VOID void
-#define _In_
-#define _Out_
-#define _Inout_
-#define _In_reads_(x)
-#define _In_reads_bytes_(x)
-#define _In_reads_bytes_opt_(x)
-#define _Out_writes_bytes_(x)
-#define _Out_writes_to_(x, y)
-#define FALSE 0
-#define TRUE 1
-#define STATUS_SUCCESS ((NTSTATUS)0)
-#define STATUS_INVALID_PARAMETER ((NTSTATUS)0xC000000D)
-#define STATUS_BUFFER_TOO_SMALL ((NTSTATUS)0xC0000023)
-#define STATUS_DEVICE_PROTOCOL_ERROR ((NTSTATUS)0xC000038D)
-#define RtlCopyMemory memcpy
-#define RtlZeroMemory(d, n) memset((d), 0, (n))
-typedef unsigned char UCHAR, *PUCHAR;
-typedef unsigned short USHORT, *PUSHORT;
-typedef unsigned int ULONG, *PULONG;
-typedef long long LONGLONG;
-typedef unsigned long long ULONGLONG;
-typedef int LONG;
-typedef int NTSTATUS;
-typedef int BOOLEAN;
-typedef void *PVOID;
-
-static int Failures;
-static int Checks;
-#define CHECK(c) do { Checks++; if (!(c)) { Failures++; printf("FAIL line %d: %s\n", __LINE__, #c); } } while (0)
-#define ASSERT(c) CHECK(c)
-
-#define MRVL_ADDRESS_LENGTH 6
-#define MRVL_CMD_MAX_BODY 2296
-#include "scan.h"
-
-static const UCHAR MrvlScanRates[] = MRVL_SCAN_RATES_INIT;
-#include "mrvlwifi_scan_code.h"
+#include "drivers/network/dd/mrvlwifi/scan.c"
+#include <hostrt.h>
 
 static int InRange(UCHAR Ch, UCHAR First, UCHAR Last)
 {
@@ -58,8 +20,8 @@ static void TestChannelTable(void)
 {
     ULONG i, Count24 = 0, Count5 = 0, Passive = 0;
 
-    CHECK(MRVL_SCAN_CHANNEL_COUNT == 35);
-    CHECK(sizeof(MrvlScanChannels) / sizeof(MrvlScanChannels[0]) == MRVL_SCAN_CHANNEL_COUNT);
+    HOST_CHECK(MRVL_SCAN_CHANNEL_COUNT == 35);
+    HOST_CHECK(sizeof(MrvlScanChannels) / sizeof(MrvlScanChannels[0]) == MRVL_SCAN_CHANNEL_COUNT);
     for (i = 0; i < MRVL_SCAN_CHANNEL_COUNT; i++)
     {
         const MRVL_SCAN_CHANNEL *C = &MrvlScanChannels[i];
@@ -68,22 +30,22 @@ static void TestChannelTable(void)
         if (C->Band == MRVL_SCAN_BAND_2GHZ)
         {
             Count24++;
-            CHECK(C->Number == Count24);
-            CHECK(!C->Passive);
+            HOST_CHECK(C->Number == Count24);
+            HOST_CHECK(!C->Passive);
         }
         else
         {
-            CHECK(C->Band == MRVL_SCAN_BAND_5GHZ);
-            CHECK(Dfs || InRange(C->Number, 36, 48) || InRange(C->Number, 149, 165));
-            CHECK(C->Passive);
-            CHECK(Count5 == 0 || C->Number > MrvlScanChannels[i - 1].Number);
+            HOST_CHECK(C->Band == MRVL_SCAN_BAND_5GHZ);
+            HOST_CHECK(Dfs || InRange(C->Number, 36, 48) || InRange(C->Number, 149, 165));
+            HOST_CHECK(C->Passive);
+            HOST_CHECK(Count5 == 0 || C->Number > MrvlScanChannels[i - 1].Number);
             Count5++;
         }
         Passive += C->Passive != 0;
     }
-    CHECK(Count24 == 11);
-    CHECK(Count5 == 24);
-    CHECK(Passive == 24);
+    HOST_CHECK(Count24 == 11);
+    HOST_CHECK(Count5 == 24);
+    HOST_CHECK(Passive == 24);
 }
 
 /* A passive channel entry sets scan mode bit 0 and dwells 110 ms, a beacon interval of 100 TU plus margin (mwifiex
@@ -94,18 +56,18 @@ static void TestPassiveEntry(void)
     ULONG Len;
     MRVL_SCAN_CHANNEL Ch[3] = { { MRVL_SCAN_BAND_5GHZ, 52, TRUE }, { MRVL_SCAN_BAND_5GHZ, 36, FALSE }, { MRVL_SCAN_BAND_5GHZ, 140, TRUE } };
 
-    CHECK(MrvlScanBuild(Buf, sizeof(Buf), NULL, 0, Ch, 3, &Len) == STATUS_SUCCESS);
-    CHECK(Buf[11] == 1 && Buf[12] == 52 && Buf[13] == (MRVL_SCAN_MODE_PASSIVE | MRVL_SCAN_MODE_DISABLE_FILT));
-    CHECK(Buf[14] == 0 && Buf[15] == 0 && Buf[16] == 110 && Buf[17] == 0);
-    CHECK(Buf[18] == 1 && Buf[19] == 36 && Buf[20] == MRVL_SCAN_MODE_DISABLE_FILT);
-    CHECK(Buf[23] == 40 && Buf[24] == 0);
-    CHECK(Buf[25] == 1 && Buf[26] == 140 && Buf[27] == (MRVL_SCAN_MODE_PASSIVE | MRVL_SCAN_MODE_DISABLE_FILT));
-    CHECK(Buf[30] == 110 && Buf[31] == 0);
+    HOST_CHECK(MrvlScanBuild(Buf, sizeof(Buf), NULL, 0, Ch, 3, &Len) == STATUS_SUCCESS);
+    HOST_CHECK(Buf[11] == 1 && Buf[12] == 52 && Buf[13] == (MRVL_SCAN_MODE_PASSIVE | MRVL_SCAN_MODE_DISABLE_FILT));
+    HOST_CHECK(Buf[14] == 0 && Buf[15] == 0 && Buf[16] == 110 && Buf[17] == 0);
+    HOST_CHECK(Buf[18] == 1 && Buf[19] == 36 && Buf[20] == MRVL_SCAN_MODE_DISABLE_FILT);
+    HOST_CHECK(Buf[23] == 40 && Buf[24] == 0);
+    HOST_CHECK(Buf[25] == 1 && Buf[26] == 140 && Buf[27] == (MRVL_SCAN_MODE_PASSIVE | MRVL_SCAN_MODE_DISABLE_FILT));
+    HOST_CHECK(Buf[30] == 110 && Buf[31] == 0);
 
     /* A directed scan does not make a passive channel active. */
-    CHECK(MrvlScanBuild(Buf, sizeof(Buf), (const UCHAR *)"Net", 3, Ch, 1, &Len) == STATUS_SUCCESS);
-    CHECK(Buf[19] == 1 && Buf[20] == 52 && Buf[21] == (MRVL_SCAN_MODE_PASSIVE | MRVL_SCAN_MODE_DISABLE_FILT));
-    CHECK(Buf[24] == 110 && Buf[25] == 0);
+    HOST_CHECK(MrvlScanBuild(Buf, sizeof(Buf), (const UCHAR *)"Net", 3, Ch, 1, &Len) == STATUS_SUCCESS);
+    HOST_CHECK(Buf[19] == 1 && Buf[20] == 52 && Buf[21] == (MRVL_SCAN_MODE_PASSIVE | MRVL_SCAN_MODE_DISABLE_FILT));
+    HOST_CHECK(Buf[24] == 110 && Buf[25] == 0);
 }
 
 static ULONG AddBss(UCHAR *B, ULONG Off, const UCHAR *Bssid, UCHAR Rssi, USHORT Beacon, USHORT Cap, const UCHAR *Ie, ULONG IeLen)
@@ -136,38 +98,38 @@ int main(void)
     UCHAR Rsp[512];
 
     S = MrvlScanBuild(Buf, sizeof(Buf), NULL, 0, Ch, 4, &Len);
-    CHECK(S == STATUS_SUCCESS);
-    CHECK(Len == 7 + 4 + 28 + 4 + 12);
-    CHECK(Buf[0] == 3);
-    for (i = 1; i < 7; i++) CHECK(Buf[i] == 0);
-    CHECK(Buf[7] == 0x01 && Buf[8] == 0x01 && Buf[9] == 28 && Buf[10] == 0);
-    CHECK(Buf[11] == 0 && Buf[12] == 1 && Buf[13] == 2);
-    CHECK(Buf[14] == 0 && Buf[15] == 0 && Buf[16] == 40 && Buf[17] == 0);
-    CHECK(Buf[11 + 21] == 1 && Buf[11 + 22] == 36);
-    CHECK(Buf[39] == 0x01 && Buf[40] == 0x00 && Buf[41] == 12 && Buf[42] == 0);
-    CHECK(Buf[43] == 0x82 && Buf[54] == 0x6C);
+    HOST_CHECK(S == STATUS_SUCCESS);
+    HOST_CHECK(Len == 7 + 4 + 28 + 4 + 12);
+    HOST_CHECK(Buf[0] == 3);
+    for (i = 1; i < 7; i++) HOST_CHECK(Buf[i] == 0);
+    HOST_CHECK(Buf[7] == 0x01 && Buf[8] == 0x01 && Buf[9] == 28 && Buf[10] == 0);
+    HOST_CHECK(Buf[11] == 0 && Buf[12] == 1 && Buf[13] == 2);
+    HOST_CHECK(Buf[14] == 0 && Buf[15] == 0 && Buf[16] == 40 && Buf[17] == 0);
+    HOST_CHECK(Buf[11 + 21] == 1 && Buf[11 + 22] == 36);
+    HOST_CHECK(Buf[39] == 0x01 && Buf[40] == 0x00 && Buf[41] == 12 && Buf[42] == 0);
+    HOST_CHECK(Buf[43] == 0x82 && Buf[54] == 0x6C);
 
     S = MrvlScanBuild(Buf, sizeof(Buf), (const UCHAR *)"Net", 3, Ch, 1, &Len);
-    CHECK(S == STATUS_SUCCESS);
-    CHECK(Buf[7] == 0x12 && Buf[8] == 0x01 && Buf[9] == 4 && Buf[10] == 0);
-    CHECK(Buf[11] == 0 && memcmp(Buf + 12, "Net", 3) == 0);
-    CHECK(Buf[15] == 0x01 && Buf[16] == 0x01 && Buf[17] == 7);
-    CHECK(Len == 7 + 8 + 4 + 7 + 4 + 12);
+    HOST_CHECK(S == STATUS_SUCCESS);
+    HOST_CHECK(Buf[7] == 0x12 && Buf[8] == 0x01 && Buf[9] == 4 && Buf[10] == 0);
+    HOST_CHECK(Buf[11] == 0 && memcmp(Buf + 12, "Net", 3) == 0);
+    HOST_CHECK(Buf[15] == 0x01 && Buf[16] == 0x01 && Buf[17] == 7);
+    HOST_CHECK(Len == 7 + 8 + 4 + 7 + 4 + 12);
 
     S = MrvlScanBuild(Buf, sizeof(Buf), NULL, 0, Ch, 0, &Len);
-    CHECK(S == STATUS_INVALID_PARAMETER && Len == 0);
+    HOST_CHECK(S == STATUS_INVALID_PARAMETER && Len == 0);
     S = MrvlScanBuild(Buf, sizeof(Buf), NULL, 0, Ch, 15, &Len);
-    CHECK(S == STATUS_INVALID_PARAMETER);
+    HOST_CHECK(S == STATUS_INVALID_PARAMETER);
     S = MrvlScanBuild(Buf, sizeof(Buf), (const UCHAR *)"0123456789012345678901234567890123", 34, Ch, 1, &Len);
-    CHECK(S == STATUS_INVALID_PARAMETER);
+    HOST_CHECK(S == STATUS_INVALID_PARAMETER);
     S = MrvlScanBuild(Buf, 20, NULL, 0, Ch, 4, &Len);
-    CHECK(S == STATUS_BUFFER_TOO_SMALL && Len == 0);
+    HOST_CHECK(S == STATUS_BUFFER_TOO_SMALL && Len == 0);
     Ch[0].Number = 0;
     S = MrvlScanBuild(Buf, sizeof(Buf), NULL, 0, Ch, 4, &Len);
-    CHECK(S == STATUS_INVALID_PARAMETER);
+    HOST_CHECK(S == STATUS_INVALID_PARAMETER);
     Ch[0].Number = 1; Ch[1].Band = 2;
     S = MrvlScanBuild(Buf, sizeof(Buf), NULL, 0, Ch, 4, &Len);
-    CHECK(S == STATUS_INVALID_PARAMETER);
+    HOST_CHECK(S == STATUS_INVALID_PARAMETER);
 
     memset(Rsp, 0, sizeof(Rsp));
     Total = 3;
@@ -176,35 +138,35 @@ int main(void)
     Rsp[0] = (UCHAR)(Total - 3); Rsp[1] = (UCHAR)((Total - 3) >> 8);
     Rsp[2] = 2;
     S = MrvlScanParse(Rsp, Total, 9, E, 4, &Count);
-    CHECK(S == STATUS_SUCCESS && Count == 2);
-    CHECK(memcmp(E[0].Bssid, Mac1, 6) == 0 && E[0].RssiDbm == -57);
-    CHECK(E[0].BeaconPeriod == 100 && E[0].Capability == 0x0431 && E[0].Timestamp == 0x11);
-    CHECK(E[0].Channel == 6 && E[0].SsidLength == 4 && memcmp(E[0].Ssid, "Test", 4) == 0);
-    CHECK(E[0].IeLength == sizeof(Ie1) && memcmp(E[0].Ie, Ie1, sizeof(Ie1)) == 0);
-    CHECK(E[1].Channel == 9 && E[1].SsidLength == 0 && E[1].RssiDbm == -80 && E[1].IeLength == sizeof(Ie2));
+    HOST_CHECK(S == STATUS_SUCCESS && Count == 2);
+    HOST_CHECK(memcmp(E[0].Bssid, Mac1, 6) == 0 && E[0].RssiDbm == -57);
+    HOST_CHECK(E[0].BeaconPeriod == 100 && E[0].Capability == 0x0431 && E[0].Timestamp == 0x11);
+    HOST_CHECK(E[0].Channel == 6 && E[0].SsidLength == 4 && memcmp(E[0].Ssid, "Test", 4) == 0);
+    HOST_CHECK(E[0].IeLength == sizeof(Ie1) && memcmp(E[0].Ie, Ie1, sizeof(Ie1)) == 0);
+    HOST_CHECK(E[1].Channel == 9 && E[1].SsidLength == 0 && E[1].RssiDbm == -80 && E[1].IeLength == sizeof(Ie2));
 
     S = MrvlScanParse(Rsp, Total, 9, E, 1, &Count);
-    CHECK(S == STATUS_SUCCESS && Count == 1);
+    HOST_CHECK(S == STATUS_SUCCESS && Count == 1);
 
     S = MrvlScanParse(Rsp, Total - 1, 9, E, 4, &Count);
-    CHECK(S == STATUS_DEVICE_PROTOCOL_ERROR && Count == 0);
+    HOST_CHECK(S == STATUS_DEVICE_PROTOCOL_ERROR && Count == 0);
     S = MrvlScanParse(Rsp, 2, 9, E, 4, &Count);
-    CHECK(S == STATUS_DEVICE_PROTOCOL_ERROR);
+    HOST_CHECK(S == STATUS_DEVICE_PROTOCOL_ERROR);
 
     Rsp[2] = 65;
     S = MrvlScanParse(Rsp, Total, 9, E, 4, &Count);
-    CHECK(S == STATUS_DEVICE_PROTOCOL_ERROR);
+    HOST_CHECK(S == STATUS_DEVICE_PROTOCOL_ERROR);
     Rsp[2] = 2;
 
     Rsp[3] = 18;
     S = MrvlScanParse(Rsp, Total, 9, E, 4, &Count);
-    CHECK(S == STATUS_DEVICE_PROTOCOL_ERROR);
+    HOST_CHECK(S == STATUS_DEVICE_PROTOCOL_ERROR);
 
     memset(Rsp, 0, sizeof(Rsp));
     Total = AddBss(Rsp, 3, Mac1, 40, 100, 1, Bad, sizeof(Bad));
     Rsp[0] = (UCHAR)(Total - 3); Rsp[2] = 1;
     S = MrvlScanParse(Rsp, Total, 1, E, 4, &Count);
-    CHECK(S == STATUS_DEVICE_PROTOCOL_ERROR);
+    HOST_CHECK(S == STATUS_DEVICE_PROTOCOL_ERROR);
 
     {
         static UCHAR Big[600];
@@ -220,14 +182,13 @@ int main(void)
         Total = AddBss(Long, 3, Mac1, 40, 100, 1, Big, Off);
         Long[0] = (UCHAR)(Total - 3); Long[1] = (UCHAR)((Total - 3) >> 8); Long[2] = 1;
         S = MrvlScanParse(Long, Total, 1, E, 4, &Count);
-        CHECK(S == STATUS_SUCCESS && Count == 1);
-        CHECK(E[0].IeLength == 15 * 34);
-        CHECK(memcmp(E[0].Ie, Big, E[0].IeLength) == 0);
+        HOST_CHECK(S == STATUS_SUCCESS && Count == 1);
+        HOST_CHECK(E[0].IeLength == 15 * 34);
+        HOST_CHECK(memcmp(E[0].Ie, Big, E[0].IeLength) == 0);
     }
 
     TestChannelTable();
     TestPassiveEntry();
 
-    printf("%d checks, %d failures\n", Checks, Failures);
-    return Failures ? 1 : 0;
+    return HOST_CHECK_DONE();
 }

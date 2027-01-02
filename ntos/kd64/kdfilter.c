@@ -33,6 +33,9 @@ PULONG
 KdpComponentMask(
     _In_ ULONG ComponentId)
 {
+    if (ComponentId == MAXULONG)
+        return &Kd_DEFAULT_Mask;
+
     if (ComponentId >= KdComponentTableSize)
         return NULL;
 
@@ -82,8 +85,14 @@ NtQueryDebugFilterState(
     _In_ ULONG ComponentId,
     _In_ ULONG Level)
 {
-    if (ComponentId >= KdComponentTableSize)
-        return STATUS_INVALID_PARAMETER_1;
+    PULONG ComponentMask = KdpComponentMask(ComponentId);
+
+    if (ComponentMask == NULL)
+        return (NTSTATUS)FALSE;
+
+    /* The system-wide mask does not count for the default component's own number */
+    if (ComponentId == MAXULONG)
+        return ((*ComponentMask & KdpLevelToMask(Level)) != 0) ? (NTSTATUS)TRUE : (NTSTATUS)FALSE;
 
     return KdpFilterAllows(ComponentId, Level) ? (NTSTATUS)TRUE : (NTSTATUS)FALSE;
 }
@@ -126,7 +135,9 @@ NtSetDebugFilterState(
     if (!SeSinglePrivilegeCheck(SeDebugPrivilege, ExGetPreviousMode()))
         return STATUS_ACCESS_DENIED;
 
-    return KdpSetFilterState(ComponentId, Level, State);
+    /* A component without a mask is not an error for the caller */
+    (VOID)KdpSetFilterState(ComponentId, Level, State);
+    return STATUS_SUCCESS;
 }
 
 /* EOF */

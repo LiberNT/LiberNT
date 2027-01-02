@@ -475,11 +475,20 @@ NativeClearTimer(JSContext *Context, JSValueConst, int Count, JSValueConst *Argu
 static bool
 MayNavigate(const Script *Self, const std::string &Url)
 {
-    if (IsWebUrl(Url) || Url == "about:blank")
+    static const char *const Local[] = { "file:", "res:", "its:", "ms-its:", "mk:", "mhtml:", "local:", "javascript:", "vbscript:" };
+
+    if (Url.compare(0, 5, "file:") == 0 &&
+        (Self->Url.compare(0, 5, "file:") == 0 || Self->Url.compare(0, 6, "about:") == 0))
         return true;
-    return Url.compare(0, 5, "file:") == 0 &&
-           (Self->Url.compare(0, 5, "file:") == 0 || Self->Url.compare(0, 6, "about:") == 0);
+    for (const char *Scheme : Local)
+    {
+        if (_strnicmp(Url.c_str(), Scheme, strlen(Scheme)) == 0)
+            return false;
+    }
+    return true;
 }
+
+static bool AskHost(Script *Self, NavigateRequest *Request);
 
 static JSValue
 NativeNavigate(JSContext *Context, JSValueConst, int Count, JSValueConst *Arguments)
@@ -502,6 +511,8 @@ NativeNavigate(JSContext *Context, JSValueConst, int Count, JSValueConst *Argume
         if (!JS_IsNull(Arguments[3]) && !JS_IsUndefined(Arguments[3]))
             Request->ContentType = ToString(Context, Arguments[3]);
     }
+    if (MayNavigate(Self, Request->Url) && !IsWebAddress(Utf8ToWide(Request->Url)) && AskHost(Self, Request))
+        return JS_UNDEFINED;
     if (!MayNavigate(Self, Request->Url) || !PostMessageW(Self->View, WM_LNTWEB_NAVIGATE, 0, (LPARAM)Request))
     {
         Report("navigate dropped: " + Request->Url);
@@ -847,6 +858,19 @@ CallHost(Script *Self, UINT Message, LPARAM Parameter, PendingHost *Pending)
     return Pending->Finished != 0;
 }
 
+static bool
+AskHost(Script *Self, NavigateRequest *Request)
+{
+    PendingHost *Pending = Self->Stopping ? nullptr : new (std::nothrow) PendingHost;
+    bool Sent;
+
+    if (!Pending)
+        return false;
+    Sent = CallHost(Self, WM_LNTWEB_NAVIGATE, (LPARAM)Request, Pending) || Pending->Refs == 2;
+    ReleasePending(Pending);
+    return Sent;
+}
+
 static JSValue
 NativeExternal(JSContext *Context, JSValueConst, int Count, JSValueConst *Arguments)
 {
@@ -859,7 +883,7 @@ NativeExternal(JSContext *Context, JSValueConst, int Count, JSValueConst *Argume
         return JS_ThrowTypeError(Context, "bad external request");
     Call.Discarded = (Operation & LNTWEB_EXTERNAL_DISCARDED) != 0;
     Operation &= ~LNTWEB_EXTERNAL_DISCARDED;
-    if (Operation < (int32_t)ExternalOperation::Call || Operation > (int32_t)ExternalOperation::ClassName ||
+    if (Operation < (int32_t)ExternalOperation::Call || Operation > (int32_t)ExternalOperation::ActiveX ||
         JS_ToFloat64(Context, &Call.Target, Arguments[1]))
         return JS_ThrowTypeError(Context, "bad external request");
     Call.Operation = (ExternalOperation)Operation;
@@ -914,6 +938,13 @@ NativeLegacyScript(JSContext *Context, JSValueConst, int Count, JSValueConst *Ar
     JS_SetKeywordPropertyNamesForbidden(Context, Legacy);
     JS_SetIndirectEvalScope(Context, Legacy);
     JS_SetLegacyArguments(Context, Legacy);
+    return JS_UNDEFINED;
+}
+
+static JSValue
+NativePlainProtoLiterals(JSContext *Context, JSValueConst, int Count, JSValueConst *Arguments)
+{
+    JS_SetPlainProtoLiterals(Context, Count >= 1 && JS_ToBool(Context, Arguments[0]) > 0);
     return JS_UNDEFINED;
 }
 
@@ -1701,6 +1732,7 @@ Script::Install()
         { "deleteHook", NativeDeleteHook, 2 },
         { "legacyScript", NativeLegacyScript, 1 },
         { "jscriptFunctions", NativeJScriptFunctions, 1 },
+        { "plainProtoLiterals", NativePlainProtoLiterals, 1 },
         { "typeofUnknown", NativeTypeofUnknown, 1 },
         { "scroll", NativeScroll, 2 },
         { "measure", NativeMeasure, 0 },
@@ -1922,6 +1954,7 @@ Script::WaitHost(volatile LONG &Finished)
 {
     ScriptLimit Started = Task;
     ULONGLONG Entered = Clock(), Scripts = 0;
+    bool Woken = false;
 
     while (!Finished && !Stopping)
     {
@@ -1960,17 +1993,17 @@ Script::WaitHost(volatile LONG &Finished)
         Task = Started;
         if (!Nested.empty())
             continue;
-        MsgWaitForMultipleObjectsEx(1, &Wake, INFINITE, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
+        if (MsgWaitForMultipleObjectsEx(1, &Wake, INFINITE, QS_ALLINPUT, MWMO_INPUTAVAILABLE) == WAIT_OBJECT_0)
+            Woken = true;
     }
     /* the time of the host alone is not the script's; the time of the scripts that ran inside the call is */
     ULONGLONG Waited = Clock() - Entered;
 
     if (Waited > Scripts)
         Task.Exclude(Waited - Scripts);
-    AcquireSRWLockShared(&Lock);
-    if (!Tasks.empty())
+    /* The signal taken here may stand for a task or for a finished request, which only Run handles */
+    if (Woken)
         SetEvent(Wake);
-    ReleaseSRWLockShared(&Lock);
 }
 
 void

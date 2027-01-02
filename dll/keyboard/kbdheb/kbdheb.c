@@ -381,10 +381,10 @@ ROSDATA VK_TO_WCHARS1 keypad_numbers[] =
 
 ROSDATA VK_TO_WCHAR_TABLE vk_to_wchar_master_table[] =
 {
-  vk_master(1,keypad_numbers),
   vk_master(2,key_to_chars_2mod),
   vk_master(3,key_to_chars_3mod),
   vk_master(4,key_to_chars_4mod),
+  vk_master(1,keypad_numbers),
   { 0,0,0 }
 };
 

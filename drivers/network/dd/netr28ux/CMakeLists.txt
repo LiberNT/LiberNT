@@ -9,9 +9,9 @@ add_cd_file(FILE
     ${CMAKE_CURRENT_SOURCE_DIR}/netr28ux.sys
     ${CMAKE_CURRENT_SOURCE_DIR}/FW_7662.bin
     ${CMAKE_CURRENT_SOURCE_DIR}/Patch_7662.bin
-    DESTINATION reactos/system32/drivers FOR all)
+    DESTINATION libernt/system32/drivers FOR all)
 add_cd_file(FILE
     ${CMAKE_CURRENT_SOURCE_DIR}/RaCoInstx.dll
     ${CMAKE_CURRENT_SOURCE_DIR}/RaCoInst.dat
-    DESTINATION reactos/system32 FOR all)
+    DESTINATION libernt/system32 FOR all)
 add_driver_inf(netr28ux netr28ux.inf)

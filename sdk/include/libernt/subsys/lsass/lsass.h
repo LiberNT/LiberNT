@@ -25,6 +25,7 @@ typedef enum _LSA_API_NUMBER
     LSASS_REQUEST_GET_LOGON_SESSION_DATA,
     LSASS_REQUEST_POLICY_CHANGE_NOTIFY,
     LSASS_REQUEST_SSPI_NETWORK_LOGON,
+    LSASS_REQUEST_LOCAL_CALL,
     LSASS_REQUEST_MAXIMUM
 } LSA_API_NUMBER, *PLSA_API_NUMBER;
 
@@ -181,6 +182,27 @@ typedef struct _LSA_POLICY_CHANGE_NOTIFY_MSG
 } LSA_POLICY_CHANGE_NOTIFY_MSG, *PLSA_POLICY_CHANGE_NOTIFY_MSG;
 
 
+#define LSA_LOCAL_CALL_KEY_LENGTH 16
+
+typedef enum _LSA_LOCAL_CALL_OPERATION
+{
+    LsaLocalCallCreate,
+    LsaLocalCallAnswer,
+    LsaLocalCallComplete
+} LSA_LOCAL_CALL_OPERATION;
+
+/* Request and reply. 32-bit and 64-bit callers use the same layout. */
+typedef struct _LSA_LOCAL_CALL_MSG
+{
+    ULONG Operation;
+    ULONG ImpersonationLevel;
+    ULONGLONG ContextId;
+    ULONGLONG Token;
+    ULONG Refuse;
+    UCHAR SessionKey[LSA_LOCAL_CALL_KEY_LENGTH];
+} LSA_LOCAL_CALL_MSG, *PLSA_LOCAL_CALL_MSG;
+
+
 typedef struct _LSA_API_MSG
 {
     PORT_MESSAGE h;
@@ -200,6 +222,7 @@ typedef struct _LSA_API_MSG
                 LSA_ENUM_LOGON_SESSIONS_MSG EnumLogonSessions;
                 LSA_GET_LOGON_SESSION_DATA_MSG GetLogonSessionData;
                 LSA_POLICY_CHANGE_NOTIFY_MSG PolicyChangeNotify;
+                LSA_LOCAL_CALL_MSG LocalCall;
             };
         };
     };
@@ -213,6 +236,13 @@ NTAPI
 LsapClientConnect(
     _Out_ PHANDLE PortHandle,
     _Inout_ PLSA_CONNECTION_INFO ConnectInfo);
+
+NTSTATUS
+NTAPI
+LsapClientConnectWithQos(
+    _Out_ PHANDLE PortHandle,
+    _Inout_ PLSA_CONNECTION_INFO ConnectInfo,
+    _In_ PSECURITY_QUALITY_OF_SERVICE SecurityQos);
 
 NTSTATUS
 NTAPI

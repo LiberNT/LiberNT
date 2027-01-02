@@ -20,6 +20,13 @@ int main(void)
         { UsbFullSpeed, XHCI_ENDPOINT_TYPE_INTERRUPT_IN, 1, 3, 3 },
         { UsbFullSpeed, XHCI_ENDPOINT_TYPE_INTERRUPT_IN, 8, 6, 3 },
         { UsbLowSpeed, XHCI_ENDPOINT_TYPE_INTERRUPT_IN, 32, 8, 3 },
+        { UsbLowSpeed, XHCI_ENDPOINT_TYPE_INTERRUPT_IN, 10, 6, 3 },
+        { UsbLowSpeed, XHCI_ENDPOINT_TYPE_INTERRUPT_IN, 255, 10, 3 },
+        { UsbFullSpeed, XHCI_ENDPOINT_TYPE_INTERRUPT_IN, 0, 3, 3 },
+        { UsbFullSpeed, XHCI_ENDPOINT_TYPE_INTERRUPT_IN, 3, 4, 3 },
+        { UsbFullSpeed, XHCI_ENDPOINT_TYPE_INTERRUPT_OUT, 127, 9, 3 },
+        { UsbFullSpeed, XHCI_ENDPOINT_TYPE_INTERRUPT_OUT, 128, 10, 3 },
+        { UsbFullSpeed, XHCI_ENDPOINT_TYPE_INTERRUPT_IN, 255, 10, 3 },
         { UsbHighSpeed, XHCI_ENDPOINT_TYPE_INTERRUPT_OUT, 7, 6, 3 },
     };
     ULONG Index;

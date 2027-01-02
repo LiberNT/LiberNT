@@ -57,6 +57,7 @@
 #include <math.h>
 #include <errno.h>
 #include <stdint.h>
+#include <pow_underflow.h>
 
 double scalbn(double x, int n);
 
@@ -343,7 +344,7 @@ pow(double x, double y)
             return __acrt_report_math_error(_DOMAIN, "pow", x, y, z, EDOM);
         if (!_finite(z))
             return __acrt_report_math_error((x == 0.0) ? _SING : _OVERFLOW, "pow", x, y, z, ERANGE);
-        if (z == 0.0 && x != 0.0)
+        if (POW_UNDERFLOWS(z) && x != 0.0)
             return __acrt_report_math_error(_UNDERFLOW, "pow", x, y, z, 0);
     }
     return z;
