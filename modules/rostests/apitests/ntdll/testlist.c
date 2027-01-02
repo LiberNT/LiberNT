@@ -112,6 +112,8 @@ extern void func_AccessCheckAuditByHandle(void);
 extern void func_NtAccessCheckByTypeResultList(void);
 extern void func_NtAdjustGroupsToken(void);
 extern void func_NtAdjustPrivilegesToken(void);
+extern void func_EtwActivityId(void);
+extern void func_NtAllocateUuids(void);
 extern void func_NtAllocateVirtualMemory(void);
 extern void func_NtAllocateVirtualMemoryProtect(void);
 extern void func_NtAllocateVirtualMemoryReset(void);
@@ -600,6 +602,8 @@ const struct test winetest_testlist[] =
     { "NtAccessCheckByTypeResultList",  func_NtAccessCheckByTypeResultList },
     { "NtAdjustGroupsToken",            func_NtAdjustGroupsToken },
     { "NtAdjustPrivilegesToken",        func_NtAdjustPrivilegesToken },
+    { "EtwActivityId",                  func_EtwActivityId },
+    { "NtAllocateUuids",                func_NtAllocateUuids },
     { "NtAllocateVirtualMemory",        func_NtAllocateVirtualMemory },
     { "NtAllocateVirtualMemoryProtect", func_NtAllocateVirtualMemoryProtect },
     { "NtAllocateVirtualMemoryReset",   func_NtAllocateVirtualMemoryReset },
