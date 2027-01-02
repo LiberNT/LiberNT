@@ -15,7 +15,7 @@ static FILE_OBJECT Stream, Owner;
 static VPB Vpb;
 static NTSTATUS FlushStatus, LowerStatus;
 static ULONG Flushes, Forwards, Dismounts;
-static BOOLEAN SpinHeld;
+static BOOLEAN SpinHeld, Tracked = TRUE;
 
 VOID NTAPI IoAcquireVpbSpinLock(PKIRQL Irql)
 {
@@ -38,6 +38,13 @@ VOID NtfsUsnDismountVolume(PVolumeContextBlock VolCB)
 {
     HOST_CHECK(VolCB->Dismounted);
     Dismounts++;
+}
+
+NTSTATUS NtfsUpdateUseTracking(PVolumeContextBlock VolCB)
+{
+    HOST_CHECK(!SpinHeld && !VolCB->VolumeStateMutex.Owner);
+    Tracked = !VolCB->VolumeLockOwner;
+    return STATUS_SUCCESS;
 }
 
 NTSTATUS NtfsFlushVolume(PVolumeContextBlock VolCB, BOOLEAN Purge)
@@ -77,6 +84,7 @@ static VOID Send(UCHAR Minor, CCHAR Locations, NTSTATUS Initial, NTSTATUS Expect
     HOST_CHECK(HostCompletedIrps == Completed + 1);
     HOST_CHECK(Volume.VolumeLockOwner == ExpectedOwner);
     HOST_CHECK(!!(Vpb.Flags & VPB_LOCKED) == !!ExpectedOwner);
+    HOST_CHECK(Tracked == !ExpectedOwner);
     HOST_CHECK(!SpinHeld && !Volume.VolumeStateMutex.Owner);
     IoFreeIrp(Irp);
 }
@@ -108,11 +116,13 @@ int main(void)
     HOST_CHECK(Vpb.Flags == VPB_MOUNTED);
 
     Volume.VolumeLockOwner = &Owner;
+    Tracked = FALSE;
     Vpb.Flags |= VPB_LOCKED;
     Send(IRP_MN_QUERY_REMOVE_DEVICE, 2, STATUS_SUCCESS, STATUS_ACCESS_DENIED, &Owner);
     Send(IRP_MN_CANCEL_REMOVE_DEVICE, 2, STATUS_NOT_SUPPORTED, STATUS_SUCCESS, &Owner);
     HOST_CHECK(Flushes == 4 && Forwards == 6);
     Volume.VolumeLockOwner = NULL;
+    Tracked = TRUE;
     Vpb.Flags &= ~VPB_LOCKED;
     Volume.OpenHandleCount = 1;
     Send(IRP_MN_SURPRISE_REMOVAL, 2, STATUS_NOT_SUPPORTED, STATUS_SUCCESS, NULL);

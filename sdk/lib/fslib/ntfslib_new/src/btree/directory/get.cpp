@@ -961,6 +961,46 @@ Directory::VisitNames(PFileRecord File, PNtfsDirectoryNameCallback Callback, voi
 }
 
 NTSTATUS
+Directory::VerifyOrder(_In_ PFileRecord File,
+                       _Out_ PULONGLONG Entries)
+{
+    UNICODE_STRING Last = {};
+    NTSTATUS Status;
+
+    *Entries = 0;
+    Status = LoadDirectoryForEnumeration(File);
+    while (NT_SUCCESS(Status))
+    {
+        PIndexEntry Entry;
+        PFileNameEx Key;
+        UNICODE_STRING Name;
+        LONG Comparison;
+
+        Status = GetNextDirectEntry(&Entry);
+        if (!NT_SUCCESS(Status))
+            return Status == STATUS_NO_MORE_FILES ? STATUS_SUCCESS : Status;
+
+        Key = reinterpret_cast<PFileNameEx>(Entry->IndexStream);
+        Name = NtfsMakeCountedUnicodeString(Key->Name, Key->NameLength * sizeof(WCHAR));
+        if ((*Entries)++)
+        {
+            Status = DiskVolume->CollateFileNames(&Last, &Name, CaseSensitive, &Comparison);
+            /* Names that differ only in case are equal in a case-insensitive directory, and other systems do create them. */
+            if (NT_SUCCESS(Status) &&
+                (Comparison > 0 ||
+                 (Comparison == 0 && RtlCompareMemory(Last.Buffer, Name.Buffer, Name.Length) == Name.Length)))
+            {
+                return STATUS_FILE_CORRUPT_ERROR;
+            }
+        }
+        ASSERT(Name.Length < sizeof(EnumerationState->ResumeName));
+        RtlCopyMemory(EnumerationState->ResumeName, Name.Buffer, Name.Length);
+        Last = NtfsMakeCountedUnicodeString(EnumerationState->ResumeName, Name.Length);
+    }
+    return Status;
+}
+
+NTSTATUS
 Directory::GetNextEntry(_In_ BOOLEAN RestartScan,
                         _Out_ PNtfsDirectoryEntry Entry)
 {

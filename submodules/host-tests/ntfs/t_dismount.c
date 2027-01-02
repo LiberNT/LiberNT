@@ -15,7 +15,7 @@ static FileContextBlock File;
 static FILE_OBJECT Object = { .FsContext = &File };
 static DEVICE_OBJECT Device, Disk;
 static VPB Vpb;
-static ULONG Dismounts, Failed, Closed, Flushes, Gate, CacheFlushes, Purges;
+static ULONG Dismounts, Failed, Closed, Flushes, Gate, CacheFlushes, Purges, Settles, Tracked;
 static BOOLEAN RemoveOnWriteback, SpinHeld, Mapped;
 static NTSTATUS CacheStatus, FlushStatus, WriteStatus, DiskStatus;
 
@@ -85,6 +85,21 @@ NTSTATUS NtfsDiskFlushMediaKm(PDEVICE_OBJECT Target)
     return DiskStatus;
 }
 
+NTSTATUS NtfsSettleVolume(PVolumeContextBlock VolCB)
+{
+    CheckDisk(VolCB->StorageDevice);
+    HOST_CHECK(Flushes == 1);
+    Settles++;
+    return STATUS_SUCCESS;
+}
+
+NTSTATUS NtfsUpdateUseTracking(PVolumeContextBlock VolCB)
+{
+    HOST_CHECK(VolCB == &Volume && VolCB->Dismounted && !Closed && !Volume.VolumeStateMutex.Owner);
+    Tracked++;
+    return STATUS_SUCCESS;
+}
+
 static VOID Reset(NTSTATUS Write, NTSTATUS Media)
 {
     ULONG Bucket;
@@ -115,9 +130,10 @@ static VOID Dismount(NTSTATUS Expected, ULONG MediaFlushes)
     LONG Allocated = HostPoolAllocations - HostPoolFrees;
     BOOLEAN Done = NT_SUCCESS(Expected);
 
-    Dismounts = Failed = Closed = Flushes = CacheFlushes = Purges = 0;
+    Dismounts = Failed = Closed = Flushes = CacheFlushes = Purges = Settles = Tracked = 0;
     HOST_CHECK(NtfsDismountVolume(&Device, &Object) == Expected);
     HOST_CHECK(Dismounts == 1 && Failed == !Done && Closed == Done && Flushes == MediaFlushes);
+    HOST_CHECK(Settles == Done && Tracked == Done);
     HOST_CHECK(CacheFlushes == 1 && Purges == (CacheStatus == STATUS_SUCCESS) && Stream.ReferenceCount == 1);
     HOST_CHECK(!Volume.Dismounting && Volume.Dismounted == (Done || Volume.DeviceRemoved));
     HOST_CHECK(Volume.FileWrites.Count == Done && Volume.PagingWrites.Count == Done);

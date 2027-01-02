@@ -1365,7 +1365,11 @@ NtfsFlushVolumeContext(_In_opt_ void* Context)
     if (!NT_SUCCESS(Status))
         return Status;
 
-    return NtfsDiskFlushMediaKm(DeviceObject);
+    Status = NtfsDiskFlushMediaKm(DeviceObject);
+    /* A device that knows no flush has no write cache to empty. */
+    if (Status == STATUS_INVALID_DEVICE_REQUEST || Status == STATUS_NOT_SUPPORTED)
+        Status = STATUS_SUCCESS;
+    return Status;
 }
 
 NTSTATUS

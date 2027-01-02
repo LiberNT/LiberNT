@@ -674,6 +674,7 @@ NtfsMountVolume(IN PDEVICE_OBJECT TargetDeviceObject,
 
     // Give VolCB access to Ntfs Partition object
     VolCB->DiskVolume = DiskVolume;
+    NtfsVolumeTrackUse(DiskVolume, TRUE);
     VolCB->BytesPerSector = DiskGeometry.BytesPerSector;
     NtfsTxfInitializeVolume(VolCB);
     if (NtfsTxfVolumeSupported(VolCB))

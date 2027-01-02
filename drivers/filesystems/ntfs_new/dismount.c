@@ -112,6 +112,8 @@ NtfsDismountVolume(_In_ PDEVICE_OBJECT VolumeDeviceObject,
             if (Status == STATUS_INVALID_DEVICE_REQUEST)
                 Status = STATUS_SUCCESS;
         }
+        if (NT_SUCCESS(Status))
+            Status = NtfsSettleVolume(VolCB);
         if (!NT_SUCCESS(Status))
             ExReInitializeRundownProtection(&VolCB->PagingWrites);
     }
@@ -140,6 +142,7 @@ NtfsDismountVolume(_In_ PDEVICE_OBJECT VolumeDeviceObject,
 
     if (NT_SUCCESS(Status))
     {
+        NtfsUpdateUseTracking(VolCB);
         NtfsUsnDismountVolume(VolCB);
         if (NewVpb)
         {

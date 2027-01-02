@@ -49,7 +49,7 @@ static const CASE Cases[] =
 
 static const CASE *Case;
 static USHORT Flags;
-static BOOLEAN DirectoryOpen, DevicesStarting, Locked, VolumeOpen, LibraryOpen, ReadOnly;
+static BOOLEAN DirectoryOpen, DevicesStarting, Locked, VolumeOpen, LibraryOpen, ReadOnly, Fixing;
 static ULONG Restarts, Dismounts, Unlocks;
 static RTL_USER_PROCESS_PARAMETERS Parameters;
 
@@ -119,6 +119,13 @@ NTSTATUS NTAPI NtFsControlFile(HANDLE Handle, HANDLE Event, PIO_APC_ROUTINE Apc,
     return STATUS_INVALID_DEVICE_REQUEST;
 }
 
+NTSTATUS NTAPI NtQueryVolumeInformationFile(HANDLE Handle, PIO_STATUS_BLOCK Io, PVOID Information, ULONG Length, FS_INFORMATION_CLASS Class)
+{
+    HOST_CHECK(Handle == VOLUME && Class == FileFsAttributeInformation);
+    memset(Information, 0, Length);
+    return STATUS_SUCCESS;
+}
+
 /* The drivers that load for the devices are files in use on the system volume */
 NTSTATUS NTAPI NtSerializeBoot(VOID)
 {
@@ -145,13 +152,22 @@ NTSTATUS NtfsDiskInitializeUm(HANDLE Handle, PULONG BytesPerSector) { *BytesPerS
 VOID NtfsSetReadOnlyMode(BOOLEAN Enable) { ReadOnly = Enable; }
 NTSTATUS NtfsProbePartitionAndOpenVolume(ULONG BytesPerSector, PNtfsVolume *Volume)
 {
-    HOST_CHECK(ReadOnly == !Locked);
+    HOST_CHECK(ReadOnly == (!Locked || !Fixing));
     LibraryOpen = TRUE;
     *Volume = (PNtfsVolume)&Flags;
     return STATUS_SUCCESS;
 }
 VOID NtfsVolumeDestroy(PNtfsVolume Volume) { LibraryOpen = FALSE; }
-NTSTATUS NtfsVolumeQueryFlags(PNtfsVolume Volume, PUSHORT Value) { *Value = Flags; return STATUS_SUCCESS; }
+NTSTATUS NtfsVolumeQueryFlags(PNtfsVolume Volume, PUSHORT Value)
+{
+    /* The mounted file system keeps its mark on the disk until the volume is locked */
+    *Value = Locked ? Flags : VOL_DIRTY;
+    return STATUS_SUCCESS;
+}
+BOOLEAN NtfsVolumeNeedsStartupRepair(USHORT Value)
+{
+    return (Value & VOL_DIRTY) && (Value & (VOL_FULL_CHKDSK | VOL_ONLINE_SCAN)) != VOL_ONLINE_SCAN;
+}
 NTSTATUS NtfsVolumeSetFlags(PNtfsVolume Volume, USHORT Set, USHORT Clear)
 {
     HOST_CHECK(Locked && LibraryOpen);
@@ -196,6 +212,7 @@ int main(void)
         Flags = VOL_DIRTY | VOL_FULL_CHKDSK;
         Locked = FALSE;
         Restarts = Dismounts = Unlocks = 0;
+        Fixing = TRUE;
 
         HOST_CHECK(NtfsChkdsk(&Drive, Output, TRUE, FALSE, TRUE, FALSE, NULL, NULL, NULL, NULL, &Exit));
         HOST_CHECK_MSG(Restarts == Restart, "%s: %u restarts", Case->Name, Restarts);
@@ -205,6 +222,22 @@ int main(void)
         HOST_CHECK(DirectoryOpen == !Case->System && DevicesStarting == !Case->System);
         HOST_CHECK((Parameters.CurrentDirectory.Handle != NULL) == DirectoryOpen);
         HOST_CHECK((Exit == 0) == (Case->ErrorsLeft == 0));
+    }
+
+    /* autochk asks this before it repairs: problems a repair left behind must not start another one at each boot */
+    for (Index = 0; Index < 2; Index++)
+    {
+        ULONG Exit = ~0U;
+
+        Case = &Cases[0];
+        Parameters.CurrentDirectory.Handle = DIRECTORY;
+        DirectoryOpen = DevicesStarting = TRUE;
+        Flags = Index ? VOL_DIRTY : VOL_DIRTY | VOL_ONLINE_SCAN;
+        Unlocks = 0;
+        Fixing = FALSE;
+        HOST_CHECK(NtfsChkdsk(&Drive, Output, FALSE, FALSE, TRUE, FALSE, NULL, NULL, NULL, NULL, &Exit));
+        HOST_CHECK_MSG((Exit == 0) == (Index == 0), "flags 0x%04x: exit 0x%08x", Flags, Exit);
+        HOST_CHECK(Unlocks == 1 && !Locked && !VolumeOpen && !LibraryOpen);
     }
     return HOST_CHECK_DONE();
 }

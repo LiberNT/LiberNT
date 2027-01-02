@@ -20,7 +20,7 @@ static ULONG MetadataQueries, LimitChanges;
 static NTSTATUS QueryFailure;
 static BOOLEAN CleanupOnMetadata, DismountOnMetadata, PrepareDuringFlush;
 static ULONGLONG ClusterLimit;
-static BOOLEAN SpinHeld, CleanupDuringFlush, UnlockDuringFlush;
+static BOOLEAN SpinHeld, CleanupDuringFlush, UnlockDuringFlush, Tracked;
 static PFILE_OBJECT Locking, Fresh;
 
 static NTSTATUS Send(UCHAR Major, BOOLEAN FailPool);
@@ -76,6 +76,21 @@ NTSTATUS NtfsVolumeQueryInformation(PNtfsVolume DiskVolume, PNtfsVolumeInformati
     Information->BytesPerFileRecordSegment = 32;
     Information->MftValidDataLength = 6 * 32;
     return STATUS_SUCCESS;
+}
+
+/* The marks go to the disk, so neither call may come once the device is gone */
+NTSTATUS NtfsVolumeSettle(PNtfsVolume DiskVolume)
+{
+    HOST_CHECK(ExIsResourceAcquiredExclusiveLite(&Volume.MetadataResource));
+    HOST_CHECK(DiskVolume == Volume.DiskVolume && !Volume.VolumeStateMutex.Owner);
+    HOST_CHECK(!Volume.DeviceRemoved);
+    return STATUS_SUCCESS;
+}
+
+NTSTATUS NtfsVolumeTrackUse(PNtfsVolume DiskVolume, BOOLEAN Enable)
+{
+    Tracked = Enable;
+    return NtfsVolumeSettle(DiskVolume);
 }
 
 PNtfsLogFileService NtfsVolumeGetLFS(PNtfsVolume Disk) { return NULL; }
@@ -450,6 +465,7 @@ static VOID Mount(VOID)
     for (Index = 0; Index < NTFS_STREAM_HASH_BUCKETS; Index++)
         InitializeListHead(&Volume.StreamHash[Index]);
     Flushes = FailFlush = Dismounts = RemoveAtFlush = 0;
+    Tracked = TRUE;
 }
 
 static VOID CheckMounted(VOID)
@@ -457,7 +473,7 @@ static VOID CheckMounted(VOID)
     HOST_CHECK(!Volume.Dismounting && !Volume.Dismounted);
     HOST_CHECK(!File.DismountedVolume);
     HOST_CHECK(!Volume.FileWrites.Count && !Volume.PagingWrites.Count);
-    HOST_CHECK(!Dismounts);
+    HOST_CHECK(!Dismounts && Tracked);
     HOST_CHECK(Volume.StreamFileObject == &Stream && HostObjectReferences == 1);
     HOST_CHECK(Storage.Vpb == &Old);
     HOST_CHECK(Old.Flags == (VPB_MOUNTED | VPB_REMOVE_PENDING));
@@ -568,7 +584,7 @@ static VOID CheckRemount(VOID)
     PVPB Next = Storage.Vpb;
     HOST_CHECK(Volume.Dismounted && !Volume.Dismounting);
     HOST_CHECK(Volume.OpenHandleCount == 0 && File.CleanupComplete);
-    HOST_CHECK(Dismounts == 1);
+    HOST_CHECK(Dismounts == 1 && !Tracked);
     HOST_CHECK(Volume.StreamFileObject == NULL);
     HOST_CHECK(HostObjectReferences == 0);
     NtfsReleaseDismountedVolume(&Device);
@@ -707,6 +723,17 @@ static VOID CheckDismountAfterUnlock(VOID)
         CheckMounted();
         ObDereferenceObject(&Stream);
     }
+}
+
+static VOID CheckCloseLocked(VOID)
+{
+    Mount();
+    HOST_CHECK(Control(&Object, FSCTL_LOCK_VOLUME) == STATUS_SUCCESS);
+    HOST_CHECK(!Tracked);
+    HOST_CHECK(Send(IRP_MJ_CLEANUP, FALSE) == STATUS_SUCCESS);
+    HOST_CHECK(!Volume.VolumeLockOwner);
+    CheckMounted();
+    ObDereferenceObject(&Stream);
 }
 
 static VOID CheckUnlockAfterDismount(VOID)
@@ -863,6 +890,7 @@ int main(void)
     CheckRemoval(0);
     CheckUnlock(FALSE);
     CheckUnlock(TRUE);
+    CheckCloseLocked();
     CheckDismountAfterUnlock();
     CheckUnlockAfterDismount();
     CheckUnlockDuringDismount();

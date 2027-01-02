@@ -11,7 +11,8 @@
 
 static ULONG Locks, LockFailures, Unlocks, Flushes;
 static BOOLEAN Mapped;
-static NTSTATUS FlushStatus;
+static NTSTATUS FlushStatus, SettleStatus;
+static BOOLEAN Tracked;
 static DEVICE_OBJECT Device;
 static IO_STACK_LOCATION Stack;
 static enum { Normal, TryUnlock, Dismount, Remove, AlreadyDismounting, Closed } Action;
@@ -67,6 +68,34 @@ NTSTATUS NtfsFlushVolume(PVolumeContextBlock VolCB, BOOLEAN Purge)
     return Purge && Mapped ? STATUS_USER_MAPPED_FILE : STATUS_SUCCESS;
 }
 
+BOOLEAN NTAPI KeAreApcsDisabled(VOID) { return TRUE; }
+VOID FASTCALL ExfAcquirePushLockExclusive(PEX_PUSH_LOCK Lock)
+{
+    HOST_CHECK(Lock->Value == 0);
+    Lock->Value = 1;
+}
+VOID FASTCALL ExfReleasePushLockExclusive(PEX_PUSH_LOCK Lock)
+{
+    HOST_CHECK(Lock->Value == 1);
+    Lock->Value = 0;
+}
+VOID FASTCALL ExfReleasePushLockShared(PEX_PUSH_LOCK Lock) { HOST_CHECK(FALSE); }
+
+NTSTATUS NtfsVolumeSettle(PNtfsVolume Volume) { return SettleStatus; }
+
+/* The volume gets its own flags back before its owner can write to the disk, and is marked again only after the lock */
+NTSTATUS NtfsVolumeTrackUse(PNtfsVolume Volume, BOOLEAN Enable)
+{
+    VolumeContextBlock *VolCB = (VolumeContextBlock *)Volume;
+
+    HOST_CHECK(ExIsResourceAcquiredExclusiveLite(&VolCB->MetadataResource));
+    HOST_CHECK(Enable == (!VolCB->VolumeLockOwner && !VolCB->Dismounted));
+    if (!Enable && !NT_SUCCESS(SettleStatus))
+        return SettleStatus;
+    Tracked = Enable;
+    return STATUS_SUCCESS;
+}
+
 static NTSTATUS Lock(BOOLEAN System, BOOLEAN Images, LONG Handles, NTSTATUS Flush)
 {
     static DEVICE_OBJECT Real;
@@ -79,8 +108,12 @@ static NTSTATUS Lock(BOOLEAN System, BOOLEAN Images, LONG Handles, NTSTATUS Flus
     RtlZeroMemory(&Volume, sizeof(Volume));
     RtlZeroMemory(&File, sizeof(File));
     ExInitializeFastMutex(&Volume.VolumeStateMutex);
+    ExInitializePushLock(&Volume.MetadataGate.Value);
+    ExInitializeResourceLite(&Volume.MetadataResource);
+    Volume.DiskVolume = (PNtfsVolume)&Volume;
     Volume.OpenHandleCount = Handles;
     Volume.Dismounting = Action == AlreadyDismounting;
+    Tracked = TRUE;
     Real.Flags = System ? DO_SYSTEM_BOOT_PARTITION : 0;
     Vpb.RealDevice = &Real;
     Vpb.Flags = VPB_MOUNTED;
@@ -100,6 +133,7 @@ static NTSTATUS Lock(BOOLEAN System, BOOLEAN Images, LONG Handles, NTSTATUS Flus
     HOST_CHECK(Vpb.Flags == (NT_SUCCESS(Status) ? VPB_MOUNTED | VPB_LOCKED | VPB_DIRECT_WRITES_ALLOWED : VPB_MOUNTED));
     HOST_CHECK(Flushes == (Handles == 1 && Action != AlreadyDismounting && Action != Closed));
     HOST_CHECK(Volume.VolumeLockOwner == (NT_SUCCESS(Status) ? &FileObject : NULL));
+    HOST_CHECK(Tracked == (!NT_SUCCESS(Status) && !Volume.Dismounted));
     if (NT_SUCCESS(Status))
     {
         HOST_CHECK(NtfsCheckVolumeIoAccess(&Volume, &File, &FileObject, TRUE) == STATUS_SUCCESS);
@@ -109,6 +143,7 @@ static NTSTATUS Lock(BOOLEAN System, BOOLEAN Images, LONG Handles, NTSTATUS Flus
         HOST_CHECK(Flushes == 1);
         HOST_CHECK(NtfsLockOrUnlockVolume(&Device, &Stack, FALSE) == STATUS_SUCCESS);
         HOST_CHECK(Unlocks == 1 && Vpb.Flags == VPB_MOUNTED && Volume.VolumeLockOwner == NULL);
+        HOST_CHECK(Tracked);
         HOST_CHECK(NtfsCheckVolumeIoAccess(&Volume, &File, &FileObject, TRUE) == STATUS_VOLUME_DISMOUNTED);
         if (!System)
         {
@@ -128,6 +163,9 @@ int main(void)
     HOST_CHECK(Lock(FALSE, FALSE, 1, STATUS_SUCCESS) == STATUS_SUCCESS);
     HOST_CHECK(Lock(TRUE, TRUE, 2, STATUS_SUCCESS) == STATUS_ACCESS_DENIED);
     HOST_CHECK(Lock(TRUE, TRUE, 1, STATUS_IO_DEVICE_ERROR) == STATUS_IO_DEVICE_ERROR);
+    SettleStatus = STATUS_IO_DEVICE_ERROR;
+    HOST_CHECK(Lock(FALSE, FALSE, 1, STATUS_SUCCESS) == STATUS_IO_DEVICE_ERROR);
+    SettleStatus = STATUS_SUCCESS;
     Action = TryUnlock;
     HOST_CHECK(Lock(FALSE, FALSE, 1, STATUS_SUCCESS) == STATUS_SUCCESS);
     Action = Dismount;

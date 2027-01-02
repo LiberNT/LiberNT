@@ -31,6 +31,7 @@ struct Volume
     void *StorageDevice;
     BOOLEAN DeviceRemoved, Dismounted;
     Rundown FileWrites;
+    int MetadataResource;
     ULONGLONG MetadataMoveGeneration;
 };
 using PVolumeContextBlock = Volume*;
@@ -103,6 +104,7 @@ static void ExReleaseRundownProtection(Rundown *Gate) { --Gate->References; }
 static int KeGetCurrentIrql() { return PASSIVE_LEVEL; }
 static void KeEnterCriticalRegion() {}
 static void KeLeaveCriticalRegion() {}
+static bool ExIsResourceAcquiredSharedLite(int*) { return false; }
 static void NtfsAcquireMetadata(Volume *V) { ASSERT(!MetadataOwner); MetadataOwner = V; }
 static void NtfsReleaseMetadata(Volume *V) { ASSERT(MetadataOwner == V); MetadataOwner = nullptr; }
 static File *NtfsGetMainResource(File *F) { return F; }

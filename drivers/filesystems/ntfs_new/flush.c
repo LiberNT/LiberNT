@@ -257,6 +257,27 @@ NtfsFlushFileRange(_In_ PVolumeContextBlock VolCB,
     return Status;
 }
 
+/* A rename changes both directories, their file records and the replaced file, so no single range covers it */
+NTSTATUS
+NtfsFlushRename(_In_ PVolumeContextBlock VolCB)
+{
+    NTSTATUS Status;
+
+    ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
+    ASSERT(!ExIsResourceAcquiredSharedLite(&VolCB->MetadataResource));
+
+    Status = NtfsFlushStatus(VolCB, STATUS_SUCCESS);
+    if (NT_SUCCESS(Status))
+        Status = NtfsFlushStatus(VolCB, NtfsDiskFlushVolumeKm(VolCB->StorageDevice));
+    if (NT_SUCCESS(Status))
+    {
+        /* As for a write-through write, a disk that refuses to empty its cache does not fail the request */
+        (void)NtfsDiskFlushMediaKm(VolCB->StorageDevice);
+        Status = NtfsFlushStatus(VolCB, STATUS_SUCCESS);
+    }
+    return Status;
+}
+
 _Function_class_(IRP_MJ_FLUSH_BUFFERS)
 _Function_class_(DRIVER_DISPATCH)
 NTSTATUS

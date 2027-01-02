@@ -311,6 +311,9 @@ NtfsFlushFileRange(_In_ struct _VolumeContextBlock* VolCB,
                    _In_opt_ PLARGE_INTEGER Offset,
                    _In_ ULONG Length);
 
+NTSTATUS
+NtfsFlushRename(_In_ struct _VolumeContextBlock* VolCB);
+
 _Function_class_(IRP_MJ_QUERY_INFORMATION)
 _Function_class_(DRIVER_DISPATCH)
 NTSTATUS

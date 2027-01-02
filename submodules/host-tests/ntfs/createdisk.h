@@ -312,6 +312,7 @@ BOOLEAN NtfsVolumeIsReadOnly(PNtfsVolume DiskVolume) { return FALSE; }
 BOOLEAN NtfsVolumeIsWimDataSource(PNtfsVolume DiskVolume, ULONG Record) { return FALSE; }
 ULONGLONG NtfsVolumeGetSerialNumber(PNtfsVolume DiskVolume) { return 1; }
 NTSTATUS NtfsVolumeGetVolumeLabel(PNtfsVolume DiskVolume, PWCHAR Label, PUSHORT Length) { return STATUS_SUCCESS; }
+NTSTATUS NtfsVolumeTrackUse(PNtfsVolume DiskVolume, BOOLEAN Enable) { return STATUS_SUCCESS; }
 NTSTATUS NtfsDiskPrepareMountKm(PDEVICE_OBJECT Object, ULONG Bytes) { return STATUS_SUCCESS; }
 
 NTSTATUS NtfsProbePartitionAndOpenVolumeEx(ULONG Bytes, PVOID Context, PNtfsVolume *Opened)

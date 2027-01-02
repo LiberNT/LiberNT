@@ -1336,7 +1336,8 @@ typedef enum NtfsCheckEvent
     NtfsCheckAttributeListFixed,
     NtfsCheckDataAttributeInserted,
     NtfsCheckIndexNameMissing,
-    NtfsCheckLostNameRemoved
+    NtfsCheckLostNameRemoved,
+    NtfsCheckIndexRebuilt
 } NtfsCheckEvent;
 
 typedef struct NtfsCheckResult
@@ -1356,6 +1357,7 @@ typedef struct NtfsCheckResult
     UINT64 RecoveredFiles;
     UINT64 RepairedAttributeLists;
     UINT64 RemovedNames;
+    UINT64 RebuiltIndexes;
     UINT64 Errors;
 } NtfsCheckResult, *PNtfsCheckResult;
 
@@ -1383,6 +1385,17 @@ NtfsVolumeSetFlags(
     _In_ PNtfsVolume DiskVolume,
     _In_ USHORT Set,
     _In_ USHORT Clear);
+
+/* While on, the first metadata write marks the volume dirty; turning it off settles the volume. */
+NTSTATUS
+NtfsVolumeTrackUse(
+    _In_ PNtfsVolume DiskVolume,
+    _In_ BOOLEAN Enable);
+
+/* Writes everything out and gives the volume back the flags it had before the mark. */
+NTSTATUS
+NtfsVolumeSettle(
+    _In_ PNtfsVolume DiskVolume);
 
 BOOLEAN
 NtfsVolumeNeedsStartupRepair(

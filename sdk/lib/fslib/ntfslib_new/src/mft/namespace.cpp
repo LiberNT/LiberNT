@@ -1861,7 +1861,8 @@ NTSTATUS
 MasterFileTable::RemoveFileNamesUnderParent(
     _In_ PFileRecord File,
     _In_ ULONGLONG ParentReference,
-    _Out_ PULONG Removed)
+    _Out_ PULONG Removed,
+    _In_opt_ const FileNameEx* Only)
 {
     PAttribute NameAttribute;
     PFileNameEx Value;
@@ -1880,7 +1881,12 @@ MasterFileTable::RemoveFileNamesUnderParent(
         do
         {
             Status = EnumerateFileNames(File, &WalkOffset, &NameAttribute, &Value);
-        } while (NT_SUCCESS(Status) && NameAttribute && Value->ParentFileReference != ParentReference);
+        } while (NT_SUCCESS(Status) && NameAttribute &&
+                 (Value->ParentFileReference != ParentReference ||
+                  (Only &&
+                   (Value->NameLength != Only->NameLength ||
+                    RtlCompareMemory(Value->Name, Only->Name, Only->NameLength * sizeof(WCHAR)) !=
+                        Only->NameLength * sizeof(WCHAR)))));
         if (!NT_SUCCESS(Status))
             return Status;
         if (!NameAttribute)

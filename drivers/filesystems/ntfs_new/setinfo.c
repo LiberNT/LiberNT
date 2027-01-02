@@ -576,6 +576,11 @@ NtfsFsdSetInformation(_In_ PDEVICE_OBJECT VolumeDevice,
         Result = NtfsCheckChange(&Change, NtfsChanges[Index].Kind);
     if (NT_SUCCESS(Result) && Class != FilePositionInformation)
         Result = NtfsMakeChange(&Change, NtfsChanges[Index].Kind, NtfsChanges[Index].Routine);
+    if (NT_SUCCESS(Result) && BooleanFlagOn(Change.FileObject->Flags, FO_WRITE_THROUGH) &&
+        (Class == FileRenameInformation || Class == FileRenameInformationEx))
+    {
+        Result = NtfsFlushRename(Change.VolCB);
+    }
 
     Irp->IoStatus.Status = Result;
     Irp->IoStatus.Information = 0;

@@ -49,6 +49,12 @@ int main(void)
     HOST_CHECK(WriteBlock(&Disk, 3, 4) == STATUS_SUCCESS);
     HOST_CHECK(NtfsDiskFlushVolumeKm(&Disk.Device) == STATUS_SUCCESS);
     HOST_CHECK(Disk.Volatile[3] == 4 && Disk.Persistent[3] == 2 && Disk.Flushes == 4);
+
+    /* A volume flush takes a disk without the request as one with no write cache to empty */
+    Disk.FlushStatus = STATUS_NOT_SUPPORTED;
+    Check(STATUS_SUCCESS, 4, 2, 4, 5);
+    Disk.FlushStatus = STATUS_INVALID_DEVICE_REQUEST;
+    Check(STATUS_SUCCESS, 4, 2, 4, 6);
     HOST_CHECK(Other.Writes == 0 && Other.Flushes == 0 && ReadBlock(&Other, 3) == 9);
     HOST_CHECK(NtfsDiskFlushKm() == STATUS_SUCCESS && Other.Volatile[3] == 9);
     NtfsDiskReleaseKm(&Disk.Device);

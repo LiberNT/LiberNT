@@ -78,6 +78,14 @@ NTSTATUS NtfsFlushVolume(PVolumeContextBlock VolCB, BOOLEAN Purge)
     return WriteStatus;
 }
 
+NTSTATUS NtfsSettleVolume(PVolumeContextBlock VolCB)
+{
+    if (VolCB->DeviceRemoved)
+        return STATUS_VOLUME_DISMOUNTED;
+    Order = Order * 10 + (VolCB == &First ? 7 : 8);
+    return STATUS_SUCCESS;
+}
+
 NTSTATUS NtfsDiskFlushVolumeKm(PDEVICE_OBJECT Device)
 {
     if (Device == &A)
@@ -147,7 +155,7 @@ int main(void)
     Starting.Flags = DO_DEVICE_INITIALIZING;
     Removed.DeviceExtension = &Gone;
     Gone.Dismounted = 1;
-    Check(&A, STATUS_SUCCESS, 12);
+    Check(&A, STATUS_SUCCESS, 172);
     EmptyList = 1;
     Check(&Control, STATUS_SUCCESS, 0);
     HOST_CHECK(!GlobalFlushes);
@@ -157,18 +165,18 @@ int main(void)
     HOST_CHECK(GlobalFlushes == 1);
     EnumerationError = GlobalFlushes = 0;
     Grow = 1;
-    Check(&Control, STATUS_SUCCESS, 1234);
+    Check(&Control, STATUS_SUCCESS, 172384);
     DiskStatus = STATUS_IO_DEVICE_ERROR;
-    Check(&Control, STATUS_IO_DEVICE_ERROR, 1234);
+    Check(&Control, STATUS_IO_DEVICE_ERROR, 172384);
     WriteStatus = STATUS_DISK_FULL;
-    Check(&Control, STATUS_DISK_FULL, 15234);
+    Check(&Control, STATUS_DISK_FULL, 152384);
     WriteStatus = DiskStatus = STATUS_SUCCESS;
     First.ShutdownFlushes.Count = 1;
-    Check(&Control, STATUS_SUCCESS, 34);
+    Check(&Control, STATUS_SUCCESS, 384);
     HOST_CHECK(First.ShutdownFlushes.Count == 1 && !Second.ShutdownFlushes.Count && !Gone.ShutdownFlushes.Count);
     First.ShutdownFlushes.Count = 0;
     First.FileWrites.Count = 1;
-    Check(&Control, STATUS_DEVICE_BUSY, 34);
+    Check(&Control, STATUS_DEVICE_BUSY, 384);
     HOST_CHECK(First.FileWrites.Count == 1 && !Second.FileWrites.Count && !Gone.FileWrites.Count);
     FailAllocation = TRUE;
     GlobalFlushes = 0;
@@ -178,7 +186,7 @@ int main(void)
     GlobalFlushes = Enumerations = 0;
     First.FileWrites.Count = 0;
     GrowingCalls = 7;
-    Check(&Control, STATUS_SUCCESS, 1234);
+    Check(&Control, STATUS_SUCCESS, 172384);
     HOST_CHECK(Enumerations == 8 && !GlobalFlushes);
     Enumerations = 0;
     GrowingCalls = 9;
@@ -187,29 +195,29 @@ int main(void)
     GrowingCalls = 0;
     Grow = 0;
     WriteStatus = STATUS_VOLUME_DISMOUNTED;
-    Check(&Control, STATUS_VOLUME_DISMOUNTED, 134);
+    Check(&Control, STATUS_VOLUME_DISMOUNTED, 1384);
     HOST_CHECK(!First.FileWrites.Count && !First.ShutdownFlushes.Count);
     WriteStatus = STATUS_SUCCESS;
     RemoveDuring = DuringFlush;
-    Check(&Control, STATUS_VOLUME_DISMOUNTED, 134);
+    Check(&Control, STATUS_VOLUME_DISMOUNTED, 1384);
     HOST_CHECK(!First.FileWrites.Count && !First.ShutdownFlushes.Count);
     First.DeviceRemoved = First.Dismounted = 0;
     WriteStatus = STATUS_DISK_FULL;
-    Check(&Control, STATUS_DISK_FULL, 134);
+    Check(&Control, STATUS_DISK_FULL, 1384);
     First.DeviceRemoved = First.Dismounted = 0;
     RemoveDuring = DuringRetry;
-    Check(&Control, STATUS_DISK_FULL, 1534);
+    Check(&Control, STATUS_DISK_FULL, 15384);
     First.DeviceRemoved = First.Dismounted = 0;
     WriteStatus = STATUS_SUCCESS;
     RemoveDuring = DuringMedia;
-    Check(&Control, STATUS_VOLUME_DISMOUNTED, 1234);
+    Check(&Control, STATUS_VOLUME_DISMOUNTED, 172384);
     HOST_CHECK(!First.FileWrites.Count && !First.ShutdownFlushes.Count);
     First.DeviceRemoved = First.Dismounted = 0;
     DiskStatus = STATUS_IO_DEVICE_ERROR;
-    Check(&Control, STATUS_IO_DEVICE_ERROR, 1234);
+    Check(&Control, STATUS_IO_DEVICE_ERROR, 172384);
     DiskStatus = STATUS_SUCCESS;
     RemoveDuring = 0;
-    Check(&Control, STATUS_SUCCESS, 34);
+    Check(&Control, STATUS_SUCCESS, 384);
     First.DeviceRemoved = First.Dismounted = 0;
     A.Vpb = &Vpb;
     First.ShutdownFlushes.Count = 2;

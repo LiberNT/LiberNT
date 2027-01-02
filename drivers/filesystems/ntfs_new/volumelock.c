@@ -22,6 +22,41 @@ NtfsCheckVolumeLockState(_In_ PVolumeContextBlock VolCB,
     return STATUS_SUCCESS;
 }
 
+/* The owner of a locked volume writes to the disk itself, so the flags there are its own until the lock ends. */
+NTSTATUS
+NtfsUpdateUseTracking(
+    _In_ PVolumeContextBlock VolCB)
+{
+    NTSTATUS Status;
+
+    KeEnterCriticalRegion();
+    NtfsAcquireMetadata(VolCB);
+    Status = ReadBooleanAcquire(&VolCB->DeviceRemoved)
+                 ? STATUS_VOLUME_DISMOUNTED
+                 : NtfsVolumeTrackUse(VolCB->DiskVolume,
+                                      !ReadPointerAcquire((PVOID volatile *)&VolCB->VolumeLockOwner) &&
+                                          !ReadBooleanAcquire(&VolCB->Dismounted));
+    NtfsReleaseMetadata(VolCB);
+    KeLeaveCriticalRegion();
+    return Status;
+}
+
+NTSTATUS
+NtfsSettleVolume(
+    _In_ PVolumeContextBlock VolCB)
+{
+    NTSTATUS Status;
+
+    KeEnterCriticalRegion();
+    NtfsAcquireMetadata(VolCB);
+    Status = ReadBooleanAcquire(&VolCB->DeviceRemoved)
+                 ? STATUS_VOLUME_DISMOUNTED
+                 : NtfsVolumeSettle(VolCB->DiskVolume);
+    NtfsReleaseMetadata(VolCB);
+    KeLeaveCriticalRegion();
+    return Status;
+}
+
 NTSTATUS
 NtfsLockOrUnlockVolume(
     _In_ PDEVICE_OBJECT VolumeDeviceObject,
@@ -65,6 +100,8 @@ NtfsLockOrUnlockVolume(
             Status = NtfsFlushVolume(VolCB,
                                      !BooleanFlagOn(VolumeDeviceObject->Vpb->RealDevice->Flags,
                                                     DO_SYSTEM_BOOT_PARTITION));
+            if (NT_SUCCESS(Status))
+                Status = NtfsUpdateUseTracking(VolCB);
 
             ExAcquireFastMutex(&VolCB->VolumeStateMutex);
             if (NT_SUCCESS(Status))
@@ -93,6 +130,7 @@ NtfsLockOrUnlockVolume(
         }
         else
         {
+            NtfsUpdateUseTracking(VolCB);
             FsRtlNotifyVolumeEvent(
                 FileObject,
                 FSRTL_VOLUME_LOCK_FAILED);
@@ -131,6 +169,7 @@ NtfsLockOrUnlockVolume(
 
     if (NT_SUCCESS(Status))
     {
+        NtfsUpdateUseTracking(VolCB);
         if (NewVpb)
             NtfsCompleteDismount(VolumeDeviceObject, NewVpb);
         FsRtlNotifyVolumeEvent(FileObject,
