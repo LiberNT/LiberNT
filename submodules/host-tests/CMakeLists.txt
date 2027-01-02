@@ -37,6 +37,7 @@ if(BUILD_TESTING)
     add_subdirectory(taskmgr)
 endif()
 
+option(HOST_TEST_IMAGELIST "Build native image-list teardown ordering tests" ON)
 option(HOST_TEST_MMCC "Build native memory-manager and cache-manager tests" ON)
 option(HOST_TEST_MM_STACK "Build native memory-manager stack tests" ON)
 option(HOST_TEST_KE "Build native kernel executive tests" ON)
@@ -227,6 +228,10 @@ endif()
 
 if(BUILD_TESTING AND HOST_TEST_DHCPCSVC)
     add_subdirectory(dhcpcsvc)
+endif()
+
+if(BUILD_TESTING AND HOST_TEST_IMAGELIST)
+    add_subdirectory(imagelist)
 endif()
 
 if(BUILD_TESTING AND HOST_TEST_NLASVC)
