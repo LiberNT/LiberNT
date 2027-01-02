@@ -1,0 +1,222 @@
+/*
+ * PROJECT:     LiberNT RDP host tests
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     Test RDP bitmap payload lifetime, batching and send failures
+ * COPYRIGHT:   Copyright 2026 LiberNT
+ */
+
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include "bitmaprect.h"
+
+typedef int BOOL;
+typedef uint32_t UINT32;
+typedef uint16_t UINT16;
+typedef unsigned char BYTE;
+typedef struct
+{
+    int left, top, right, bottom;
+} RECT;
+#define TRUE 1
+#define FALSE 0
+#define min(a, b) ((a) < (b) ? (a) : (b))
+#define max(a, b) ((a) > (b) ? (a) : (b))
+#define ARRAYSIZE(a) (sizeof(a) / sizeof((a)[0]))
+#define SetRectEmpty(r) memset(r, 0, sizeof(*(r)))
+#define IntersectRect(result, a, b) ((void)(result), (void)(a), (void)(b), FALSE)
+static void SetRect(RECT *rect, int left, int top, int right, int bottom)
+{
+    rect->left = left;
+    rect->top = top;
+    rect->right = right;
+    rect->bottom = bottom;
+}
+
+#define TILE_WIDTH 64
+#define TILE_HEIGHT 64
+typedef struct
+{
+    unsigned int bitmapLength, bitsPerPixel, compressed, destLeft, destTop, destRight, destBottom, width, height,
+        cbScanWidth, cbUncompressedSize, cbCompMainBodySize;
+    BYTE *bitmapDataStream;
+} BITMAP_DATA;
+typedef struct
+{
+    unsigned int number;
+    BITMAP_DATA *rectangles;
+    BOOL skipCompression;
+} BITMAP_UPDATE;
+typedef struct
+{
+    int Left, Top, Width, Height;
+} GFX_TILE;
+typedef struct
+{
+    BOOL (*BitmapUpdate)(void *, BITMAP_UPDATE *);
+} Sink;
+typedef struct
+{
+    struct
+    {
+        Sink *update;
+    } rdp;
+    BYTE BitmapPayload[64 * 1024];
+    BITMAP_DATA BitmapRects[128];
+    int Width, Height, TileColumns, MoveCount, Refresh, Deferred, Frames;
+    unsigned int Updates;
+    RECT RefreshRect;
+    BYTE Tile[16386], TileMask[400];
+    _Alignas(UINT32) BYTE Pixels[1100 * 1100 * 4], Previous[1100 * 1100 * 4];
+    GFX_TILE GfxTiles[400];
+} DESKTOP_CONTEXT;
+static DESKTOP_CONTEXT desktop;
+static unsigned int mockLimit, payloadLength, encoded, packets, seen, failAt, cropped;
+
+static void check(BOOL valid, int line)
+{
+    if (!valid)
+    {
+        fprintf(stderr, "bitmap_send line %d, limit %u, payload %u, packet %u, seen %u\n", line, mockLimit,
+                payloadLength, packets, seen);
+        exit(1);
+    }
+}
+#define CHECK(expr) check(!!(expr), __LINE__)
+
+/* Reuse the same scratch buffer. Holding its address across encodes corrupts the earlier rectangles. */
+static BYTE *encode(BYTE *p, int w, int h, UINT32 *l)
+{
+    CHECK(p >= desktop.Pixels && p < desktop.Pixels + desktop.Width * desktop.Height * 4 && w > 0 && h > 0 &&
+          w <= 64 && h <= 64);
+    *l = payloadLength;
+    memset(desktop.Tile, (int)(++encoded % 251), payloadLength);
+    return desktop.Tile;
+}
+
+static BOOL deliver(void *unused, BITMAP_UPDATE *b)
+{
+    (void)unused;
+    ++packets;
+    CHECK(b->number && b->number <= 128 && b->skipCompression);
+    if (b->number > 1)
+    {
+        CHECK(4 + b->number * (26 + payloadLength) <= mockLimit && b->number * (26 + payloadLength) <= 65536);
+    }
+    if (failAt == packets)
+    {
+        return FALSE;
+    }
+    for (unsigned i = 0; i < b->number; ++i)
+    {
+        BITMAP_DATA *r = b->rectangles + i;
+        unsigned int tx = (seen % desktop.TileColumns) * 64, ty = (seen / desktop.TileColumns) * 64;
+        CHECK(r->destLeft >= tx && r->destRight < tx + 64 && r->destRight < (unsigned)desktop.Width);
+        CHECK(r->destTop >= ty && r->destBottom < ty + 64 && r->destBottom < (unsigned)desktop.Height);
+        CHECK(r->width == r->destRight - r->destLeft + 1 && r->height == r->destBottom - r->destTop + 1);
+        if (cropped)
+        {
+            CHECK(r->destRight == min(tx + 63, (unsigned)desktop.Width - 1) &&
+                  r->destBottom == min(ty + 63, (unsigned)desktop.Height - 1) && r->height == 1 &&
+                  r->width == min(16u, (unsigned)desktop.Width - tx));
+        }
+        else
+        {
+            CHECK(r->destLeft == tx && r->destTop == ty &&
+                  r->width == min(64u, (unsigned)desktop.Width - tx) &&
+                  r->height == min(64u, (unsigned)desktop.Height - ty));
+        }
+        CHECK(r->bitmapLength == payloadLength && r->cbScanWidth == 4 * r->width);
+        ++seen;
+        for (unsigned int j = 0; j < payloadLength; j++)
+        {
+            CHECK(r->bitmapDataStream[j] == seen % 251);
+        }
+    }
+    return TRUE;
+}
+
+#define freerdp_settings_get_uint32(a, b) mockLimit
+#define freerdp_bitmap_compress_planar(a, p, b, w, h, d, e, l) encode(p, w, h, l)
+#define GfxActive(...) FALSE
+#define BitmapsHeld(...) FALSE
+#define GfxSurfaceReady(...) TRUE
+#define GfxResetSurface(...) TRUE
+#define GfxFrameAllowed(...) TRUE
+#define ApplyMoves(...) 0
+#define GfxSendFrame(a, b, c, d, e, f, g, h) ((void)(e), TRUE)
+#define Log(...) ((void)0)
+
+@changed_code@
+@send_code@
+
+static void run(unsigned int cap, unsigned int payload, unsigned int fail, unsigned int crop, int edge)
+{
+    static Sink sink = {deliver};
+    mockLimit = cap;
+    payloadLength = payload;
+    encoded = packets = seen = 0;
+    failAt = fail;
+    cropped = crop;
+    /* Cross the 128-rectangle boundary on large batches. Keep other cases small. */
+    int columns = cap == 1000000 && edge == 1 ? 17 : 3;
+    unsigned int total = columns * columns;
+    desktop.rdp.update = &sink;
+    desktop.Width = (columns - 1) * 64 + edge;
+    desktop.Height = (columns - 1) * 64 + 1;
+    desktop.TileColumns = columns;
+    desktop.Refresh = !crop;
+    desktop.Updates = 0;
+    desktop.Frames = 0;
+    memset(desktop.Pixels, 0, desktop.Width * desktop.Height * 4);
+    memset(desktop.Previous, 0, desktop.Width * desktop.Height * 4);
+    for (int y = 0; y < desktop.Height; y += 64)
+    {
+        for (int x = 0; x < desktop.Width; x += 64)
+        {
+            int lastX = min(x + 63, desktop.Width - 1);
+            int lastY = min(y + 63, desktop.Height - 1);
+            desktop.Pixels[4 * (lastY * desktop.Width + lastX)] = 1;
+        }
+    }
+    /* Compute the expected packet count independently of BitmapFits. */
+    unsigned int batch = cap > 4 ? (cap - 4) / (payload + 26) : 0;
+    batch = max(1u, min(128u, min(batch, 65536u / (payload + 26))));
+    BOOL ok = SendDesktop(&desktop, FALSE);
+    if (fail)
+    {
+        CHECK(!ok && packets == fail && seen == (fail - 1) * batch && desktop.Updates == seen);
+        return;
+    }
+    CHECK(ok && seen == total && desktop.Updates == total && encoded == total &&
+          packets == (total + batch - 1) / batch);
+    CHECK(SendDesktop(&desktop, FALSE) && encoded == total && desktop.Updates == total &&
+          packets == (total + batch - 1) / batch);
+}
+
+int main(void)
+{
+    unsigned int sizes[] = {1, 100, 4096, 16386};
+    int count = 0;
+    for (unsigned int i = 0; i < 4; i++)
+    {
+        unsigned int size = sizes[i], two = 4 + 2 * (size + 26),
+                     caps[] = {0, 4, two - 1, two, two + 1, 16383, 65536, 1000000};
+        for (int j = 0; j < 8; j++)
+        {
+            for (int variant = 0; variant < 2; variant++)
+            {
+                for (int edge = 1; edge <= 64; edge++)
+                {
+                    run(caps[j], size, 0, variant, edge);
+                    ++count;
+                }
+            }
+        }
+        run(1000000, size, 2, 0, 1);
+        ++count;
+    }
+    printf("%d cases passed, including 4 callback failure cases\n", count);
+    return 0;
+}
