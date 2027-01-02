@@ -315,6 +315,14 @@ ULONG LbpReadRom(PBUS_DEVICE Device, PVOID Buffer, ULONG Offset, ULONG Length);
 NTSTATUS LbpQueryFunction(PBUS_DEVICE Device, PIO_STACK_LOCATION Stack, PINTERFACE_REFERENCE Reference, PINTERFACE_DEREFERENCE Dereference);
 NTSTATUS LbpQueryCold(PBUS_DEVICE Device, PIO_STACK_LOCATION Stack, PINTERFACE_REFERENCE Reference, PINTERFACE_DEREFERENCE Dereference);
 VOID LbpPublishExpressType(PBUS_DEVICE Device);
+
+static inline USHORT
+LbpRequester(PBUS_DEVICE Device)
+{
+    return (USHORT)((Device->BusNumber << 8) | (Device->SlotNumber.u.bits.DeviceNumber << 3) |
+                    Device->SlotNumber.u.bits.FunctionNumber);
+}
+
 VOID LbpFindMessages(PBUS_DEVICE Device);
 BOOLEAN LbpOwnsPort(PBUS_DEVICE Device);
 BOOLEAN LbpMessagesChanged(PBUS_DEVICE Device);

@@ -51,6 +51,21 @@ typedef struct _HAL_MESSAGE_ROUTING_INFO {
 /* Release one reserved vector before it has been connected or programmed. */
 #define HAL_MSI_ROUTING_RELEASE_VECTOR   0x00000002
 
+/* The routing information is part of a HAL_REQUESTER_ROUTING_INFO. */
+#define HAL_MSI_ROUTING_REQUESTER        0x00000004
+
+/* Forget every message that was routed for the requester; also part of a HAL_REQUESTER_ROUTING_INFO. */
+#define HAL_MSI_ROUTING_RELEASE_REQUESTER 0x00000008
+
+/* The function with this ID signals the messages from MessageIndex on, out of at most RequesterMessages. */
+typedef struct _HAL_REQUESTER_ROUTING_INFO
+{
+    HAL_MESSAGE_ROUTING_INFO Routing;
+    USHORT RequesterId;
+    ULONG MessageIndex;
+    ULONG RequesterMessages;
+} HAL_REQUESTER_ROUTING_INFO, *PHAL_REQUESTER_ROUTING_INFO;
+
 NTHALAPI
 NTSTATUS
 NTAPI

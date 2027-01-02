@@ -13,6 +13,7 @@
 #include <libernt/hal/msi.h>
 #include <libernt/hal/acpi_pci.h>
 #include "halext.h"
+#include "gic_internal.h"
 #define NDEBUG
 #include <debug.h>
 
@@ -199,6 +200,41 @@ HalConvertDeviceIdtToIrql(
     return 0;
 }
 
+/* An ITS delivers a message only after the event of the requester is mapped to its vector */
+static
+NTSTATUS
+HalpArm64RouteRequester(
+    _Inout_ PHAL_MESSAGE_ROUTING_INFO RoutingInfo)
+{
+    PHAL_REQUESTER_ROUTING_INFO Requester = CONTAINING_RECORD(RoutingInfo, HAL_REQUESTER_ROUTING_INFO, Routing);
+    ULONG AddressLow, AddressHigh, Message;
+    ULONGLONG FirstAddress = 0;
+    USHORT Data, FirstData = 0;
+
+    for (Message = 0; Message < RoutingInfo->MessageCount; Message++)
+    {
+        if (!HalGetMsiMessageAddressEx(Requester->RequesterId,
+                                       RoutingInfo->Vector + Message,
+                                       RoutingInfo->TargetProcessors,
+                                       Requester->MessageIndex + Message,
+                                       Requester->RequesterMessages,
+                                       &AddressLow,
+                                       &AddressHigh,
+                                       &Data))
+        {
+            return STATUS_UNSUCCESSFUL;
+        }
+        if (Message == 0)
+        {
+            FirstAddress = ((ULONGLONG)AddressHigh << 32) | AddressLow;
+            FirstData = Data;
+        }
+    }
+    RoutingInfo->MessageAddress.QuadPart = (LONGLONG)FirstAddress;
+    RoutingInfo->MessageData = FirstData;
+    return STATUS_SUCCESS;
+}
+
 NTSTATUS
 NTAPI
 HalGetMessageRoutingInfo(
@@ -232,6 +268,12 @@ HalGetMessageRoutingInfo(
         }
         RtlClearBits(&HalpArm64MsiRoutingBitmap, Offset, 1);
         KeReleaseSpinLock(&HalpArm64MsiRoutingLock, OldIrql);
+        return STATUS_SUCCESS;
+    }
+
+    if (RoutingInfo->Flags & HAL_MSI_ROUTING_RELEASE_REQUESTER)
+    {
+        HalFreeMsiMessageAddressEx(CONTAINING_RECORD(RoutingInfo, HAL_REQUESTER_ROUTING_INFO, Routing)->RequesterId);
         return STATUS_SUCCESS;
     }
 
@@ -281,6 +323,11 @@ HalGetMessageRoutingInfo(
     ASSERT(RoutingInfo->TargetProcessors != 0);
     if (RoutingInfo->Irql == 0)
         RoutingInfo->Irql = HalConvertDeviceIdtToIrql(RoutingInfo->Vector);
+    if ((RoutingInfo->Flags & HAL_MSI_ROUTING_REQUESTER) && HalpGicItsPresent &&
+        RoutingInfo->Vector >= HAL_ARM64_LPI_BASE)
+    {
+        return HalpArm64RouteRequester(RoutingInfo);
+    }
     {
         ULONGLONG MsiAddress;
         ULONG MsiData;
