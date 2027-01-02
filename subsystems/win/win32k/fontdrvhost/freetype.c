@@ -2271,6 +2271,15 @@ enum matrices_index
     matrix_unrotated
 };
 
+static double get_width_ratio( struct gdi_font *font )
+{
+    FT_Face ft_face = get_ft_face( font );
+
+    if (FT_IS_SCALABLE( ft_face ) && font->ntmAvgWidth && ft_face->size->metrics.x_scale > 0)
+        return font->aveWidth * 64.0 * 65536.0 / ((double)font->ntmAvgWidth * ft_face->size->metrics.x_scale);
+    return (double)font->aveWidth / font->otm.otmTextMetrics.tmAveCharWidth;
+}
+
 static FT_Matrix *get_transform_matrices( struct gdi_font *font, BOOL vertical, const MAT2 *user_transform,
                                           FT_Matrix matrices[3] )
 {
@@ -2285,8 +2294,7 @@ static FT_Matrix *get_transform_matrices( struct gdi_font *font, BOOL vertical, 
     if (font->aveWidth)
     {
         if (!freetype_set_outline_text_metrics( font )) freetype_set_bitmap_text_metrics( font );
-        width_ratio = (double)font->aveWidth;
-        width_ratio /= (double)font->otm.otmTextMetrics.tmAveCharWidth;
+        width_ratio = get_width_ratio( font );
     }
     else
         width_ratio = font->scale_y;
@@ -3362,6 +3370,20 @@ static FT_Pos get_scaled_advance( FT_Face face )
     return pFT_MulFix( advance, scale ) << 6;
 }
 
+static void set_average_width_advance( struct gdi_font *font, FT_Face face, const FT_Matrix *matrix,
+                                       GLYPHMETRICS *gm, ABC *abc )
+{
+    double ratio = get_width_ratio( font );
+    INT advance;
+
+    if (matrix->yx || matrix->yy != 1 << 16 || matrix->xx != FT_FixedFromFloat( ratio )) return;
+
+    advance = (INT)(face->glyph->linearHoriAdvance * ratio / 65536.0 + 0.5);
+    if (font->fake_bold) advance++;
+    abc->abcC += advance - gm->gmCellIncX;
+    gm->gmCellIncX = advance;
+}
+
 /*************************************************************
  * freetype_get_glyph_outline
  */
@@ -3434,6 +3456,8 @@ static UINT freetype_get_glyph_outline( struct gdi_font *font, UINT glyph, UINT 
 
     bbox = get_transformed_bbox( &metrics, matrices );
     compute_metrics( font, bbox, &metrics, tategaki, vertical_metrics, matrices, lpgm, abc );
+    if (matrices && font->aveWidth && !tategaki && FT_IS_SCALABLE( ft_face ))
+        set_average_width_advance( font, ft_face, &matrices[matrix_hori], lpgm, abc );
     if (format == GGO_METRICS || format == GGO_BITMAP)
     {
         FT_BBox ink = get_mono_ink_box( ft_face->glyph, bbox, font->fake_bold, matrices );

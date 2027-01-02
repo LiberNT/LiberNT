@@ -129,6 +129,7 @@ list(APPEND SOURCE
     SetWorldTransform.c
     TextReadingOrder.c
     LayoutTextAlign.c
+    LogFontWidth.c
     StretchBlt.c
     StretchDIBitsLimits.c
     StretchDIBitsRle.c
