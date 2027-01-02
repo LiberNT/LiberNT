@@ -81,6 +81,11 @@ TestShownLayouts(VOID)
         if (lError != ERROR_SUCCESS)
             continue;
         ok_long(dwDisposition, REG_CREATED_NEW_KEY);
+        if (dwDisposition != REG_CREATED_NEW_KEY)
+        {
+            RegCloseKey(hRoot);
+            continue;
+        }
         ok_int(IsLayoutShownToUser(hRoot, s_Tests[i].pszLayout), TRUE);
         if (AddLanguageEntry(hRoot, s_Tests[i].pszLanguage, s_Tests[i].pszEntry, s_Tests[i].dwType))
         {
