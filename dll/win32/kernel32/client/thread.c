@@ -23,9 +23,16 @@ BasepNotifyCsrOfThread(
 
     Message.Data.CreateThreadRequest.ThreadHandle = ThreadHandle;
     Message.Data.CreateThreadRequest.ClientId = *ClientId;
+#if defined(_M_AMD64) && !defined(_M_ARM64EC)
+    return CsrClientCallServerWithHandles((PCSR_API_MESSAGE)&Message, NULL,
+                                          CSR_CREATE_API_NUMBER(BASESRV_SERVERDLL_INDEX, BasepCreateThread),
+                                          sizeof(Message.Data.CreateThreadRequest),
+                                          NULL, ThreadHandle);
+#else
     return CsrClientCallServer((PCSR_API_MESSAGE)&Message, NULL,
                                CSR_CREATE_API_NUMBER(BASESRV_SERVERDLL_INDEX, BasepCreateThread),
                                sizeof(Message.Data.CreateThreadRequest));
+#endif
 }
 
 DECLSPEC_NORETURN

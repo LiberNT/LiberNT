@@ -806,8 +806,14 @@ BasepAnnounceProcess(
     Request->PebAddressNative = CreateInfo->SuccessState.PebAddressNative;
     Request->PebAddressWow64 = CreateInfo->SuccessState.PebAddressWow64;
     Request->ProcessorArchitecture = Is32Bit ? PROCESSOR_ARCHITECTURE_INTEL : SharedUserData->NativeProcessorArchitecture;
+#if defined(_M_AMD64) && !defined(_M_ARM64EC)
+    Status = CsrClientCallServerWithHandles((PCSR_API_MESSAGE)&Message, NULL,
+                                            CSR_CREATE_API_NUMBER(BASESRV_SERVERDLL_INDEX, BasepCreateProcess),
+                                            sizeof(*Request), Process, Thread);
+#else
     Status = CsrClientCallServer((PCSR_API_MESSAGE)&Message, NULL,
                                  CSR_CREATE_API_NUMBER(BASESRV_SERVERDLL_INDEX, BasepCreateProcess), sizeof(*Request));
+#endif
     return NT_SUCCESS(Status) ? Message.Status : Status;
 }
 

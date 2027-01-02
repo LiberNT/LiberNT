@@ -256,7 +256,7 @@ SmpParseCommandLine(IN PUNICODE_STRING CommandLine,
 
         /* Allocate an empty string for the path */
         Length = SmpDefaultLibPath.MaximumLength + SmpSystemRoot.MaximumLength +
-                 sizeof(L"\\system32;");
+                 sizeof(L"\\System32;");
         RtlInitEmptyUnicodeString(&FullPathString,
                                   RtlAllocateHeap(SmpHeap, SmBaseTag, Length),
                                   (USHORT)Length);
@@ -264,7 +264,7 @@ SmpParseCommandLine(IN PUNICODE_STRING CommandLine,
         {
             /* Append the root, system32;, and then the current library path */
             RtlAppendUnicodeStringToString(&FullPathString, &SmpSystemRoot);
-            RtlAppendUnicodeToString(&FullPathString, L"\\system32;");
+            RtlAppendUnicodeToString(&FullPathString, L"\\System32;");
             RtlAppendUnicodeStringToString(&FullPathString, &SmpDefaultLibPath);
             RtlFreeHeap(SmpHeap, 0, SmpDefaultLibPath.Buffer);
             SmpDefaultLibPath = FullPathString;

@@ -8,6 +8,7 @@
 
 #include <ntoskrnl.h>
 #include "pspriv.h"
+#include <internal/alpc.h>
 #define NDEBUG
 #include <debug.h>
 
@@ -39,7 +40,7 @@ PspCaptureAttributeValue(
 
     _SEH2_TRY
     {
-        ProbeForRead(Value, Size, sizeof(ULONG));
+        ProbeForRead(Value, Size, Size == sizeof(UCHAR) ? sizeof(UCHAR) : sizeof(ULONG));
         RtlCopyMemory(Captured, Value, Size);
     }
     _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
@@ -623,6 +624,63 @@ PspApplyThreadAttributes(
     }
 }
 
+/*
+ * Native children in the creator's session can use the same system CSR
+ * listener. A creator's private LPC endpoint must never be inherited here.
+ */
+static
+VOID
+PspInheritCsrExceptionPort(
+    _Inout_ PEPROCESS Process)
+{
+    PEPROCESS Creator = PsGetCurrentProcess();
+    PALPC_PORT Port = Creator->ExceptionPortData;
+    PEPROCESS Owner = NULL;
+    PACCESS_TOKEN Token;
+    PTOKEN_USER User = NULL;
+    PS_PROTECTION Protection;
+    NTSTATUS Status;
+
+    if (Port == NULL || MmGetSessionId(Process) != MmGetSessionId(Creator))
+        return;
+
+    AlpcpAcquirePortLock(Port);
+    if (AlpcpPortType(Port) == ALPC_PORT_TYPE_CONNECTION &&
+        !(Port->Flags & (ALPC_PORT_FLAG_CLOSED | ALPC_PORT_FLAG_DISCONNECTED)) &&
+        Port->OwnerProcess != NULL && ObReferenceObjectSafe(Port->OwnerProcess))
+    {
+        Owner = Port->OwnerProcess;
+    }
+    AlpcpReleasePortLock(Port);
+
+    if (Owner == NULL)
+        return;
+
+    Protection = Owner->Protection;
+    if (Protection.Type == PsProtectedTypeProtectedLight &&
+        Protection.Signer == PsProtectedSignerWinTcb &&
+        MmGetSessionId(Owner) == MmGetSessionId(Creator))
+    {
+        Token = PsReferencePrimaryToken(Owner);
+        Status = SeQueryInformationToken(Token, TokenUser, (PVOID *)&User);
+        PsDereferencePrimaryToken(Token);
+        if (NT_SUCCESS(Status))
+        {
+            if (RtlEqualSid(User->User.Sid, SeLocalSystemSid))
+            {
+                ObReferenceObject(Port);
+                if (InterlockedCompareExchangePointer(&Process->ExceptionPortData,
+                                                      Port, NULL) != NULL)
+                    ObDereferenceObject(Port);
+            }
+
+            ExFreePool(User);
+        }
+    }
+
+    ObDereferenceObject(Owner);
+}
+
 static
 NTSTATUS
 PspMoveToTokenSession(
@@ -792,14 +850,9 @@ PspApplyCreateAttributes(
 
     if (Attributes->HasProtection)
     {
-        /*
-         * A protected process is closed to everything that is not at least
-         * as trusted, so only something trusted may ask for one.
-         */
-        if (!SeSinglePrivilegeCheck(SeTcbPrivilege, PreviousMode))
-            return STATUS_PRIVILEGE_NOT_HELD;
-
         ASSERT(Attributes->Protection.Level != 0);
+        if (Attributes->Protection.Type == PsProtectedTypeProtectedLight)
+            PspStoreMitigationPolicy(Process, PSP_SIGNATURE_POLICY, 0x1);
         Process->Protection = Attributes->Protection;
     }
 
@@ -1764,6 +1817,9 @@ NtCreateUserProcess(
     if (!NT_SUCCESS(Status)) return Status;
 
     if (Attributes.ImageName == NULL) return STATUS_INVALID_PARAMETER;
+    if (Attributes.HasProtection && !SeSinglePrivilegeCheck(SeTcbPrivilege, PreviousMode))
+        return STATUS_PRIVILEGE_NOT_HELD;
+
 
     if (Attributes.HasProtection)
     {
@@ -1846,6 +1902,20 @@ NtCreateUserProcess(
         return Status;
     }
 
+    if (Attributes.HasProtection && Attributes.Protection.Type == PsProtectedTypeProtectedLight)
+    {
+        /* The native loader and the executable are both present before the initial thread. */
+        Status = MmVerifyProtectedProcessImage(Section);
+        if (NT_SUCCESS(Status))
+            Status = MmVerifyProtectedProcessImage(PspSystemDllSection);
+        if (!NT_SUCCESS(Status))
+        {
+            ObDereferenceObject(Section);
+            ZwClose(FileHandle);
+            return Status;
+        }
+    }
+
     if (Attributes.HandleList != NULL)
     {
         Status = PspCaptureHandleList(Attributes.HandleList,
@@ -1920,6 +1990,13 @@ NtCreateUserProcess(
                                             NULL,
                                             TRUE);
             }
+        }
+
+        if (NT_SUCCESS(Status) && Attributes.Token == NULL && Attributes.ParentProcess == NULL &&
+            (ImageInformation.SubSystemType == IMAGE_SUBSYSTEM_WINDOWS_CUI ||
+             ImageInformation.SubSystemType == IMAGE_SUBSYSTEM_WINDOWS_GUI))
+        {
+            PspInheritCsrExceptionPort(Process);
         }
 
         if (NT_SUCCESS(Status) && Attributes.PriorityClass != 0)

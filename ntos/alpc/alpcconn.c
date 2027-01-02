@@ -222,7 +222,7 @@ AlpcpConnectPortInternal(
     PALPC_MESSAGE_ATTRIBUTES SendAttributes = NULL, ReceiveAttributes = NULL;
     KPROCESSOR_MODE WaitMode;
     BOOLEAN Alertable;
-    HANDLE Handle;
+    HANDLE Handle, ConnectionSectionHandle = NULL;
     SIZE_T TotalLength;
 
     Flags &= 0xFFFF0000UL;
@@ -427,7 +427,8 @@ AlpcpConnectPortInternal(
 
     if (NT_SUCCESS(Status) && ReceiveAttributes)
     {
-        Status = AlpcpExposeReceiveAttributes(ClientPort, Message, ReceiveAttributes, InMessageAttributes, PreviousMode);
+        Status = AlpcpExposeReceiveAttributes(ClientPort, Message, ReceiveAttributes, InMessageAttributes,
+                                             PreviousMode, &ConnectionSectionHandle);
     }
 
     if (!NT_SUCCESS(Status)) goto Failure;
@@ -437,6 +438,7 @@ AlpcpConnectPortInternal(
     if (!NT_SUCCESS(Status)) goto Failure;
 
     Status = AlpcpWriteHandle(PortHandle, Handle, PreviousMode);
+    if (!NT_SUCCESS(Status)) goto Failure;
 
     AlpcpFreeMessage(Message);
     if (SendAttributes) ExFreePoolWithTag(SendAttributes, 'AcpA');
@@ -444,6 +446,7 @@ AlpcpConnectPortInternal(
     return Status;
 
 Failure:
+    if (ConnectionSectionHandle) ObCloseHandle(ConnectionSectionHandle, PreviousMode);
     if (Message) AlpcpFreeMessage(Message);
     if (ClientPort) ObDereferenceObject(ClientPort);
     if (SendAttributes) ExFreePoolWithTag(SendAttributes, 'AcpA');

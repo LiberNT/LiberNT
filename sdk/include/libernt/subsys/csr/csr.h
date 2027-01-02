@@ -28,6 +28,18 @@ CsrClientCallServer(
     _In_ CSR_API_NUMBER ApiNumber,
     _In_ ULONG DataLength);
 
+#if defined(_M_AMD64) && !defined(_M_ARM64EC)
+NTSTATUS
+NTAPI
+CsrClientCallServerWithHandles(
+    _Inout_ PCSR_API_MESSAGE ApiMessage,
+    _Inout_opt_ PCSR_CAPTURE_BUFFER CaptureBuffer,
+    _In_ CSR_API_NUMBER ApiNumber,
+    _In_ ULONG DataLength,
+    _In_opt_ HANDLE ProcessHandle,
+    _In_ HANDLE ThreadHandle);
+#endif
+
 PCSR_CAPTURE_BUFFER
 NTAPI
 CsrAllocateCaptureBuffer(
