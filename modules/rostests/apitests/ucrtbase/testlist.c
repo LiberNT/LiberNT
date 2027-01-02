@@ -20,6 +20,8 @@ extern void func_wsearchenv(void);
 extern void func_cwd(void);
 extern void func_directory(void);
 extern void func_environment(void);
+extern void func_timeconv(void);
+extern void func_timefmt(void);
 extern void func_stdio_position(void);
 extern void func_stdio_word_write(void);
 extern void func_stdio_word_read(void);
@@ -1186,6 +1188,8 @@ const struct test winetest_testlist[] =
     { "cwd", func_cwd },
     { "directory", func_directory },
     { "environment", func_environment },
+    { "timeconv", func_timeconv },
+    { "timefmt", func_timefmt },
     { "stdio_position", func_stdio_position },
     { "stdio_word_write", func_stdio_word_write },
     { "stdio_word_read", func_stdio_word_read },
