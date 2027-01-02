@@ -28,3 +28,8 @@ PipIsProducer(
 BOOLEAN
 LbpWaitingForController(
     _In_ PDEVICE_OBJECT Object);
+
+BOOLEAN
+LbpIsPciBus(
+    _In_ PDEVICE_OBJECT Object,
+    _In_ ULONG Number);

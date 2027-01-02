@@ -46,6 +46,7 @@ PVOID NTAPI ExAllocatePoolWithTag(POOL_TYPE Type, SIZE_T Size, ULONG Tag) {
     return malloc(Size);
 }
 VOID NTAPI ExFreePoolWithTag(PVOID Block, ULONG Tag) { --Allocated; free(Block); }
+VOID NTAPI ExFreePool(PVOID Block) { ExFreePoolWithTag(Block, 0); }
 ULONGLONG NTAPI MmGetPhysicalAddressLimit(VOID) { return 1ULL << 39; }
 
 NTSTATUS NTAPI
@@ -430,12 +431,14 @@ PipGetNextCmPartialDescriptor(PCM_PARTIAL_RESOURCE_DESCRIPTOR Item)
     return Item + 1;
 }
 
+static ULONG PlainBus = 1;
+
 BOOLEAN NTAPI
 HalTranslateBusAddress(INTERFACE_TYPE Type, ULONG Bus, PHYSICAL_ADDRESS Address, PULONG Space, PPHYSICAL_ADDRESS Cpu)
 {
     if (Type == PCIBus)
     {
-        HOST_CHECK(Bus == 1);
+        HOST_CHECK(Bus == PlainBus);
         ++PlainTranslations;
         Cpu->QuadPart = Address.QuadPart + 0x100000000;
         return TRUE;
@@ -476,8 +479,8 @@ HalGetInterruptVector(INTERFACE_TYPE Type, ULONG Bus, ULONG Level, ULONG Vector,
     return FailTranslation ? 0 : 0x51;
 }
 
-NTSTATUS
-IopSynchronousCall(PDEVICE_OBJECT Object, PIO_STACK_LOCATION Stack, PVOID *Information)
+static NTSTATUS
+StartedCall(PDEVICE_OBJECT Object, PIO_STACK_LOCATION Stack, PVOID *Information)
 {
     PCM_RESOURCE_LIST Raw = Stack->Parameters.StartDevice.AllocatedResources;
     PCM_RESOURCE_LIST Cpu = Stack->Parameters.StartDevice.AllocatedResourcesTranslated;
@@ -518,10 +521,63 @@ IopSynchronousCall(PDEVICE_OBJECT Object, PIO_STACK_LOCATION Stack, PVOID *Infor
     return STATUS_SUCCESS;
 }
 
+/* A running bridge, the card that arrived behind it and what the PnP manager asked of them */
+static struct
+{
+    DEVICE_NODE Root, Bridge, Card, Sibling;
+    DEVICE_OBJECT Object;
+    BUS_DEVICE Device;
+    CHAR Calls[16];
+    ULONG Count, FailStarts, Problem, BridgeProblem, Removals;
+    ULONGLONG Length;
+    BOOLEAN Refuse;
+} Grown;
+
+static NTSTATUS
+LargerWindow(PIO_RESOURCE_REQUIREMENTS_LIST *Requests)
+{
+    PIO_RESOURCE_REQUIREMENTS_LIST List = ExAllocatePoolWithTag(PagedPool, sizeof(*List), TAG_IO_RESOURCE);
+
+    HOST_CHECK(List != NULL);
+    RtlZeroMemory(List, sizeof(*List));
+    List->ListSize = sizeof(*List);
+    List->InterfaceType = PCIBus;
+    List->AlternativeLists = List->List->Count = 1;
+    List->List->Descriptors->Flags = WINDOW;
+    List->List->Descriptors->ShareDisposition = CmResourceShareDeviceExclusive;
+    HOST_CHECK(NT_SUCCESS(RtlIoEncodeMemIoResource(List->List->Descriptors, CmResourceTypeMemory, Grown.Length, 0x1000000, 0, MAXULONG)));
+    *Requests = List;
+    return STATUS_SUCCESS;
+}
+
+NTSTATUS
+IopSynchronousCall(PDEVICE_OBJECT Object, PIO_STACK_LOCATION Stack, PVOID *Information)
+{
+    if (Object == &Grown.Object)
+    {
+        HOST_CHECK(Stack->MinorFunction == IRP_MN_FILTER_RESOURCE_REQUIREMENTS || Stack->MinorFunction == IRP_MN_QUERY_INTERFACE);
+        return STATUS_NOT_SUPPORTED;
+    }
+    return StartedCall(Object, Stack, Information);
+}
+
 NTSTATUS
 PiIrpQueryResourceRequirements(PDEVICE_NODE Node, PIO_RESOURCE_REQUIREMENTS_LIST *Requests)
 {
     *Requests = NULL;
+    if (Node == &Grown.Bridge)
+        return LargerWindow(Requests);
+    return STATUS_NOT_SUPPORTED;
+}
+
+NTSTATUS NTAPI IoOpenDeviceRegistryKey(PDEVICE_OBJECT Object, ULONG Type, ACCESS_MASK Access, PHANDLE Key) { HOST_CHECK(Object == &Grown.Object); return STATUS_OBJECT_NAME_NOT_FOUND; }
+NTSTATUS NTAPI PnpDeviceObjectToDeviceInstance(PDEVICE_OBJECT Object, PHANDLE Key, ACCESS_MASK Access) { HOST_CHECK(Object == &Grown.Object); return STATUS_OBJECT_NAME_NOT_FOUND; }
+
+NTSTATUS
+PiIrpQueryResources(PDEVICE_NODE Node, PCM_RESOURCE_LIST *Resources)
+{
+    HOST_CHECK(Node == &Grown.Card);
+    *Resources = NULL;
     return STATUS_NOT_SUPPORTED;
 }
 
@@ -1075,6 +1131,56 @@ TestClosedWindow(VOID)
     HOST_CHECK(!Allocated);
 }
 
+/* A PCI pin asks for any line, and only the one it is wired to can be given */
+static VOID
+TestWiredLine(VOID)
+{
+    static DEVICE_NODE Child, Other;
+    ORDER_VALUE Data = {0};
+    PIO_RESOURCE_DESCRIPTOR Request = Data.Value.List->Descriptors;
+    PCM_RESOURCE_LIST Assigned = NULL;
+    LIST Boot = {0}, Held = {0};
+    BOOLEAN Conflict;
+
+    Data.Value.InterfaceType = PCIBus;
+    Data.Value.AlternativeLists = 1;
+    Data.Value.ListSize = sizeof(Data);
+    Data.Value.List->Count = 1;
+    Request->Type = CmResourceTypeInterrupt;
+    Request->ShareDisposition = CmResourceShareShared;
+    Request->u.Interrupt.MaximumVector = MAXULONG;
+    HOST_CHECK(IopFixupResourceListWithRequirements(&Data.Value, &Assigned, &Child, NULL) == STATUS_CONFLICTING_ADDRESSES && !Assigned);
+    if (Assigned)
+        ExFreePoolWithTag(Assigned, TAG_IO_RESOURCE);
+    Assigned = NULL;
+    Add(&Boot, CmResourceTypeMemory, MEMORY, 0x1000, 0x1000);
+    Boot.List.List->PartialResourceList.PartialDescriptors[0].Type = CmResourceTypeInterrupt;
+    Boot.List.List->PartialResourceList.PartialDescriptors[0].Flags = CM_RESOURCE_INTERRUPT_LEVEL_SENSITIVE;
+    Boot.List.List->PartialResourceList.PartialDescriptors[0].ShareDisposition = CmResourceShareShared;
+    Boot.List.List->PartialResourceList.PartialDescriptors[0].u.Interrupt.Level = 0x23;
+    Boot.List.List->PartialResourceList.PartialDescriptors[0].u.Interrupt.Vector = 0x23;
+    Boot.List.List->PartialResourceList.PartialDescriptors[0].u.Interrupt.Affinity = (KAFFINITY)-1;
+    Child.BootResources = &Boot.List;
+    HOST_CHECK(IopFixupResourceListWithRequirements(&Data.Value, &Assigned, &Child, NULL) == STATUS_SUCCESS && Assigned);
+    if (Assigned)
+    {
+        PCM_PARTIAL_RESOURCE_DESCRIPTOR Item = Assigned->List->PartialResourceList.PartialDescriptors;
+
+        HOST_CHECK(Assigned->List->PartialResourceList.Count == 1 && Item->Type == CmResourceTypeInterrupt);
+        HOST_CHECK(Item->u.Interrupt.Level == 0x23 && Item->u.Interrupt.Vector == 0x23 && Item->ShareDisposition == CmResourceShareShared);
+        ExFreePoolWithTag(Assigned, TAG_IO_RESOURCE);
+        Assigned = NULL;
+    }
+    Held = Boot;
+    Held.List.List->PartialResourceList.PartialDescriptors[0].ShareDisposition = CmResourceShareDeviceExclusive;
+    HOST_CHECK(IopResDbReserve(&Other, &Held.List, &Conflict) == STATUS_SUCCESS && !Conflict);
+    HOST_CHECK(IopFixupResourceListWithRequirements(&Data.Value, &Assigned, &Child, NULL) == STATUS_CONFLICTING_ADDRESSES && !Assigned);
+    if (Assigned)
+        ExFreePoolWithTag(Assigned, TAG_IO_RESOURCE);
+    IopResDbRelease(&Other);
+    HOST_CHECK(!Allocated);
+}
+
 static VOID
 TestAllocationOrder(VOID)
 {
@@ -1130,6 +1236,255 @@ TestAllocationOrder(VOID)
     HOST_CHECK(!Allocated);
 }
 
+PDEVICE_NODE IopRootDeviceNode;
+static LONG References, Removals;
+
+BOOLEAN LbpPciRoot(PBUS_DEVICE Device) { return Device->Names != NULL; }
+
+NTSTATUS NTAPI
+IoAcquireRemoveLockEx(PIO_REMOVE_LOCK Lock, PVOID Tag, PCSTR File, ULONG Line, ULONG Size)
+{
+    if (Lock->Common.Removed)
+        return STATUS_DELETE_PENDING;
+    ++Removals;
+    return STATUS_SUCCESS;
+}
+
+VOID NTAPI IoReleaseRemoveLockEx(PIO_REMOVE_LOCK Lock, PVOID Tag, ULONG Size) { --Removals; }
+
+LONG_PTR FASTCALL ObfReferenceObject(PVOID Object) { return ++References; }
+LONG_PTR FASTCALL ObfDereferenceObject(PVOID Object) { return --References; }
+
+NTSTATUS
+IopTraverseDeviceTree(PDEVICETREE_TRAVERSE_CONTEXT Context)
+{
+    PDEVICE_NODE Node;
+
+    HOST_CHECK(Context->FirstDeviceNode == IopRootDeviceNode);
+    for (Node = IopRootDeviceNode; Node; Node = Node->Child)
+        if (Context->Action(Node, Context->Context) == STATUS_UNSUCCESSFUL)
+            break;
+    return STATUS_SUCCESS;
+}
+
+static ULONGLONG
+PickOnBus(INTERFACE_TYPE Type, ULONG Number, UCHAR Kind, ULONG Length, ULONG Maximum)
+{
+    IO_RESOURCE_REQUIREMENTS_LIST List = {.ListSize = sizeof(List), .InterfaceType = Type, .BusNumber = Number, .AlternativeLists = 1, .List[0].Count = 1};
+    PCM_RESOURCE_LIST Assigned = NULL;
+    ULONGLONG Start = 0;
+    LONG Before = Allocated;
+
+    List.List[0].Descriptors[0].ShareDisposition = CmResourceShareDeviceExclusive;
+    HOST_CHECK(NT_SUCCESS(RtlIoEncodeMemIoResource(List.List[0].Descriptors, Kind, Length, Length, 0, Maximum)));
+    if (IopFixupResourceListWithRequirements(&List, &Assigned, NULL, &List) == STATUS_SUCCESS && Assigned)
+    {
+        Start = (ULONGLONG)Assigned->List->PartialResourceList.PartialDescriptors->u.Generic.Start.QuadPart;
+        ExFreePoolWithTag(Assigned, TAG_IO_RESOURCE);
+    }
+    HOST_CHECK(Allocated == Before && !References && !Removals);
+    return Start;
+}
+
+#define CheckPick(Type, Number, Kind, Length, Maximum, Expected) \
+    do { ULONGLONG Got_ = PickOnBus(Type, Number, Kind, Length, Maximum); \
+         HOST_CHECK_MSG(Got_ == (Expected), "bus %x got %llx", (unsigned)(Number), (unsigned long long)Got_); } while (0)
+
+/* A range asked for on a PCI bus without a device node comes from the windows of the host bridge above the bus, as on Windows 11 */
+static VOID
+UnenumeratedFunction(VOID)
+{
+    static DRIVER_EXTENSION Extension = {.AddDevice = LbpAddAcpi};
+    static DRIVER_OBJECT Driver = {.DriverExtension = &Extension}, Foreign;
+    static BUS_DEVICE RootDevice, BridgeDevice = {.Pci = TRUE};
+    static DEVICE_OBJECT Objects[3] = {{.DriverObject = &Foreign}, {.DriverObject = &Driver, .DeviceExtension = &RootDevice},
+                                       {.DriverObject = &Driver, .DeviceExtension = &BridgeDevice}};
+    static DEVICE_NODE System, Root, Bridge;
+    LIST Aperture = {0}, Window = {0};
+    BOOLEAN Conflict;
+
+    System.PhysicalDeviceObject = &Objects[0];
+    System.ChildInterfaceType = InterfaceTypeUndefined;
+    Root.PhysicalDeviceObject = &Objects[1];
+    Root.ChildInterfaceType = Internal;
+    Bridge.PhysicalDeviceObject = &Objects[2];
+    Bridge.ChildInterfaceType = PCIBus;
+    System.Child = &Root;
+    Root.Parent = &System;
+    Root.Child = &Bridge;
+    Bridge.Parent = &Root;
+    RootDevice.Names = (PVOID)&RootDevice;
+    BridgeDevice.PciConfig.HeaderType = PCI_BRIDGE_TYPE;
+    BridgeDevice.PciConfig.u.type1.SecondaryBus = 1;
+    Add(&Aperture, CmResourceTypeMemory, WINDOW, 0x40000000, 0x1000000);
+    Add(&Aperture, CmResourceTypePort, CM_RESOURCE_PORT_WINDOW_DECODE, 0x4000, 0x1000);
+    Add(&Window, CmResourceTypeMemory, WINDOW, 0x40F00000, 0x100000);
+    HOST_CHECK(IopResDbReserve(&Root, &Aperture.List, &Conflict) == STATUS_SUCCESS && !Conflict);
+    HOST_CHECK(IopResDbReserve(&Bridge, &Window.List, &Conflict) == STATUS_SUCCESS && !Conflict);
+
+    CheckPick(PCIBus, 0, CmResourceTypeMemory, 0x1000, MAXULONG, 0xFFFFF000);
+    IopRootDeviceNode = &System;
+    CheckPick(PCIBus, 0, CmResourceTypeMemory, 0x1000, MAXULONG, 0x40EFF000);
+    CheckPick(PCIBus, 0, CmResourceTypePort, 0x10, MAXUSHORT, 0x4FF0);
+    CheckPick(PCIBus, 1, CmResourceTypeMemory, 0x1000, MAXULONG, 0x40EFF000);
+    CheckPick(PCIBus, 0, CmResourceTypeMemory, 0x1000000, MAXULONG, 0);
+    CheckPick(Internal, 0, CmResourceTypeMemory, 0x1000, MAXULONG, 0xFFFFF000);
+    CheckPick(PCIBus, 0x77, CmResourceTypeMemory, 0x1000, MAXULONG, 0xFFFFF000);
+    CheckPick(PCIBus, 0x100, CmResourceTypeMemory, 0x1000, MAXULONG, 0xFFFFF000);
+    BridgeDevice.RemoveLock.Common.Removed = TRUE;
+    CheckPick(PCIBus, 1, CmResourceTypeMemory, 0x1000, MAXULONG, 0xFFFFF000);
+    BridgeDevice.RemoveLock.Common.Removed = FALSE;
+    Bridge.Flags = DNF_DEVICE_GONE;
+    CheckPick(PCIBus, 1, CmResourceTypeMemory, 0x1000, MAXULONG, 0xFFFFF000);
+    IopRootDeviceNode = NULL;
+    IopResDbRelease(&Bridge);
+    IopResDbRelease(&Root);
+}
+
+static VOID
+Call(CHAR Name)
+{
+    HOST_CHECK(Grown.Count < sizeof(Grown.Calls) - 1 && !Depth);
+    Grown.Calls[Grown.Count++] = Name;
+}
+
+NTSTATUS PiIrpQueryStopDevice(PDEVICE_NODE Node) { HOST_CHECK(Node == &Grown.Bridge); Call('Q'); return Grown.Refuse ? STATUS_DEVICE_BUSY : STATUS_SUCCESS; }
+NTSTATUS PiIrpCancelStopDevice(PDEVICE_NODE Node) { HOST_CHECK(Node == &Grown.Bridge); Call('C'); return STATUS_SUCCESS; }
+NTSTATUS PiIrpStopDevice(PDEVICE_NODE Node) { HOST_CHECK(Node == &Grown.Bridge); Call('S'); return STATUS_SUCCESS; }
+
+static NTSTATUS
+StartNode(PDEVICE_NODE Node)
+{
+    HOST_CHECK(Node->ResourceList && Node->ResourceListTranslated && Node->ResourceList != Node->ResourceListTranslated);
+    Call(Node == &Grown.Bridge ? 'B' : 'D');
+    if (Node != &Grown.Bridge || !Grown.FailStarts)
+        return STATUS_SUCCESS;
+    --Grown.FailStarts;
+    return STATUS_DEVICE_CONFIGURATION_ERROR;
+}
+
+static VOID
+CompleteNode(PDEVICE_NODE Node, NTSTATUS Status)
+{
+    HOST_CHECK(Node == &Grown.Card && Node->State == DeviceNodeStartPending && NT_SUCCESS(Status));
+    Node->State = DeviceNodeStarted;
+}
+
+VOID
+PiQueueDeviceAction(PDEVICE_OBJECT Object, DEVICE_ACTION Action, PKEVENT Event, NTSTATUS *Status)
+{
+    HOST_CHECK(Object == Grown.Bridge.PhysicalDeviceObject && Action == PiActionRemoveDevice && !Event && !Status);
+    ++Grown.Removals;
+}
+
+NTSTATUS IopUpdateResourceMapForPnPDevice(PDEVICE_NODE Node) { HOST_CHECK(Node == &Grown.Bridge); return STATUS_SUCCESS; }
+
+#define PiIrpStartDevice StartNode
+#define IopUpdateControlKeyWithResources(Node) HOST_CHECK((Node) == &Grown.Bridge)
+#define PiCompleteStartDevice CompleteNode
+#define PipDeviceAwaitsProviders(Object, Kind) FALSE
+#define PiAsyncStartAllowed(Node) FALSE
+#define PiDispatchDeviceRequest(Node, Minor, Walk, IoStatus) FALSE
+#define PiRemoveFailedStack(Node) HOST_CHECK((Node) == &Grown.Card)
+#define IopDeviceNodeSetUserFlag(Node, Flag) HOST_CHECK((Flag) == DNUF_NEED_RESTART)
+#define PiSetDevNodeProblem(Node, Code) ((Node) == &Grown.Card ? (Grown.Problem = (Code)) : (Grown.BridgeProblem = (Code)))
+#define PiSetDevNodeProblemStatus(Node, Code, Status) PiSetDevNodeProblem(Node, Code)
+#define PiSetDevNodeState(Node, New) ((Node)->State = (New))
+#include "start_child.h"
+
+static ULONGLONG
+Held(PDEVICE_NODE Node, PULONGLONG Length)
+{
+    PCM_RESOURCE_LIST List = Node->ResourceList;
+    ULONGLONG Start = 0;
+
+    HOST_CHECK(List && List->List->PartialResourceList.Count == 1);
+    *Length = List ? RtlCmDecodeMemIoResource(List->List->PartialResourceList.PartialDescriptors, &Start) : 0;
+    return Start;
+}
+
+/* A card that does not fit behind a running bridge has the bridge stopped, its window picked again and started */
+static VOID
+RunningBridge(ULONG Case)
+{
+    static const PCSTR Calls[] = {"QSBD", "QC", "QSBB", "QSBB", "", "QC", "D"};
+    IO_RESOURCE_REQUIREMENTS_LIST Request = {.ListSize = sizeof(Request), .InterfaceType = PCIBus, .AlternativeLists = 1, .List[0].Count = 1};
+    LIST Aperture = {0}, Window = {0};
+    PCM_RESOURCE_LIST Old[2];
+    BOOLEAN Conflict, Fits = Case == 0 || Case == 6;
+    ULONGLONG Start, Length, Card;
+    LONG Before = Allocated;
+
+    PlainBus = 0;
+    RtlZeroMemory(&Grown, sizeof(Grown));
+    Grown.Length = Case == 5 ? 0x40000000 : 0x1000000;
+    Grown.Refuse = Case == 1;
+    Grown.FailStarts = Case == 2 ? 1 : Case == 3 ? 2 : 0;
+    Grown.Root.State = Grown.Bridge.State = DeviceNodeStarted;
+    Grown.Root.Child = &Grown.Bridge;
+    Grown.Bridge.Parent = &Grown.Root;
+    Grown.Bridge.Child = &Grown.Card;
+    Grown.Bridge.PhysicalDeviceObject = Grown.Card.PhysicalDeviceObject = &Grown.Object;
+    Grown.Card.Parent = Grown.Sibling.Parent = &Grown.Bridge;
+    Grown.Card.State = DeviceNodeDriversAdded;
+    Grown.Card.Sibling = &Grown.Sibling;
+    Add(&Aperture, CmResourceTypeMemory, WINDOW, 0x40000000, 0x10000000);
+    HOST_CHECK(IopResDbReserve(&Grown.Root, &Aperture.List, &Conflict) == STATUS_SUCCESS && !Conflict);
+    Window.List.List->InterfaceType = PCIBus;
+    Add(&Window, CmResourceTypeMemory, WINDOW, 0x40100000, 0x100000);
+    HOST_CHECK(IopResDbReserve(&Grown.Bridge, &Window.List, &Conflict) == STATUS_SUCCESS && !Conflict);
+    for (ULONG I = 0; I < 2; ++I)
+    {
+        Old[I] = ExAllocatePoolWithTag(PagedPool, sizeof(CM_RESOURCE_LIST), TAG_IO_RESOURCE);
+        RtlCopyMemory(Old[I], &Window.List, sizeof(CM_RESOURCE_LIST));
+    }
+    Grown.Bridge.ResourceList = Old[0];
+    Grown.Bridge.ResourceListTranslated = Old[1];
+    if (Case == 4)
+        Grown.Sibling.ResourceList = &Window.List;
+    Request.List->Descriptors->Flags = CM_RESOURCE_MEMORY_BAR;
+    Request.List->Descriptors->ShareDisposition = CmResourceShareDeviceExclusive;
+    Length = Case == 6 ? 0x1000 : 0x1000000;
+    HOST_CHECK(NT_SUCCESS(RtlIoEncodeMemIoResource(Request.List->Descriptors, CmResourceTypeMemory, Length, Length, 0, MAXULONG)));
+    Grown.Card.ResourceRequirements = &Request;
+
+    PiProcessStartDevice(&Grown.Card, TRUE);
+
+    HOST_CHECK_MSG(!strcmp(Grown.Calls, Calls[Case]), "case %u calls %s", Case, Grown.Calls);
+    HOST_CHECK(Grown.Problem == (Fits ? 0 : CM_PROB_NORMAL_CONFLICT) && (Grown.Card.State == DeviceNodeStarted) == Fits);
+    HOST_CHECK(Grown.BridgeProblem == (Case == 3 ? CM_PROB_FAILED_START : 0) && Grown.Removals == (Case == 3));
+    Start = Held(&Grown.Bridge, &Length);
+    if (Case)
+        HOST_CHECK(Grown.Bridge.ResourceList == Old[0] && Grown.Bridge.ResourceListTranslated == Old[1]);
+    else
+    {
+        HOST_CHECK(Length == 0x1000000 && !(Start & 0xFFFFFF) && Start >= 0x40000000 && Start + Length <= 0x50000000);
+        Card = Held(&Grown.Card, &Length);
+        HOST_CHECK(Card == Start && Length == 0x1000000);
+    }
+    Start = 0;
+    HOST_CHECK(Pick(&Grown.Sibling, CmResourceTypeMemory, MEMORY, 0, MAXULONG, 0x1000, &Start) == (Case ? STATUS_SUCCESS : STATUS_CONFLICTING_ADDRESSES));
+    HOST_CHECK(!Case || (Start >= 0x40100000 && Start < 0x40200000));
+
+    IopResDbRelease(&Grown.Card);
+    IopResDbRelease(&Grown.Bridge);
+    IopResDbRelease(&Grown.Root);
+    if (Grown.Bridge.ResourceRequirements)
+        ExFreePool(Grown.Bridge.ResourceRequirements);
+    for (ULONG I = 0; I < 2; ++I)
+    {
+        PDEVICE_NODE Node = I ? &Grown.Card : &Grown.Bridge;
+
+        if (Node->ResourceList)
+            ExFreePool(Node->ResourceList);
+        if (Node->ResourceListTranslated)
+            ExFreePool(Node->ResourceListTranslated);
+    }
+    PlainBus = 1;
+    PlainTranslations = 0;
+    HOST_CHECK_MSG(Allocated == Before, "case %u leaves %d", Case, Allocated - Before);
+}
+
 int main(void)
 {
     static const ULONGLONG Sizes[] = {0x100000, 2 * GB, 4 * GB, 8 * GB, 16 * GB};
@@ -1145,6 +1500,10 @@ int main(void)
     TestOrderBounds();
     TestAllocationOrder();
     TestClosedWindow();
+    TestWiredLine();
+    UnenumeratedFunction();
+    for (I = 0; I < 7; ++I)
+        RunningBridge(I);
     BootAllocationFailure();
     ProducerOrder(CmResourceTypeMemory, 0xfed80000, 0x40000);
     ProducerOrder(CmResourceTypePort, 0, 0xcf8);

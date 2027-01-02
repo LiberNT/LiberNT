@@ -276,6 +276,7 @@ BOOLEAN LbpBootPath(PBUS_DEVICE Device);
 BOOLEAN LbpWriteCommand(PBUS_DEVICE Device, USHORT Command, USHORT Check);
 NTSTATUS LbpReadRanges(PBUS_DEVICE Device);
 VOID LbpPrepareBridges(PBUS_DEVICE Bus, PLIST_ENTRY Last);
+NTSTATUS LbpGrowWindows(PBUS_DEVICE Bus);
 BOOLEAN LbpFilterEmptyWindow(PBUS_DEVICE Device, PIO_RESOURCE_REQUIREMENTS_LIST Requirements);
 NTSTATUS LbpOfferWindows(PBUS_DEVICE Device, PIO_RESOURCE_DESCRIPTOR Request, PULONG Count);
 NTSTATUS LbpPlaceWindows(PBUS_DEVICE Device, PCM_RESOURCE_LIST Resources, PUSHORT Command);

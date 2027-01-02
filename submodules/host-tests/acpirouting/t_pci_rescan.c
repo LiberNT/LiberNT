@@ -45,6 +45,8 @@ LbpWaitForFunction(ULONG Milliseconds)
     ++Delays;
 }
 
+static BOOLEAN Restarting;
+
 static FUNCTION *
 Find(ULONG Slot)
 {
@@ -115,7 +117,7 @@ HalSetBusDataByOffset(BUS_DATA_TYPE Type, ULONG Number, ULONG Slot, PVOID Buffer
     }
     if (Number == Bridge.BusNumber && ParentPort.Present)
     {
-        HOST_CHECK(!Bridge.Started);
+        HOST_CHECK(!Bridge.Started || Restarting);
         Function = &ParentPort;
     }
     else if (Number > BUS)
@@ -1889,6 +1891,123 @@ TestNested(VOID)
     StopBus();
 }
 
+/* Asks the running bridge to stop and returns what it then wants, or wants still */
+static PIO_RESOURCE_REQUIREMENTS_LIST
+Grow(NTSTATUS Expected)
+{
+    ULONG_PTR Information = 0;
+    NTSTATUS Status;
+
+    Bus.Lock.OwnerThread = Bridge.Lock.OwnerThread = KeGetCurrentThread();
+    Status = LbpGrowWindows(&Bus);
+    HOST_CHECK_MSG(Status == Expected, "status %x, not %x", Status, Expected);
+    HOST_CHECK(!Bridge.WindowCount == !NT_SUCCESS(Status));
+    HOST_CHECK(LbpQueryResources(&Bridge, TRUE, &Information) == STATUS_SUCCESS && Information);
+    Bus.Lock.OwnerThread = Bridge.Lock.OwnerThread = NULL;
+    return (PVOID)Information;
+}
+
+static VOID
+TestGrow(BOOLEAN Fixed)
+{
+    const USHORT Ports = CM_RESOURCE_PORT_IO | CM_RESOURCE_PORT_POSITIVE_DECODE | CM_RESOURCE_PORT_WINDOW_DECODE;
+    PCM_PARTIAL_RESOURCE_DESCRIPTOR Item;
+    PIO_RESOURCE_REQUIREMENTS_LIST List;
+    PCM_RESOURCE_LIST Assigned;
+    PCI_COMMON_CONFIG Before;
+    FUNCTION *Function;
+    PBUS_DEVICE Device;
+    BUS_DEVICE Root = {0};
+    ULONG At;
+
+    StartBus();
+    Root.BusNumber = Bridge.BusNumber;
+    Root.LastBus = BUS;
+    InitializeListHead(&Root.Children);
+    InsertTailList(&Root.Children, &Bridge.Link);
+    Bridge.Self = &BusObject;
+    Bridge.Parent = &Root;
+    Bridge.PciConfig.HeaderType = PCI_BRIDGE_TYPE;
+    Bridge.PciConfig.u.type1.SecondaryBus = Bridge.PciConfig.u.type1.SubordinateBus = BUS;
+    Bridge.PciConfig.Command = DECODES | PCI_ENABLE_BUS_MASTER | PCI_DISABLE_LEVEL_INTERRUPT;
+    Bridge.PciConfig.u.type1.IOBase = 0xF0;
+    Bridge.PciConfig.u.type1.MemoryBase = Bridge.PciConfig.u.type1.MemoryLimit = 0x8100;
+    Bridge.PciConfig.u.type1.PrefetchBase = 0xFFF1;
+    Bridge.PciConfig.u.type1.PrefetchLimit = 1;
+    ParentPort.Present = TRUE;
+    ParentPort.Config = Bridge.PciConfig;
+    ParentPort.Fixed.u.type1.IOBase = ParentPort.Fixed.u.type1.IOLimit = Fixed ? MAXUCHAR : 0x0F;
+    Root.Lock.OwnerThread = KeGetCurrentThread();
+    HOST_CHECK(LbpPciResources(&Bridge) == STATUS_SUCCESS);
+    LbpPrepareBridges(&Root, &Root.Children);
+    HOST_CHECK(Bridge.BridgeStatus == STATUS_SUCCESS && Bridge.FixedPortWindow == Fixed && Bridge.EmptyPortWindow == !Fixed);
+    Root.Lock.OwnerThread = NULL;
+    Bridge.Started = TRUE;
+    Discover();
+    free(Grow(STATUS_NOT_SUPPORTED));
+
+    Function = Plug(0, 0, ID(1));
+    Range(Function, 0, 0, 0x1000, PCI_TYPE_32BIT);
+    HOST_CHECK(Relations() == 1);
+    free(Grow(STATUS_NOT_SUPPORTED));
+    Function->Present = FALSE;
+    HOST_CHECK(Relations() == 0);
+    Remove(Child(0, 0, TRUE));
+
+    Function = Plug(0, 0, ID(2));
+    Range(Function, 0, 0, 0x1000000, PCI_TYPE_32BIT);
+    Range(Function, 1, 0, 0x20, PCI_ADDRESS_IO_SPACE);
+    HOST_CHECK(Relations() == 1);
+    Device = Child(0, 0, FALSE);
+    Before = Bridge.PciConfig;
+    Device->Started = TRUE;
+    free(Grow(STATUS_DEVICE_BUSY));
+    Device->Started = FALSE;
+    List = Grow(STATUS_SUCCESS);
+    HOST_CHECK(!memcmp(&Bridge.PciConfig, &Before, sizeof(Before)) && !memcmp(&ParentPort.Config, &Before, sizeof(Before)));
+    At = 0;
+    Next(List, &At, IO_RESOURCE_PREFERRED, CmResourceTypeMemory, CM_RESOURCE_MEMORY_WINDOW_DECODE, 0x1000000, 0x1000000, 0x1000000, MAXULONG);
+    HOST_CHECK(Private(List, &At) == 7);
+    if (!Fixed)
+    {
+        Next(List, &At, IO_RESOURCE_PREFERRED, CmResourceTypePort, Ports, 0x1000, 0x1000, 0x1000, MAXUSHORT);
+        HOST_CHECK(Take(List, &At)->Type == CmResourceTypeNull);
+        HOST_CHECK(Private(List, &At) == 9);
+    }
+    HOST_CHECK(At == List->List->Count);
+    free(List);
+
+    Assigned = LbpResources(4, PCIBus, 0);
+    HOST_CHECK(Assigned != NULL);
+    if (Assigned)
+    {
+        Item = Assigned->List->PartialResourceList.PartialDescriptors;
+        Assigned->List->PartialResourceList.Count = Fixed ? 2 : 4;
+        HOST_CHECK(NT_SUCCESS(RtlCmEncodeMemIoResource(Item, CmResourceTypeMemory, 0x1000000, 0x90000000)));
+        Item[0].Flags = CM_RESOURCE_MEMORY_WINDOW_DECODE;
+        Item[1].Type = Item[3].Type = CmResourceTypeDevicePrivate;
+        Item[1].u.DevicePrivate.Data[0] = Item[3].u.DevicePrivate.Data[0] = LBP_PRIVATE_RANGE;
+        Item[1].u.DevicePrivate.Data[1] = 7;
+        Item[3].u.DevicePrivate.Data[1] = 9;
+        HOST_CHECK(NT_SUCCESS(RtlCmEncodeMemIoResource(Item + 2, CmResourceTypePort, 0x1000, 0x5000)));
+        Item[2].Flags = Ports;
+        Bridge.Lock.OwnerThread = KeGetCurrentThread();
+        Restarting = TRUE;
+        HOST_CHECK(LbpConfigurePci(&Bridge, Assigned, NULL) == STATUS_SUCCESS);
+        Restarting = FALSE;
+        Bridge.Lock.OwnerThread = NULL;
+        free(Assigned);
+        HOST_CHECK(!Bridge.WindowCount && !Bridge.EmptyPortWindow && Bridge.FixedPortWindow == Fixed);
+        HOST_CHECK(ParentPort.Config.u.type1.MemoryBase == 0x9000 && ParentPort.Config.u.type1.MemoryLimit == 0x90F0);
+        HOST_CHECK(ParentPort.Config.u.type1.IOBase == (Fixed ? 0xF0 : 0x50) && ParentPort.Config.u.type1.IOLimit == (Fixed ? 0 : 0x50));
+        HOST_CHECK((ParentPort.Config.Command & DECODES) == (Fixed ? PCI_ENABLE_MEMORY_SPACE : DECODES));
+        free(Grow(STATUS_NOT_SUPPORTED));
+    }
+    StopBus();
+    free(Bridge.Resources);
+    Bridge.Resources = NULL;
+}
+
 static VOID
 TestUnmeasured(VOID)
 {
@@ -1969,6 +2088,8 @@ main(void)
     TestClosed();
     TestDormantWindows();
     TestNested();
+    TestGrow(FALSE);
+    TestGrow(TRUE);
     TestUnmeasured();
     return HOST_CHECK_DONE();
 }

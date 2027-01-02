@@ -438,6 +438,55 @@ CheckClosedPort(PFUNCTION Function, PCM_RESOURCE_LIST Boot, PIO_RESOURCE_REQUIRE
     ok_eq_ulong(Memory, Mixed ? 3UL : 0UL);
 }
 
+/* The wiring picks the line of a pin, so the request names every line and the assignment has the one of the boot list */
+static VOID
+CheckLine(PFUNCTION Function, PCM_RESOURCE_LIST Boot, PIO_RESOURCE_REQUIREMENTS_LIST Requirements)
+{
+    PCM_PARTIAL_RESOURCE_DESCRIPTOR Line = NULL;
+    PIO_RESOURCE_LIST List = Requirements ? Requirements->List : NULL;
+    ULONG Requests = 0, Size;
+    PCM_RESOURCE_LIST Given;
+
+    for (ULONG I = 0; Boot && I < Boot->List->PartialResourceList.Count; ++I)
+        if (Boot->List->PartialResourceList.PartialDescriptors[I].Type == CmResourceTypeInterrupt)
+            Line = &Boot->List->PartialResourceList.PartialDescriptors[I];
+    for (ULONG I = 0; List && I < Requirements->AlternativeLists; ++I)
+    {
+        for (ULONG J = 0; J < List->Count; ++J)
+        {
+            PIO_RESOURCE_DESCRIPTOR Request = &List->Descriptors[J];
+
+            if (Request->Type != CmResourceTypeInterrupt || (Request->Flags & CM_RESOURCE_INTERRUPT_MESSAGE))
+                continue;
+            ++Requests;
+            ok(!Request->u.Interrupt.MinimumVector && Request->u.Interrupt.MaximumVector == MAXULONG, "%lu:%lx asks for line %lx to %lx\n",
+               Function->Bus, Function->Address, Request->u.Interrupt.MinimumVector, Request->u.Interrupt.MaximumVector);
+            ok(Request->ShareDisposition == CmResourceShareShared, "%lu:%lx share %u\n", Function->Bus, Function->Address, Request->ShareDisposition);
+        }
+        List = (PVOID)&List->Descriptors[List->Count];
+    }
+    if (!Line)
+        return;
+    ok(Requests != 0, "%lu:%lx has a line and asks for none\n", Function->Bus, Function->Address);
+    if (IoGetDeviceProperty(Function->Pdo, DevicePropertyAllocatedResources, 0, NULL, &Size) != STATUS_BUFFER_TOO_SMALL || !Size)
+        return;
+    Given = ExAllocatePoolWithTag(PagedPool, Size, 'gnRP');
+    if (!Given)
+        return;
+    if (NT_SUCCESS(IoGetDeviceProperty(Function->Pdo, DevicePropertyAllocatedResources, Size, Given, &Size)))
+    {
+        for (ULONG I = 0; I < Given->List->PartialResourceList.Count; ++I)
+        {
+            PCM_PARTIAL_RESOURCE_DESCRIPTOR Item = &Given->List->PartialResourceList.PartialDescriptors[I];
+
+            if (Item->Type == CmResourceTypeInterrupt && !(Item->Flags & CM_RESOURCE_INTERRUPT_MESSAGE))
+                ok(Item->u.Interrupt.Level == Line->u.Interrupt.Level && Item->u.Interrupt.Vector == Line->u.Interrupt.Vector,
+                   "%lu:%lx has line %lx, routed to %lx\n", Function->Bus, Function->Address, Item->u.Interrupt.Vector, Line->u.Interrupt.Vector);
+        }
+    }
+    ExFreePoolWithTag(Given, 'gnRP');
+}
+
 static
 VOID
 CheckRanges(
@@ -458,6 +507,7 @@ CheckRanges(
     Query(Function->Pdo, IRP_MN_QUERY_RESOURCES, NULL, (PVOID *)&Boot);
     Query(Function->Pdo, IRP_MN_QUERY_RESOURCE_REQUIREMENTS, NULL, (PVOID *)&Requirements);
     CheckClosedPort(Function, Boot, Requirements);
+    CheckLine(Function, Boot, Requirements);
     Wanted = Requirements != NULL ? Requirements->List[0].Descriptors : NULL;
     Last = Wanted != NULL ? Wanted + Requirements->List[0].Count : NULL;
     for (Bar = 0; Bar < PCI_TYPE0_ADDRESSES; Bar++)

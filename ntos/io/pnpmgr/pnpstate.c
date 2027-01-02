@@ -1799,6 +1799,58 @@ PiCompleteStartDevice(
                                &DeviceNode->InstancePath);
 }
 
+/* A bridge forwards more to a device that does not fit behind it, as long as no other device behind it was given resources */
+static
+BOOLEAN
+PiRebalanceParent(
+    _In_ PDEVICE_NODE DeviceNode)
+{
+    PDEVICE_NODE Parent = DeviceNode->Parent;
+    PCM_RESOURCE_LIST Translated;
+    PCM_RESOURCE_LIST Raw;
+    PDEVICE_NODE Sibling;
+    NTSTATUS Status;
+
+    PAGED_CODE();
+
+    if (Parent == NULL || Parent->State != DeviceNodeStarted || Parent->ResourceList == NULL) return FALSE;
+
+    for (Sibling = Parent->Child; Sibling != NULL; Sibling = Sibling->Sibling)
+    {
+        if (Sibling->ResourceList != NULL) return FALSE;
+    }
+
+    Status = PiIrpQueryStopDevice(Parent);
+    if (NT_SUCCESS(Status)) Status = IopReassignDeviceResources(Parent, &Raw, &Translated);
+    if (!NT_SUCCESS(Status))
+    {
+        PiIrpCancelStopDevice(Parent);
+        return FALSE;
+    }
+
+    PiIrpStopDevice(Parent);
+
+    Status = PiIrpStartDevice(Parent);
+    if (!NT_SUCCESS(Status))
+    {
+        DPRINT1("PnP: %wZ did not start with other resources (%lx)\n", &Parent->InstancePath, Status);
+
+        IopRestoreDeviceResources(Parent, &Raw, &Translated);
+        Status = PiIrpStartDevice(Parent);
+        if (!NT_SUCCESS(Status))
+        {
+            PiSetDevNodeProblemStatus(Parent, CM_PROB_FAILED_START, Status);
+            PiQueueDeviceAction(Parent->PhysicalDeviceObject, PiActionRemoveDevice, NULL, NULL);
+        }
+        return FALSE;
+    }
+
+    IopReleaseDeviceLists(&Raw, &Translated);
+    IopUpdateControlKeyWithResources(Parent);
+    IopUpdateResourceMapForPnPDevice(Parent);
+    return TRUE;
+}
+
 /* A start the stack holds pending is finished once it completes; the walk goes on with the other devices */
 static
 VOID
@@ -1817,6 +1869,8 @@ PiProcessStartDevice(
         return;
 
     Status = IopAssignDeviceResources(DeviceNode);
+    if (!NT_SUCCESS(Status) && PiRebalanceParent(DeviceNode))
+        Status = IopAssignDeviceResources(DeviceNode);
     if (!NT_SUCCESS(Status))
     {
         PiSetDevNodeProblem(DeviceNode, CM_PROB_NORMAL_CONFLICT);

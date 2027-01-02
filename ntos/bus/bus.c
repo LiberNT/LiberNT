@@ -329,6 +329,8 @@ LbpStart(PBUS_DEVICE Device, PIRP Irp)
             LbpStartAer(Device);
         if (NT_SUCCESS(Status))
             PoSetPowerState(Device->Self, DevicePowerState, State);
+        else if (Device->Started)
+            Device->WindowCount = 0;
     }
     else if (!Device->Fdo && Device->Names && Device->Names->Processor)
     {
@@ -708,8 +710,9 @@ LbpQueryResources(PBUS_DEVICE Device, BOOLEAN Requirements, PULONG_PTR Informati
         Request->Flags = Resource->Flags;
         if (Resource->Type == CmResourceTypeInterrupt)
         {
-            Request->u.Interrupt.MinimumVector = Resource->u.Interrupt.Level;
-            Request->u.Interrupt.MaximumVector = Resource->u.Interrupt.Level;
+            /* A pin asks for any line; its boot resources name the one it is wired to */
+            Request->u.Interrupt.MinimumVector = Device->Pci ? 0 : Resource->u.Interrupt.Level;
+            Request->u.Interrupt.MaximumVector = Device->Pci ? MAXULONG : Resource->u.Interrupt.Level;
         }
         else if (Resource->Type == CmResourceTypeBusNumber)
         {
@@ -986,10 +989,15 @@ LbpPdo(PBUS_DEVICE Device, PIRP Irp, PIO_STACK_LOCATION Stack)
                 LbpQuietFunction(Device);
             KeReleaseMutex(&Device->Lock, FALSE);
             return STATUS_SUCCESS;
+        case IRP_MN_CANCEL_STOP_DEVICE:
+            KeWaitForSingleObject(&Device->Lock, Executive, KernelMode, FALSE, NULL);
+            if (Device->Started)
+                Device->WindowCount = 0;
+            KeReleaseMutex(&Device->Lock, FALSE);
+            return STATUS_SUCCESS;
         case IRP_MN_QUERY_REMOVE_DEVICE:
         case IRP_MN_CANCEL_REMOVE_DEVICE:
         case IRP_MN_QUERY_STOP_DEVICE:
-        case IRP_MN_CANCEL_STOP_DEVICE:
         case IRP_MN_SURPRISE_REMOVAL:
         case IRP_MN_DEVICE_USAGE_NOTIFICATION:
             return STATUS_SUCCESS;
@@ -1220,6 +1228,21 @@ LbpPowerWorker(PVOID Context)
     LbpComplete(Irp, Status);
 }
 
+/* A bus stops only to have its bridge forward more */
+static NTSTATUS
+LbpQueryStopBridge(PBUS_DEVICE Bus)
+{
+    NTSTATUS Status;
+
+    PAGED_CODE();
+    KeWaitForSingleObject(&Bus->Lock, Executive, KernelMode, FALSE, NULL);
+    KeWaitForSingleObject(&Bus->Bridge->Lock, Executive, KernelMode, FALSE, NULL);
+    Status = Bus->Missing ? STATUS_DELETE_PENDING : LbpGrowWindows(Bus);
+    KeReleaseMutex(&Bus->Bridge->Lock, FALSE);
+    KeReleaseMutex(&Bus->Lock, FALSE);
+    return Status;
+}
+
 static NTSTATUS NTAPI
 LbpDispatch(PDEVICE_OBJECT Object, PIRP Irp)
 {
@@ -1262,6 +1285,13 @@ LbpDispatch(PDEVICE_OBJECT Object, PIRP Irp)
         }
         else if (!Device->Fdo)
             Status = LbpPdo(Device, Irp, Stack);
+        else if (Stack->MinorFunction == IRP_MN_QUERY_STOP_DEVICE)
+        {
+            Status = Device->Pci && Device->Bridge ? LbpQueryStopBridge(Device) : STATUS_NOT_SUPPORTED;
+            Forward = NT_SUCCESS(Status);
+            if (Forward)
+                Irp->IoStatus.Status = Status;
+        }
         else if (Stack->MinorFunction == IRP_MN_QUERY_DEVICE_RELATIONS &&
                  Stack->Parameters.QueryDeviceRelations.Type == BusRelations)
         {
@@ -1385,4 +1415,26 @@ LbpOurDevice(PDEVICE_OBJECT Object)
         Object->DriverObject->DriverExtension->AddDevice != LbpAddPci)
         return NULL;
     return Object->DeviceExtension;
+}
+
+/* Whether the PCI bus of this number is the one below the device; the segment is in the bits above the bus */
+BOOLEAN
+LbpIsPciBus(PDEVICE_OBJECT Object, ULONG Number)
+{
+    PBUS_DEVICE Device = LbpOurDevice(Object);
+    const PCI_COMMON_CONFIG *Config;
+    BOOLEAN Found;
+
+    PAGED_CODE();
+    if (!Device || Device->Fdo || !NT_SUCCESS(IoAcquireRemoveLock(&Device->RemoveLock, &Found)))
+        return FALSE;
+    Config = &Device->PciConfig;
+    if (Device->Segment != Number >> 8)
+        Found = FALSE;
+    else if (Device->Pci)
+        Found = PCI_CONFIGURATION_TYPE(Config) == PCI_BRIDGE_TYPE && (UCHAR)Number && Config->u.type1.SecondaryBus == (UCHAR)Number;
+    else
+        Found = LbpPciRoot(Device) && Device->BusNumber == (UCHAR)Number;
+    IoReleaseRemoveLock(&Device->RemoveLock, &Found);
+    return Found;
 }

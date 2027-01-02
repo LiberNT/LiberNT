@@ -103,6 +103,7 @@ typedef INTERFACE *PUNICODE_STRING;
 #define IoGetCurrentIrpStackLocation(irp) (&(irp)->Stack)
 #define LbpStart(...) STATUS_NOT_SUPPORTED
 #define LbpUpdateLinkPower(device) ((void)0)
+#define LbpQueryStopBridge(device) STATUS_NOT_SUPPORTED
 #define LbpRemoveCompanions(device) HOST_CHECK((device)->Pci)
 #define LbpPdo(...) STATUS_NOT_SUPPORTED
 #define LbpRelations(...) STATUS_NOT_SUPPORTED

@@ -251,6 +251,27 @@ typedef struct _BUS_SCAN
     BUS_DEVICE Probe;
 } BUS_SCAN, *PBUS_SCAN;
 
+static ULONGLONG
+LbpWindowMaximum(PBUS_DEVICE Device, ULONG Index)
+{
+    PPCI_COMMON_CONFIG Config = &Device->PciConfig;
+
+    ASSERT(Index < LBP_MAX_WINDOWS);
+    if (Index == WindowPort)
+        return (Config->u.type1.IOBase & WINDOW_KIND_MASK) == WINDOW_KIND_WIDE ? MAXULONG : MAXUSHORT;
+    if (Index == WindowPrefetch && (Config->u.type1.PrefetchBase & WINDOW_KIND_MASK) == WINDOW_KIND_WIDE)
+        return MAXULONGLONG;
+    return MAXULONG;
+}
+
+static VOID
+LbpClearWindows(PBUS_DEVICE Bridge)
+{
+    RtlZeroMemory(Bridge->Windows, sizeof(Bridge->Windows));
+    for (ULONG I = 0; I < LBP_MAX_WINDOWS; ++I)
+        Bridge->Windows[I].Maximum = LbpWindowMaximum(Bridge, I);
+}
+
 static PBUS_SCAN
 LbpBeginScan(PBUS_DEVICE Bridge, PBUS_SCAN Above)
 {
@@ -268,10 +289,7 @@ LbpBeginScan(PBUS_DEVICE Bridge, PBUS_SCAN Above)
     Scan->Probe.Parent = Bridge->Parent;
     Scan->Probe.Segment = Bridge->Segment;
     Scan->Probe.BusNumber = Config->u.type1.SecondaryBus;
-    RtlZeroMemory(Bridge->Windows, sizeof(Bridge->Windows));
-    Bridge->Windows[WindowMemory].Maximum = MAXULONG;
-    Bridge->Windows[WindowPrefetch].Maximum = (Config->u.type1.PrefetchBase & WINDOW_KIND_MASK) == WINDOW_KIND_WIDE ? MAXULONGLONG : MAXULONG;
-    Bridge->Windows[WindowPort].Maximum = (Config->u.type1.IOBase & WINDOW_KIND_MASK) == WINDOW_KIND_WIDE ? MAXULONG : MAXUSHORT;
+    LbpClearWindows(Bridge);
     return Scan;
 }
 
@@ -536,10 +554,9 @@ LbpFilterEmptyWindow(PBUS_DEVICE Device, PIO_RESOURCE_REQUIREMENTS_LIST Requirem
     ASSERT(Device->Lock.OwnerThread == KeGetCurrentThread());
     ASSERT(Device->Pci);
     ASSERT(!Device->Fdo);
-    if (!Device->EmptyPortWindow || !Requirements || Requirements->ListSize < LBP_REQUEST_HEADER)
+    if (!Device->EmptyPortWindow || Device->WindowCount || !Requirements || Requirements->ListSize < LBP_REQUEST_HEADER)
         return FALSE;
     ASSERT(!Device->FixedPortWindow);
-    ASSERT(!Device->WindowCount);
     Remaining = Requirements->ListSize - FIELD_OFFSET(IO_RESOURCE_REQUIREMENTS_LIST, List);
     List = Requirements->List;
     for (Index = 0; Index < Requirements->AlternativeLists; ++Index)
@@ -564,19 +581,6 @@ LbpFilterEmptyWindow(PBUS_DEVICE Device, PIO_RESOURCE_REQUIREMENTS_LIST Requirem
         List = (PVOID)&List->Descriptors[List->Count];
     }
     return Changed;
-}
-
-static ULONGLONG
-LbpWindowMaximum(PBUS_DEVICE Device, ULONG Index)
-{
-    PPCI_COMMON_CONFIG Config = &Device->PciConfig;
-
-    ASSERT(Index < LBP_MAX_WINDOWS);
-    if (Index == WindowPort)
-        return (Config->u.type1.IOBase & WINDOW_KIND_MASK) == WINDOW_KIND_WIDE ? MAXULONG : MAXUSHORT;
-    if (Index == WindowPrefetch && (Config->u.type1.PrefetchBase & WINDOW_KIND_MASK) == WINDOW_KIND_WIDE)
-        return MAXULONGLONG;
-    return MAXULONG;
 }
 
 static VOID
@@ -619,6 +623,94 @@ LbpBootWindows(PBUS_DEVICE Device, BUS_WINDOW *Windows, ULONGLONG *Bases)
     return Count;
 }
 
+static BOOLEAN
+LbpFitFunction(PBUS_DEVICE Bridge, PBUS_DEVICE Function)
+{
+    BUS_WINDOW Boot[LBP_MAX_WINDOWS] = {0};
+    ULONGLONG Bases[LBP_MAX_WINDOWS] = {0};
+    PBUS_WINDOW Windows = Function->WindowCount ? Function->Windows : Boot;
+    ULONG I;
+
+    ASSERT(!Function->Started);
+    for (I = 0; I < Function->RangeCount; ++I)
+    {
+        PBUS_RANGE Range = &Function->Ranges[I];
+        ULONG Index = Range->Port ? WindowPort : Range->Prefetchable ? WindowPrefetch : WindowMemory;
+
+        if (!LbpFitRange(Bridge, Index, Range->Length, Range->Length, Range->Maximum))
+            return FALSE;
+    }
+    if (PCI_CONFIGURATION_TYPE(&Function->PciConfig) != PCI_BRIDGE_TYPE)
+        return TRUE;
+    if (!Function->WindowCount && Function->Resources)
+        LbpBootWindows(Function, Boot, Bases);
+    for (I = 0; I < LBP_MAX_WINDOWS; ++I)
+    {
+        if (Windows[I].Length && !LbpFitRange(Bridge, I, Windows[I].Length, Windows[I].Alignment, Windows[I].Maximum))
+            return FALSE;
+    }
+    return TRUE;
+}
+
+/* A running bridge offers larger windows while it is asked to stop, as long as nothing runs behind it */
+NTSTATUS
+LbpGrowWindows(PBUS_DEVICE Bus)
+{
+    PBUS_DEVICE Bridge = Bus->Bridge;
+    BUS_WINDOW Held[LBP_MAX_WINDOWS] = {0};
+    ULONGLONG Bases[LBP_MAX_WINDOWS] = {0};
+    BUS_SCAN Scan = {0};
+    BOOLEAN Grown = FALSE;
+    PLIST_ENTRY Link;
+    NTSTATUS Status;
+    ULONG I;
+
+    PAGED_CODE();
+    ASSERT(Bus->Fdo && Bus->Pci);
+    ASSERT(Bus->Lock.OwnerThread == KeGetCurrentThread());
+    ASSERT(Bridge->Lock.OwnerThread == KeGetCurrentThread());
+    if (!Bridge->Started || PCI_CONFIGURATION_TYPE(&Bridge->PciConfig) != PCI_BRIDGE_TYPE || !Bridge->Resources || LbpBootPath(Bridge))
+        return STATUS_NOT_SUPPORTED;
+    ASSERT(!Bridge->WindowCount);
+    LbpBootWindows(Bridge, Held, Bases);
+    LbpClearWindows(Bridge);
+    if (Bridge->FixedPortWindow || (!Bridge->PciConfig.u.type1.IOBase && !Bridge->PciConfig.u.type1.IOLimit))
+        Bridge->Windows[WindowPort].Maximum = 0;
+    if (!Bridge->PciConfig.u.type1.PrefetchBase && !Bridge->PciConfig.u.type1.PrefetchLimit)
+        Bridge->Windows[WindowPrefetch].Maximum = 0;
+    for (Link = Bus->Children.Flink; Link != &Bus->Children; Link = Link->Flink)
+    {
+        PBUS_DEVICE Function = CONTAINING_RECORD(Link, BUS_DEVICE, Link);
+
+        if (Function->Absent || Function->Missing)
+            continue;
+        if (Function->Started)
+            return STATUS_DEVICE_BUSY;
+        if (!LbpFitFunction(Bridge, Function))
+            return STATUS_INTEGER_OVERFLOW;
+    }
+    Scan.Bridge = Bridge;
+    Status = LbpFinishScan(&Scan);
+    for (I = 0; NT_SUCCESS(Status) && I < LBP_MAX_WINDOWS; ++I)
+    {
+        PBUS_WINDOW Window = &Bridge->Windows[I];
+
+        if (Window->Length > Held[I].Length)
+            Grown = TRUE;
+        else if (Held[I].Length)
+        {
+            if (!Window->Length)
+                ++Bridge->WindowCount;
+            Window->Length = Held[I].Length;
+            Window->Alignment = max(Window->Alignment, Held[I].Alignment);
+            Window->Maximum = Window->Maximum ? Window->Maximum : Held[I].Maximum;
+        }
+    }
+    if (!Grown)
+        Bridge->WindowCount = 0;
+    return !NT_SUCCESS(Status) ? Status : Grown ? STATUS_SUCCESS : STATUS_NOT_SUPPORTED;
+}
+
 NTSTATUS
 LbpOfferWindows(PBUS_DEVICE Device, PIO_RESOURCE_DESCRIPTOR Request, PULONG Count)
 {
@@ -644,9 +736,8 @@ LbpOfferWindows(PBUS_DEVICE Device, PIO_RESOURCE_DESCRIPTOR Request, PULONG Coun
 
         if (!Length)
         {
-            if (!(Port && Device->EmptyPortWindow) && !(I == WindowPrefetch && Device->EmptyPrefetchWindow))
+            if (Device->WindowCount || (!(Port && Device->EmptyPortWindow) && !(I == WindowPrefetch && Device->EmptyPrefetchWindow)))
                 continue;
-            ASSERT(!Device->WindowCount);
             ASSERT(!Port || !Device->FixedPortWindow);
             Alignment = Port ? PORT_WINDOW_UNIT : LBP_MEMORY_WINDOW_UNIT;
             Window->Maximum = LbpWindowMaximum(Device, I);
@@ -869,8 +960,10 @@ LbpPlaceWindows(PBUS_DEVICE Device, PCM_RESOURCE_LIST Resources, PUSHORT Command
     RtlCopyMemory(&Device->PciConfig.u.type1.IOBase, &New.u.type1.IOBase,
                   FIELD_OFFSET(PCI_COMMON_HEADER, u.type1.CapabilitiesPtr) - FIELD_OFFSET(PCI_COMMON_HEADER, u.type1.IOBase));
     Device->PciConfig.Command = New.Command;
-    if (Empty & (1u << WindowPrefetch))
-        Device->EmptyPrefetchWindow = TRUE;
+    if (Seen & (1u << WindowPort))
+        Device->EmptyPortWindow = FALSE;
+    if ((Seen | Empty) & (1u << WindowPrefetch))
+        Device->EmptyPrefetchWindow = !!(Empty & (1u << WindowPrefetch));
     if (Boot->Count && Boot->PartialDescriptors[Boot->Count - 1].Type == CmResourceTypeInterrupt)
         Interrupt = Boot->PartialDescriptors[--Boot->Count];
     while (Boot->Count && LbpIsWindow(Boot->PartialDescriptors[Boot->Count - 1].Type, Boot->PartialDescriptors[Boot->Count - 1].Flags))

@@ -248,8 +248,8 @@ add_test(NAME acpi.cmos_region COMMAND acpi_regions)
 host_c_test(NAME acpi.dispatch_tables SOURCE t_dispatch_tables.c COMPONENT ntoskrnl)
 host_c_test(NAME acpi.tpm2_power SOURCE t_register_pages.c DEFINES TEST_TPM2_POWER)
 host_c_test(NAME acpi.register_pages SOURCE t_register_pages.c COMPONENT ntoskrnl)
-host_extract(${CMAKE_CURRENT_BINARY_DIR}/memio.h SOURCE ${LIBERNT_HOST_SOURCE_ROOT}/sdk/lib/rtl/cmresource.c
-    FUNCTIONS RtlCmDecodeMemIoResource RtlCmEncodeMemIoResource RtlpMemIoLargeShift RtlIoDecodeMemIoResource RtlIoEncodeMemIoResource)
+host_extract(${CMAKE_CURRENT_BINARY_DIR}/memio.h SOURCE ${LIBERNT_HOST_SOURCE_ROOT}/sdk/lib/rtl/resourcelength.c
+    BLOCKS "typedef struct _RTLP_LENGTH_FORM" "} RTLP_LENGTH_FORM;" FROM "static const RTLP_LENGTH_FORM RtlpLengthForms")
 host_c_test(NAME acpi.pci_debugger SOURCE t_pci_debugger.c COMPONENT ntoskrnl
     SOURCES ${CMAKE_CURRENT_BINARY_DIR}/memio.h INCLUDES ${CMAKE_CURRENT_BINARY_DIR})
 host_c_test(NAME acpi.pci_messages SOURCE t_pci_messages.c COMPONENT ntoskrnl)
@@ -270,8 +270,9 @@ host_c_test(NAME acpi.firmware_resources SOURCE t_firmres.c COMPONENT ntoskrnl
 host_extract(${CMAKE_CURRENT_BINARY_DIR}/start_device.h SOURCE ${LIBERNT_HOST_SOURCE_ROOT}/ntos/io/pnpmgr/pnpquery.c FUNCTIONS PiIrpStartDevice)
 host_extract(${CMAKE_CURRENT_BINARY_DIR}/report_resources.h SOURCE ${LIBERNT_HOST_SOURCE_ROOT}/ntos/io/iomgr/iorsrc.c
     FUNCTIONS PnpDetermineResourceListSize IopIsResourceListValid IopDetectResourceConflict IoReportResourceUsage IoReportResourceForDetection)
+host_extract(${CMAKE_CURRENT_BINARY_DIR}/start_child.h SOURCE ${LIBERNT_HOST_SOURCE_ROOT}/ntos/io/pnpmgr/pnpstate.c FUNCTIONS PiRebalanceParent PiProcessStartDevice)
 host_c_test(NAME pnp.bridge_windows SOURCE t_bridge_windows.c COMPONENT ntoskrnl
-    SOURCES ${CMAKE_CURRENT_BINARY_DIR}/start_device.h ${CMAKE_CURRENT_BINARY_DIR}/report_resources.h ${CMAKE_CURRENT_BINARY_DIR}/memio.h INCLUDES ${CMAKE_CURRENT_BINARY_DIR})
+    SOURCES ${CMAKE_CURRENT_BINARY_DIR}/start_child.h ${CMAKE_CURRENT_BINARY_DIR}/start_device.h ${CMAKE_CURRENT_BINARY_DIR}/report_resources.h ${CMAKE_CURRENT_BINARY_DIR}/memio.h INCLUDES ${CMAKE_CURRENT_BINARY_DIR})
 host_extract(${CMAKE_CURRENT_BINARY_DIR}/empty_slot.h SOURCE ${BUS_DIR}/slot.c FUNCTIONS LbpEmptySlot)
 host_extract(${CMAKE_CURRENT_BINARY_DIR}/rescan_bus.h SOURCE ${BUS_DIR}/bus.c FUNCTIONS LbpRelationChild LbpInsertCompanion LbpCollectRelations LbpRelations LbpResources LbpQueryResources)
 host_extract(${CMAKE_CURRENT_BINARY_DIR}/pci_payload.h SOURCE ${BUS_DIR}/pcicap.c FUNCTIONS LbpFindCapability LbpLimitPayload LbpMatchPayload)
@@ -342,7 +343,8 @@ if(ACPI_IASL)
         INCLUDES ${CMAKE_CURRENT_BINARY_DIR} ${CMAKE_CURRENT_SOURCE_DIR} DEFINES "TEST_AML=\"${SLOT_AML}.aml\"")
 
     file(WRITE ${CMAKE_CURRENT_BINARY_DIR}/controller_module.h "#include \"controller_registration.h\"\n#include \"controller_add.h\"\n")
-    host_extract(${CMAKE_CURRENT_BINARY_DIR}/controller_registration.h SOURCE ${BUS_DIR}/acpi.c FUNCTIONS LbpRegionRegistration)
+    host_extract(${CMAKE_CURRENT_BINARY_DIR}/controller_registration.h SOURCE ${BUS_DIR}/acpi.c
+        FUNCTIONS LbpStopGpioWaits LbpRegionRegistration LbpRequestCheck LbpGpioConnect LbpGpioDisconnect LbpDetachNode)
     host_extract(${CMAKE_CURRENT_BINARY_DIR}/controller_add.h SOURCE ${BUS_DIR}/acpievent.c
         BLOCKS "typedef struct _BUS_CONTROLLER" "} BUS_CONTROLLER;" "static BUS_CONTROLLER *LbpControllers" "static BUS_CONTROLLER *LbpControllers"
         FUNCTIONS LbpFreeController LbpAddController)
