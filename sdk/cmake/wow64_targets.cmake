@@ -29,6 +29,9 @@ set(WOW64_I386_MODULES ${COMPAT_RUNTIME_MODULES}
     windows_web_http
     winsqlite3
 )
+# user32 of a 32-bit process hands the 32-bit file of a layout to the kernel
+get_property(_keyboard_layouts GLOBAL PROPERTY KEYBOARD_LAYOUT_TARGETS)
+list(APPEND WOW64_I386_MODULES ${_keyboard_layouts})
 if(CMAKE_C_COMPILER_ID STREQUAL "GNU")
     list(REMOVE_ITEM WOW64_I386_MODULES winsqlite3)
 endif()

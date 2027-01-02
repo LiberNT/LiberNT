@@ -316,6 +316,15 @@ W32kReadLayoutFile(
     return STATUS_SUCCESS;
 }
 
+/* The 32-bit file of a layout, which a WoW64 process opens */
+static
+BOOLEAN
+W32kIsCompatLayout(
+    _In_ PIMAGE_NT_HEADERS Nt)
+{
+    return sizeof(PVOID) == 8 && Nt->OptionalHeader.Magic == IMAGE_NT_OPTIONAL_HDR32_MAGIC;
+}
+
 static
 BOOLEAN
 W32kRelocateLayout(
@@ -329,12 +338,23 @@ W32kRelocateLayout(
     ULONG Offset;
     ULONG Count;
     ULONG Index;
+    ULONG Pair[2];
+    USHORT Type = sizeof(PVOID) == 8 ? IMAGE_REL_BASED_DIR64 : IMAGE_REL_BASED_HIGHLOW;
     USHORT Entry;
     ULONG Rva;
 
-    if (Nt->OptionalHeader.NumberOfRvaAndSizes <= IMAGE_DIRECTORY_ENTRY_BASERELOC)
+    if (W32kIsCompatLayout(Nt))
+    {
+        Type = IMAGE_REL_BASED_HIGHLOW;
+        if (((PIMAGE_NT_HEADERS32)Nt)->OptionalHeader.NumberOfRvaAndSizes <= IMAGE_DIRECTORY_ENTRY_BASERELOC)
+            return TRUE;
+        Directory = &((PIMAGE_NT_HEADERS32)Nt)->OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_BASERELOC];
+        Delta = (ULONG_PTR)Layout->Image - ((PIMAGE_NT_HEADERS32)Nt)->OptionalHeader.ImageBase;
+    }
+    else if (Nt->OptionalHeader.NumberOfRvaAndSizes <= IMAGE_DIRECTORY_ENTRY_BASERELOC)
         return TRUE;
-    Directory = &Nt->OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_BASERELOC];
+    else
+        Directory = &Nt->OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_BASERELOC];
     if (Directory->Size == 0)
         return TRUE;
     if (Directory->VirtualAddress > Layout->ImageSize ||
@@ -352,12 +372,19 @@ W32kRelocateLayout(
             Entry = ((const USHORT *)(Block + 1))[Index];
             if ((Entry >> 12) == IMAGE_REL_BASED_ABSOLUTE)
                 continue;
-            if ((Entry >> 12) != (sizeof(PVOID) == 8 ? IMAGE_REL_BASED_DIR64 : IMAGE_REL_BASED_HIGHLOW))
+            if ((Entry >> 12) != Type)
                 return FALSE;
             Rva = Block->VirtualAddress + (Entry & 0xfff);
             if (Rva < Block->VirtualAddress || Rva > Layout->ImageSize ||
                 !W32kKbdRange(Layout, Layout->Image + Rva, sizeof(ULONG_PTR)))
                 return FALSE;
+            if (W32kIsCompatLayout(Nt))
+            {
+                /* The pointers of the tables have 64 bits; the other references are in code that never runs here */
+                RtlCopyMemory(Pair, Layout->Image + Rva, sizeof(Pair));
+                if ((Rva & (sizeof(Pair) - 1)) != 0 || Pair[1] != 0)
+                    continue;
+            }
             RtlCopyMemory(&Value, Layout->Image + Rva, sizeof(Value));
             Value += Delta;
             RtlCopyMemory(Layout->Image + Rva, &Value, sizeof(Value));
@@ -387,8 +414,7 @@ W32kMapLayoutImage(
         return Status;
     if ((ULONG_PTR)((PUCHAR)Nt - File) > FileSize - sizeof(IMAGE_NT_HEADERS))
         return STATUS_INVALID_IMAGE_FORMAT;
-    /* TODO: a layout file of another pointer size (the 32-bit layouts a WoW64 process opens) */
-    if (Nt->OptionalHeader.Magic != IMAGE_NT_OPTIONAL_HDR_MAGIC ||
+    if ((Nt->OptionalHeader.Magic != IMAGE_NT_OPTIONAL_HDR_MAGIC && !W32kIsCompatLayout(Nt)) ||
         Nt->OptionalHeader.SizeOfImage == 0 || Nt->OptionalHeader.SizeOfImage > W32K_KBD_FILE_MAX ||
         Nt->OptionalHeader.SizeOfHeaders > FileSize || Nt->OptionalHeader.SizeOfHeaders > Nt->OptionalHeader.SizeOfImage)
         return STATUS_INVALID_IMAGE_FORMAT;
