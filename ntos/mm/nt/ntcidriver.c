@@ -77,8 +77,8 @@ MiValidateDriverSigning(
     _In_ PCUNICODE_STRING FileName)
 {
     PMI_CONTROL_AREA Control = ((PMI_SECTION_OBJECT)Section)->Control;
+    MI_IMAGE_SIGNING_STATE State;
     NTSTATUS Status;
-    LONG State;
 
     PAGED_CODE();
     ASSERT(Control != NULL && Control->Image && Control->FileObject != NULL);
@@ -86,8 +86,8 @@ MiValidateDriverSigning(
     if (MiIntegrityChecksDisabled || MiDebuggerLiftsIntegrity())
         return STATUS_SUCCESS;
 
-    Status = MiQueryImageSigning(Control->FileObject, &Control->SigningState, &State);
-    if (!NT_SUCCESS(Status) || State == MI_IMAGE_SIGNING_VERIFIED)
+    Status = MiQueryImageSigningState(Control->FileObject, &Control->SigningState, &State);
+    if (!NT_SUCCESS(Status) || State == MiImageSigningBuildCatalog || State == MiImageSigningEmbeddedMicrosoft)
         return Status;
 
     DPRINT1("%wZ has no valid signature and is not loaded\n", FileName);
@@ -166,7 +166,11 @@ MiVerifyBootImage(
     Status = ObReferenceObjectByHandle(File, FILE_READ_DATA, IoFileObjectType, KernelMode, (PVOID *)&FileObject, NULL);
     if (NT_SUCCESS(Status))
     {
-        Status = MiVerifyImageSigning(FileObject, Verified);
+        MI_IMAGE_SIGNING_STATE State;
+
+        Status = MiVerifyImageSigning(FileObject, TRUE, &State);
+        if (NT_SUCCESS(Status))
+            *Verified = State == MiImageSigningBuildCatalog || State == MiImageSigningEmbeddedMicrosoft;
         ObDereferenceObject(FileObject);
     }
 

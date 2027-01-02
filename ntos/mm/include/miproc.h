@@ -27,6 +27,11 @@ typedef struct _MI_PROCESS
     volatile LONG64 PeakWorkingSet;
     volatile LONG64 PeakCommit;
     ULONG64 Peb;
+    struct {
+        PVOID Base;
+        SIZE_T Size;
+    } StartupDlls[2];
+    volatile LONG StartupImagesNotified;
     BOOLEAN HardWorkingSetMaximum;
     BOOLEAN SessionLeader;
     BOOLEAN SessionLive;

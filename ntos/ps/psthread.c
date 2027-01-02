@@ -144,6 +144,8 @@ PspUserThreadStartup(
      */
     PspRunCreateThreadNotifyRoutines(Thread, TRUE);
 
+    MmNotifyStartupImages(Process);
+
     if (!Thread->HideFromDebugger)
         DbgkCreateThread(Thread, Thread->Win32StartAddress);
 
