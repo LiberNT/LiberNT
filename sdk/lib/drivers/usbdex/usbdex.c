@@ -67,7 +67,7 @@ USBD_QueryUsbCapability(
     Query.OutputBuffer = OutputBuffer;
 
     KeInitializeEvent(&Event, NotificationEvent, FALSE);
-    Irp = IoBuildDeviceIoControlRequest(IOCTL_INTERNAL_REACTOS_USB_QUERY_CAPABILITY, Handle->TargetDeviceObject,
+    Irp = IoBuildDeviceIoControlRequest(IOCTL_INTERNAL_LIBERNT_USB_QUERY_CAPABILITY, Handle->TargetDeviceObject,
                                         NULL, 0, NULL, 0, TRUE, &Event, &IoStatus);
     if (!Irp)
         return STATUS_INSUFFICIENT_RESOURCES;

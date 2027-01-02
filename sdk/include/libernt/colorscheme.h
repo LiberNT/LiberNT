@@ -9,10 +9,10 @@
 
 #include <winreg.h>
 
-#define REACTOS_DWM_SETTINGS_KEY L"Software\\ReactOS\\DWM"
-#define REACTOS_PERSONALIZE_KEY L"Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize"
+#define LIBERNT_DWM_SETTINGS_KEY L"Software\\ReactOS\\DWM"
+#define LIBERNT_PERSONALIZE_KEY L"Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize"
 
-#define REACTOS_DWM_COLOR_SCHEME L"ColorScheme"
+#define LIBERNT_DWM_COLOR_SCHEME L"ColorScheme"
 #define DWM_NOTIFICATION_CLASS L"LiberNT.Dwm.Notification"
 
 #define DWM_COLOR_SCHEME_LIGHT 0u
@@ -44,9 +44,9 @@ DwmSettingsReadColorScheme(void)
 {
     DWORD Value;
 
-    if (DwmSettingsQueryDword(REACTOS_PERSONALIZE_KEY, L"SystemUsesLightTheme", &Value))
+    if (DwmSettingsQueryDword(LIBERNT_PERSONALIZE_KEY, L"SystemUsesLightTheme", &Value))
         return Value ? DWM_COLOR_SCHEME_LIGHT : DWM_COLOR_SCHEME_DARK;
-    if (DwmSettingsQueryDword(REACTOS_DWM_SETTINGS_KEY, REACTOS_DWM_COLOR_SCHEME, &Value) &&
+    if (DwmSettingsQueryDword(LIBERNT_DWM_SETTINGS_KEY, LIBERNT_DWM_COLOR_SCHEME, &Value) &&
         Value <= DWM_COLOR_SCHEME_DARK)
         return Value;
     return DWM_COLOR_SCHEME_DARK;
@@ -74,11 +74,11 @@ DwmSettingsWriteColorScheme(DWORD Scheme)
 
     if (Scheme > DWM_COLOR_SCHEME_DARK)
         return ERROR_INVALID_PARAMETER;
-    Error = DwmSettingsSetDword(REACTOS_PERSONALIZE_KEY, L"AppsUseLightTheme", Light);
+    Error = DwmSettingsSetDword(LIBERNT_PERSONALIZE_KEY, L"AppsUseLightTheme", Light);
     if (Error == ERROR_SUCCESS)
-        Error = DwmSettingsSetDword(REACTOS_PERSONALIZE_KEY, L"SystemUsesLightTheme", Light);
+        Error = DwmSettingsSetDword(LIBERNT_PERSONALIZE_KEY, L"SystemUsesLightTheme", Light);
     if (Error == ERROR_SUCCESS)
-        Error = DwmSettingsSetDword(REACTOS_DWM_SETTINGS_KEY, REACTOS_DWM_COLOR_SCHEME, Scheme);
+        Error = DwmSettingsSetDword(LIBERNT_DWM_SETTINGS_KEY, LIBERNT_DWM_COLOR_SCHEME, Scheme);
     return Error;
 }
 
@@ -124,7 +124,7 @@ DwmSettingsTellWindow(HWND Window, LPARAM Param)
     const ULONGLONG Own = GetTickCount64() + DWM_BROADCAST_WINDOW_MS;
     const ULONGLONG Limit = Own < Broadcast->Deadline ? Own : Broadcast->Deadline;
     const DWORD Thread = GetWindowThreadProcessId(Window, NULL);
-    const LPCWSTR Areas[] = { L"ImmersiveColorSet", REACTOS_DWM_SETTINGS_KEY };
+    const LPCWSTR Areas[] = { L"ImmersiveColorSet", LIBERNT_DWM_SETTINGS_KEY };
     DWORD_PTR Result;
     DWORD Wait;
     UINT i;
@@ -162,7 +162,7 @@ DwmSettingsTellOwnWindow(HWND Window, LPARAM Param)
 {
     UNREFERENCED_PARAMETER(Param);
     SendMessageW(Window, WM_SETTINGCHANGE, 0, (LPARAM)L"ImmersiveColorSet");
-    SendMessageW(Window, WM_SETTINGCHANGE, 0, (LPARAM)REACTOS_DWM_SETTINGS_KEY);
+    SendMessageW(Window, WM_SETTINGCHANGE, 0, (LPARAM)LIBERNT_DWM_SETTINGS_KEY);
     return TRUE;
 }
 

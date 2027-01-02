@@ -16,8 +16,8 @@
  * requires a caller-provided XPRESS_DECOMPRESS_WORKSPACE_SIZE buffer.
  */
 
-#ifndef REACTOS_LIBS_LIBWIM_H
-#define REACTOS_LIBS_LIBWIM_H
+#ifndef LIBERNT_LIBS_LIBWIM_H
+#define LIBERNT_LIBS_LIBWIM_H
 
 #include "wim_format.h"
 #include "wimcore.h"
@@ -28,4 +28,4 @@
 #include "sha1.h"
 #include "xpress_huff.h"
 
-#endif /* REACTOS_LIBS_LIBWIM_H */
+#endif /* LIBERNT_LIBS_LIBWIM_H */

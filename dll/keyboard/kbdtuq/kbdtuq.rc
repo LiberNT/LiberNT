@@ -1,5 +1,5 @@
-#define REACTOS_VERSION_DLL
-#define REACTOS_STR_FILE_DESCRIPTION  "LiberNT Turkish Q Keyboard Layout"
-#define REACTOS_STR_INTERNAL_NAME     "kbdtuq"
-#define REACTOS_STR_ORIGINAL_FILENAME "kbdtuq.dll"
+#define LIBERNT_VERSION_DLL
+#define LIBERNT_STR_FILE_DESCRIPTION  "LiberNT Turkish Q Keyboard Layout"
+#define LIBERNT_STR_INTERNAL_NAME     "kbdtuq"
+#define LIBERNT_STR_ORIGINAL_FILENAME "kbdtuq.dll"
 #include <libernt/version.rc>

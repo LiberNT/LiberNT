@@ -179,7 +179,7 @@ CreateUserDesktopReadyEvent(
             ERR("WL: Could not impersonate the user for the desktop ready event (error %lu)\n", GetLastError());
     }
 
-    ReadyEvent = CreateEventW(NULL, TRUE, FALSE, REACTOS_USER_DESKTOP_READY_EVENT);
+    ReadyEvent = CreateEventW(NULL, TRUE, FALSE, LIBERNT_USER_DESKTOP_READY_EVENT);
     if (Impersonated && !RevertToSelf())
         ERR("WL: RevertToSelf failed (error %lu)\n", GetLastError());
     if (!ReadyEvent)
@@ -208,15 +208,15 @@ WaitForUserDesktopReady(
         Result = MsgWaitForMultipleObjects(1,
                                            &ReadyEvent,
                                            FALSE,
-                                           Elapsed < REACTOS_USER_DESKTOP_READY_TIMEOUT_MS ?
-                                               REACTOS_USER_DESKTOP_READY_TIMEOUT_MS - Elapsed : 0,
+                                           Elapsed < LIBERNT_USER_DESKTOP_READY_TIMEOUT_MS ?
+                                               LIBERNT_USER_DESKTOP_READY_TIMEOUT_MS - Elapsed : 0,
                                            QS_SENDMESSAGE);
         if (Result != WAIT_OBJECT_0 + 1)
             break;
     }
 
     if (Result == WAIT_TIMEOUT)
-        WARN("WL: The user desktop was not ready after %lu ms\n", (DWORD)REACTOS_USER_DESKTOP_READY_TIMEOUT_MS);
+        WARN("WL: The user desktop was not ready after %lu ms\n", (DWORD)LIBERNT_USER_DESKTOP_READY_TIMEOUT_MS);
     else if (Result != WAIT_OBJECT_0)
         ERR("WL: Waiting for the user desktop failed (result %lu, error %lu)\n", Result, GetLastError());
 }

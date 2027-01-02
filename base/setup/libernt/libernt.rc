@@ -4,10 +4,10 @@
 
 #include "resource.h"
 
-#ifndef REACTOS_STR_FILE_DESCRIPTION
-#define REACTOS_STR_FILE_DESCRIPTION    "LiberNT Setup"
-#define REACTOS_STR_INTERNAL_NAME       "libernt"
-#define REACTOS_STR_ORIGINAL_FILENAME   "libernt.exe"
+#ifndef LIBERNT_STR_FILE_DESCRIPTION
+#define LIBERNT_STR_FILE_DESCRIPTION    "LiberNT Setup"
+#define LIBERNT_STR_INTERNAL_NAME       "libernt"
+#define LIBERNT_STR_ORIGINAL_FILENAME   "libernt.exe"
 #endif
 #include <libernt/version.rc>
 

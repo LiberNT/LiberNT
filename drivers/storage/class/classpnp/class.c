@@ -7680,7 +7680,7 @@ ClassDeviceControl(
         }
 
 #ifdef __LIBERNT__
-        case IOCTL_REACTOS_STORAGE_GET_DUMP_INTERFACE:
+        case IOCTL_LIBERNT_STORAGE_GET_DUMP_INTERFACE:
             if (!commonExtension->IsFdo) {
                 IoCopyCurrentIrpStackLocationToNext(Irp);
                 ClassReleaseRemoveLock(DeviceObject, Irp);

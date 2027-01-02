@@ -873,7 +873,7 @@ PopHiberOpenFile(
     RtlZeroMemory(&PopHiber.Storage, sizeof(PopHiber.Storage));
     PopHiber.Storage.BytesPerSector = SizeInfo.BytesPerSector;
     KeInitializeEvent(&Event, NotificationEvent, FALSE);
-    Irp = IoBuildDeviceIoControlRequest(IOCTL_REACTOS_STORAGE_GET_DUMP_INTERFACE, StorageDevice,
+    Irp = IoBuildDeviceIoControlRequest(IOCTL_LIBERNT_STORAGE_GET_DUMP_INTERFACE, StorageDevice,
                                         &PopHiber.Storage, sizeof(PopHiber.Storage),
                                         &PopHiber.Storage, sizeof(PopHiber.Storage), FALSE, &Event, &IoStatus);
     if (Irp == NULL)

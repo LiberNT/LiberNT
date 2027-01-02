@@ -3,10 +3,10 @@
 
 #include "resource.h"
 
-#define REACTOS_VERSION_DLL
-#define REACTOS_STR_FILE_DESCRIPTION  "Time Service"
-#define REACTOS_STR_INTERNAL_NAME     "w32time"
-#define REACTOS_STR_ORIGINAL_FILENAME "w32time.dll"
+#define LIBERNT_VERSION_DLL
+#define LIBERNT_STR_FILE_DESCRIPTION  "Time Service"
+#define LIBERNT_STR_INTERNAL_NAME     "w32time"
+#define LIBERNT_STR_ORIGINAL_FILENAME "w32time.dll"
 #include <libernt/version.rc>
 
 /* UTF-8 */

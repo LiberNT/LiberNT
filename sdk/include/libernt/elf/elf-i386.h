@@ -33,7 +33,7 @@
  * ELF definitions for the i386 architecture.
  */
 
-#ifdef _REACTOS_ELF_MACHINE_IS_TARGET
+#ifdef _LIBERNT_ELF_MACHINE_IS_TARGET
 
 #ifndef __ELF_WORD_SIZE
 #define	__ELF_WORD_SIZE	32	/* Used by <elf/generic.h> */
@@ -110,7 +110,7 @@ __ElfType(Auxinfo);
 #define	ELF_TARG_MACH	EM_386
 #define	ELF_TARG_VER	1
 
-#endif /* _REACTOS_ELF_MACHINE_IS_TARGET */
+#endif /* _LIBERNT_ELF_MACHINE_IS_TARGET */
 
 /*
  * Relocation types.

@@ -5,10 +5,10 @@
  * COPYRIGHT:   Copyright 2026 Ahmed ARIF <arif.ing@outlook.com>
  */
 
-#define REACTOS_FILETYPE VFT_DRV
-#define REACTOS_FVERSION_MAJOR 1
-#define REACTOS_FVERSION_MINOR 0
-#define REACTOS_STR_FILE_DESCRIPTION "Kernel Cryptography, Next Generation"
-#define REACTOS_STR_INTERNAL_NAME "cng"
-#define REACTOS_STR_ORIGINAL_FILENAME "cng.sys"
+#define LIBERNT_FILETYPE VFT_DRV
+#define LIBERNT_FVERSION_MAJOR 1
+#define LIBERNT_FVERSION_MINOR 0
+#define LIBERNT_STR_FILE_DESCRIPTION "Kernel Cryptography, Next Generation"
+#define LIBERNT_STR_INTERNAL_NAME "cng"
+#define LIBERNT_STR_ORIGINAL_FILENAME "cng.sys"
 #include <libernt/version.rc>

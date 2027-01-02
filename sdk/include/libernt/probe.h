@@ -1,5 +1,5 @@
-#ifndef INCLUDE_REACTOS_CAPTURE_H
-#define INCLUDE_REACTOS_CAPTURE_H
+#ifndef INCLUDE_LIBERNT_CAPTURE_H
+#define INCLUDE_LIBERNT_CAPTURE_H
 
 #include <suppress.h>
 
@@ -259,4 +259,4 @@ ReleaseCapturedUnicodeString(IN PUNICODE_STRING CapturedString,
     CapturedString->Buffer = NULL;
 }
 
-#endif /* INCLUDE_REACTOS_CAPTURE_H */
+#endif /* INCLUDE_LIBERNT_CAPTURE_H */

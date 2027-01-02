@@ -4,7 +4,7 @@
  * PURPOSE:     Version resource for the Raspberry Pi 4 V3D WDDM miniport
  * COPYRIGHT:   Copyright 2026 Ahmed ARIF <arif.ing@outlook.com>
  */
-#define REACTOS_STR_FILE_DESCRIPTION  "LiberNT Raspberry Pi 4 V3D WDDM Driver"
-#define REACTOS_STR_INTERNAL_NAME     "rpi4v3d"
-#define REACTOS_STR_ORIGINAL_FILENAME "rpi4v3d.sys"
+#define LIBERNT_STR_FILE_DESCRIPTION  "LiberNT Raspberry Pi 4 V3D WDDM Driver"
+#define LIBERNT_STR_INTERNAL_NAME     "rpi4v3d"
+#define LIBERNT_STR_ORIGINAL_FILENAME "rpi4v3d.sys"
 #include <libernt/version.rc>

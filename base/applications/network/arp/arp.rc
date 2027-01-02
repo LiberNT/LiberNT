@@ -1,6 +1,6 @@
-#define REACTOS_STR_FILE_DESCRIPTION   "LiberNT TCP/IPv4 Win32 arp"
-#define REACTOS_STR_INTERNAL_NAME      "arp"
-#define REACTOS_STR_ORIGINAL_FILENAME  "arp.exe"
-#define REACTOS_STR_ORIGINAL_COPYRIGHT "Ged Murphy (gedmurphy@gmail.com)"
+#define LIBERNT_STR_FILE_DESCRIPTION   "LiberNT TCP/IPv4 Win32 arp"
+#define LIBERNT_STR_INTERNAL_NAME      "arp"
+#define LIBERNT_STR_ORIGINAL_FILENAME  "arp.exe"
+#define LIBERNT_STR_ORIGINAL_COPYRIGHT "Ged Murphy (gedmurphy@gmail.com)"
 #include <libernt/version.rc>
 #include <arp_msg.rc>

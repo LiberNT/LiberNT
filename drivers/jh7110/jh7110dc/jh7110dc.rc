@@ -5,8 +5,8 @@
  * COPYRIGHT:   Copyright 2026 Ahmed ARIF <arif.ing@outlook.com>
  */
 
-#define REACTOS_VERSION_DLL
-#define REACTOS_STR_FILE_DESCRIPTION  "StarFive JH7110 Display Driver (WDDM)"
-#define REACTOS_STR_INTERNAL_NAME     "jh7110dc"
-#define REACTOS_STR_ORIGINAL_FILENAME "jh7110dc.sys"
+#define LIBERNT_VERSION_DLL
+#define LIBERNT_STR_FILE_DESCRIPTION  "StarFive JH7110 Display Driver (WDDM)"
+#define LIBERNT_STR_INTERNAL_NAME     "jh7110dc"
+#define LIBERNT_STR_ORIGINAL_FILENAME "jh7110dc.sys"
 #include <libernt/version.rc>

@@ -4,8 +4,8 @@
  * PURPOSE:     Private typed contract between dxgkrnl.sys and dxgmms2.sys
  */
 
-#ifndef _REACTOS_DXGMMS2_H_
-#define _REACTOS_DXGMMS2_H_
+#ifndef _LIBERNT_DXGMMS2_H_
+#define _LIBERNT_DXGMMS2_H_
 
 #include <ntddk.h>
 
@@ -741,4 +741,4 @@ NTSTATUS NTAPI DxgkMms2Unregister(_In_ DXGMMS2_REGISTRATION_HANDLE Registration)
 }
 #endif
 
-#endif /* _REACTOS_DXGMMS2_H_ */
+#endif /* _LIBERNT_DXGMMS2_H_ */

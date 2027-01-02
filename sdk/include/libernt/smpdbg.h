@@ -7,8 +7,8 @@
  * option is present.
  */
 
-#ifndef _REACTOS_SMPDBG_H
-#define _REACTOS_SMPDBG_H
+#ifndef _LIBERNT_SMPDBG_H
+#define _LIBERNT_SMPDBG_H
 
 #define SMPDBG_MAXCPU 8
 #define SMPDBG_SOURCE_UNKNOWN ((ULONG)-1)
@@ -109,4 +109,4 @@ BOOLEAN NTAPI HalArm64DbgPendInterrupt(ULONG IntId);
 }
 #endif
 
-#endif /* _REACTOS_SMPDBG_H */
+#endif /* _LIBERNT_SMPDBG_H */

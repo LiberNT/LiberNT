@@ -10,7 +10,7 @@
 #include <windows.h>
 #include <libernt/dwmsettings.h>
 
-#define DWM_SETTINGS_KEY REACTOS_DWM_SETTINGS_KEY
+#define DWM_SETTINGS_KEY LIBERNT_DWM_SETTINGS_KEY
 #define DWM_SETTINGS_CLASS L"LiberNT.Dwm.Settings"
 #define DWM_PERSONALIZE_KEY L"Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize"
 #define DWM_SETTINGS_QUERY (WM_USER + 1)

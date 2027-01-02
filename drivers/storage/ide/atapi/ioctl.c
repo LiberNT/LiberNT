@@ -676,7 +676,7 @@ AtaPdoDeviceControl(
             Status = AtaPdoHandleStorageQueryProperty(DevExt, Irp, IoStack, &ForwardToFdo);
             break;
 
-        case IOCTL_REACTOS_STORAGE_GET_DUMP_INTERFACE:
+        case IOCTL_LIBERNT_STORAGE_GET_DUMP_INTERFACE:
             Status = AtaPdoGetDumpInterface(DevExt, Irp, IoStack);
             break;
 

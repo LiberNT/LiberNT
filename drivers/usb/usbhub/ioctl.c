@@ -58,7 +58,7 @@ static NTSTATUS USBH_GetDumpInterface(_In_ PUSBHUB_PORT_PDO_EXTENSION PortExtens
     }
 
     Interface->DeviceHandle = PortExtension->DeviceHandle;
-    return USBH_ForwardDumpInterfaceRequest(PortExtension, IOCTL_INTERNAL_REACTOS_USB_GET_DUMP_INTERFACE, Interface);
+    return USBH_ForwardDumpInterfaceRequest(PortExtension, IOCTL_INTERNAL_LIBERNT_USB_GET_DUMP_INTERFACE, Interface);
 }
 
 static NTSTATUS USBH_GetKeyboardInterface(_In_ PUSBHUB_PORT_PDO_EXTENSION PortExtension, _Inout_ PROS_USB_KEYBOARD_INTERFACE Interface)
@@ -67,7 +67,7 @@ static NTSTATUS USBH_GetKeyboardInterface(_In_ PUSBHUB_PORT_PDO_EXTENSION PortEx
         return STATUS_INVALID_PARAMETER;
 
     Interface->DeviceHandle = PortExtension->DeviceHandle;
-    return USBH_ForwardDumpInterfaceRequest(PortExtension, IOCTL_INTERNAL_REACTOS_USB_GET_KEYBOARD_INTERFACE, Interface);
+    return USBH_ForwardDumpInterfaceRequest(PortExtension, IOCTL_INTERNAL_LIBERNT_USB_GET_KEYBOARD_INTERFACE, Interface);
 }
 
 static
@@ -87,7 +87,7 @@ USBH_QueryUsbCapability(
         return Speed ? STATUS_SUCCESS : STATUS_NOT_SUPPORTED;
     if (IsEqualGUID(&Query->CapabilityType, &GUID_USB_CAPABILITY_DEVICE_CONNECTION_SUPER_SPEED_COMPATIBLE))
         return (Speed & USBHUB_PDO_FLAG_PORT_SUPER_SPEED) ? STATUS_SUCCESS : STATUS_NOT_SUPPORTED;
-    return USBH_ForwardDumpInterfaceRequest(PortExtension, IOCTL_INTERNAL_REACTOS_USB_QUERY_CAPABILITY, Query);
+    return USBH_ForwardDumpInterfaceRequest(PortExtension, IOCTL_INTERNAL_LIBERNT_USB_QUERY_CAPABILITY, Query);
 }
 
 static
@@ -2017,19 +2017,19 @@ USBH_PdoInternalControl(IN PUSBHUB_PORT_PDO_EXTENSION PortExtension,
 
     switch (ControlCode)
     {
-        case IOCTL_INTERNAL_REACTOS_USB_GET_DUMP_INTERFACE:
+        case IOCTL_INTERNAL_LIBERNT_USB_GET_DUMP_INTERFACE:
             Status = USBH_GetDumpInterface(PortExtension, IoStack->Parameters.Others.Argument1);
             break;
 
-        case IOCTL_INTERNAL_REACTOS_USB_GET_KEYBOARD_INTERFACE:
+        case IOCTL_INTERNAL_LIBERNT_USB_GET_KEYBOARD_INTERFACE:
             Status = USBH_GetKeyboardInterface(PortExtension, IoStack->Parameters.Others.Argument1);
             break;
 
-        case IOCTL_INTERNAL_REACTOS_USB_QUERY_CAPABILITY:
+        case IOCTL_INTERNAL_LIBERNT_USB_QUERY_CAPABILITY:
             Status = USBH_QueryUsbCapability(PortExtension, IoStack->Parameters.Others.Argument1);
             break;
 
-        case IOCTL_INTERNAL_REACTOS_USB_GET_MSOS20_DESCRIPTOR_SET:
+        case IOCTL_INTERNAL_LIBERNT_USB_GET_MSOS20_DESCRIPTOR_SET:
             Status = USBH_GetMsOs20DescriptorSet(PortExtension, IoStack->Parameters.Others.Argument1);
             break;
 

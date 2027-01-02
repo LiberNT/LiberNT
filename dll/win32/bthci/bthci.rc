@@ -5,10 +5,10 @@
 
 LANGUAGE LANG_NEUTRAL, SUBLANG_NEUTRAL
 
-#define REACTOS_VERSION_DLL
-#define REACTOS_STR_FILE_DESCRIPTION  "Bluetooth Class Installer"
-#define REACTOS_STR_INTERNAL_NAME     "bthci"
-#define REACTOS_STR_ORIGINAL_FILENAME "bthci.dll"
+#define LIBERNT_VERSION_DLL
+#define LIBERNT_STR_FILE_DESCRIPTION  "Bluetooth Class Installer"
+#define LIBERNT_STR_INTERNAL_NAME     "bthci"
+#define LIBERNT_STR_ORIGINAL_FILENAME "bthci.dll"
 
 #include <libernt/version.rc>
 #include <libernt/manifest_dll.rc>

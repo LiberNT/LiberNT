@@ -301,15 +301,15 @@ USBPORT_PdoInternalDeviceControl(
             Status = USBPORT_GetHubName(PdoDevice, Irp, &Information);
             break;
 
-        case IOCTL_INTERNAL_REACTOS_USB_GET_DUMP_INTERFACE:
+        case IOCTL_INTERNAL_LIBERNT_USB_GET_DUMP_INTERFACE:
             Status = USBPORT_GetDumpInterface(Argument);
             break;
 
-        case IOCTL_INTERNAL_REACTOS_USB_GET_KEYBOARD_INTERFACE:
+        case IOCTL_INTERNAL_LIBERNT_USB_GET_KEYBOARD_INTERFACE:
             Status = USBPORT_GetKeyboardInterface(Argument);
             break;
 
-        case IOCTL_INTERNAL_REACTOS_USB_QUERY_CAPABILITY:
+        case IOCTL_INTERNAL_LIBERNT_USB_QUERY_CAPABILITY:
             Status = USBPORT_QueryUsbCapability(PdoDevice, Argument);
             break;
 

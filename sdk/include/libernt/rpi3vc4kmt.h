@@ -5,8 +5,8 @@
  * COPYRIGHT:   Copyright 2026 Ahmed Arif <arif193@gmail.com>
  */
 
-#ifndef _REACTOS_RPI3VC4KMT_H_
-#define _REACTOS_RPI3VC4KMT_H_
+#ifndef _LIBERNT_RPI3VC4KMT_H_
+#define _LIBERNT_RPI3VC4KMT_H_
 
 #ifndef DXGKDDI_INTERFACE_VERSION
 #define DXGKDDI_INTERFACE_VERSION 0xF003
@@ -167,4 +167,4 @@ rpi3vc4kmt_wait(
 }
 #endif
 
-#endif /* _REACTOS_RPI3VC4KMT_H_ */
+#endif /* _LIBERNT_RPI3VC4KMT_H_ */

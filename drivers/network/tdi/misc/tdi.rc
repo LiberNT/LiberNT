@@ -1,5 +1,5 @@
-#define REACTOS_VERSION_DLL
-#define REACTOS_STR_FILE_DESCRIPTION  "TDI wrapper kernel module"
-#define REACTOS_STR_INTERNAL_NAME     "tdi"
-#define REACTOS_STR_ORIGINAL_FILENAME "tdi.sys"
+#define LIBERNT_VERSION_DLL
+#define LIBERNT_STR_FILE_DESCRIPTION  "TDI wrapper kernel module"
+#define LIBERNT_STR_INTERNAL_NAME     "tdi"
+#define LIBERNT_STR_ORIGINAL_FILENAME "tdi.sys"
 #include <libernt/version.rc>

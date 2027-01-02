@@ -1,5 +1,5 @@
-#ifndef _REACTOS_USER32_COMPAT_H_
-#define _REACTOS_USER32_COMPAT_H_
+#ifndef _LIBERNT_USER32_COMPAT_H_
+#define _LIBERNT_USER32_COMPAT_H_
 
 #pragma once
 
@@ -10,4 +10,4 @@ WINUSERAPI BOOL WINAPI SetProcessDpiAwarenessContext(_In_ DPI_AWARENESS_CONTEXT 
 WINUSERAPI DPI_AWARENESS_CONTEXT WINAPI SetThreadDpiAwarenessContext(_In_ DPI_AWARENESS_CONTEXT context);
 #endif
 
-#endif /* _REACTOS_USER32_COMPAT_H_ */
+#endif /* _LIBERNT_USER32_COMPAT_H_ */

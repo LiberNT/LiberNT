@@ -177,7 +177,7 @@ BasepBuildShimData(
     if (!Empty)
         return STATUS_NO_MEMORY;
     Empty->dwSize = sizeof(*Empty);
-    Empty->dwMagic = REACTOS_SHIMDATA_MAGIC;
+    Empty->dwMagic = LIBERNT_SHIMDATA_MAGIC;
     *ShimData = Empty;
     *ShimDataSize = sizeof(*Empty);
     return STATUS_SUCCESS;

@@ -9,8 +9,8 @@
  * through D3DKMT_ESCAPE_DRIVERPRIVATE for this specific VC4 driver stack.
  */
 
-#ifndef _REACTOS_RPI5VC4_UMD_H_
-#define _REACTOS_RPI5VC4_UMD_H_
+#ifndef _LIBERNT_RPI5VC4_UMD_H_
+#define _LIBERNT_RPI5VC4_UMD_H_
 
 #ifndef _WINDEF_
 #include <windef.h>
@@ -149,4 +149,4 @@ typedef struct _RPI5VC4_ESCAPE_INFO
     ULONG Reserved[8];               /* out: zero                         */
 } RPI5VC4_ESCAPE_INFO, *PRPI5VC4_ESCAPE_INFO;
 
-#endif /* _REACTOS_RPI5VC4_UMD_H_ */
+#endif /* _LIBERNT_RPI5VC4_UMD_H_ */

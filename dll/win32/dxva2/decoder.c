@@ -36,7 +36,7 @@ WINE_DEFAULT_DEBUG_CHANNEL(dxva2);
 #define DXVA2_MAX_CAP_ENTRIES 256u
 #define DXVA2_BUFFER_TYPE_COUNT 9u
 
-static const GUID reactos_dxva_surface_fence_guid = REACTOS_DXVA_SURFACE_FENCE_GUID_INIT;
+static const GUID reactos_dxva_surface_fence_guid = LIBERNT_DXVA_SURFACE_FENCE_GUID_INIT;
 
 typedef HRESULT (WINAPI *PFN_D3DUMDRT_CREATE_DEVICE_CALLBACKS)(
         D3DKMT_HANDLE adapter, D3DKMT_HANDLE device, D3DDDI_DEVICECALLBACKS *callbacks,
@@ -189,14 +189,14 @@ static HRESULT dxva2_decoder_get_presentation_flags(
 
     if (nominal_range == DXVA2_NominalRange_Unknown ||
             nominal_range == DXVA2_NominalRange_16_235)
-        *flags |= REACTOS_DXVA_SURFACE_PRESENT_LIMITED_RGB;
+        *flags |= LIBERNT_DXVA_SURFACE_PRESENT_LIMITED_RGB;
     else if (nominal_range != DXVA2_NominalRange_0_255)
         return E_NOTIMPL;
 
     if (transfer_matrix == DXVA2_VideoTransferMatrix_BT709 ||
             (transfer_matrix == DXVA2_VideoTransferMatrix_Unknown &&
              decoder->video_desc.SampleHeight > 576))
-        *flags |= REACTOS_DXVA_SURFACE_PRESENT_BT709;
+        *flags |= LIBERNT_DXVA_SURFACE_PRESENT_BT709;
     else if (transfer_matrix != DXVA2_VideoTransferMatrix_Unknown &&
             transfer_matrix != DXVA2_VideoTransferMatrix_BT601)
         return E_NOTIMPL;
@@ -298,7 +298,7 @@ static void dxva2_surface_fence_end_call(struct dxva2_surface_fence *fence)
 static HRESULT dxva2_surface_fence_wait_internal(
         struct dxva2_surface_fence *fence, DWORD flags)
 {
-    if (flags & ~REACTOS_DXVA_SURFACE_FENCE_DONOTWAIT)
+    if (flags & ~LIBERNT_DXVA_SURFACE_FENCE_DONOTWAIT)
         return E_INVALIDARG;
 
     for (;;)
@@ -321,7 +321,7 @@ static HRESULT dxva2_surface_fence_wait_internal(
         LeaveCriticalSection(&fence->lock);
 
         wait_status = WaitForSingleObject(fence->event,
-                flags & REACTOS_DXVA_SURFACE_FENCE_DONOTWAIT ? 0 : INFINITE);
+                flags & LIBERNT_DXVA_SURFACE_FENCE_DONOTWAIT ? 0 : INFINITE);
         if (wait_status == WAIT_TIMEOUT)
             return D3DERR_WASSTILLDRAWING;
         if (wait_status != WAIT_OBJECT_0)
@@ -361,7 +361,7 @@ static HRESULT WINAPI dxva2_surface_fence_GetSharedMemory(
     if (!memory)
         return E_POINTER;
     memset(memory, 0, sizeof(*memory));
-    if (flags & ~REACTOS_DXVA_SURFACE_FENCE_DONOTWAIT)
+    if (flags & ~LIBERNT_DXVA_SURFACE_FENCE_DONOTWAIT)
         return E_INVALIDARG;
     if (FAILED(hr = dxva2_surface_fence_begin_call(fence, &decoder, &surface_index)))
         return hr;
@@ -405,7 +405,7 @@ static HRESULT WINAPI dxva2_surface_fence_GetSharedMemory(
     memory->PlanePitches[1] = surface->shared_lock.Pitch;
     memory->Generation = surface->generation;
     if (surface->reuse_query)
-        memory->Flags |= REACTOS_DXVA_SURFACE_MEMORY_DEFERRED_UPLOAD;
+        memory->Flags |= LIBERNT_DXVA_SURFACE_MEMORY_DEFERRED_UPLOAD;
     hr = S_OK;
 
 unlock:
@@ -424,7 +424,7 @@ static HRESULT WINAPI dxva2_surface_fence_PrepareFallback(
     ULONG generation;
     HRESULT hr;
 
-    if (flags & ~REACTOS_DXVA_SURFACE_FENCE_DONOTWAIT)
+    if (flags & ~LIBERNT_DXVA_SURFACE_FENCE_DONOTWAIT)
         return E_INVALIDARG;
     if ((DWORD)InterlockedCompareExchange(&fence->producer_thread_id, 0, 0) ==
             GetCurrentThreadId())
@@ -506,7 +506,7 @@ static HRESULT WINAPI dxva2_surface_fence_Present(
             destination->left < 0 || destination->top < 0 ||
             destination->right <= destination->left ||
             destination->bottom <= destination->top ||
-            (flags & ~REACTOS_DXVA_SURFACE_PRESENT_ALLOWED))
+            (flags & ~LIBERNT_DXVA_SURFACE_PRESENT_ALLOWED))
         return E_INVALIDARG;
     if (FAILED(hr = dxva2_surface_fence_begin_call(fence, &decoder, &surface_index)))
         return hr;
@@ -535,9 +535,9 @@ static HRESULT WINAPI dxva2_surface_fence_Present(
     overlay_info.SrcRect = *source;
     overlay_info.DstRect = *destination;
     overlay_info.Flags.LimitedRGB =
-            !!(flags & REACTOS_DXVA_SURFACE_PRESENT_LIMITED_RGB);
+            !!(flags & LIBERNT_DXVA_SURFACE_PRESENT_LIMITED_RGB);
     overlay_info.Flags.YCbCrBT709 =
-            !!(flags & REACTOS_DXVA_SURFACE_PRESENT_BT709);
+            !!(flags & LIBERNT_DXVA_SURFACE_PRESENT_BT709);
 
     EnterCriticalSection(&decoder->copy_lock);
     if (!decoder->overlay)

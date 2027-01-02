@@ -1,5 +1,5 @@
-#ifndef _REACTOS_ELF_H_
-#define _REACTOS_ELF_H_ 1
+#ifndef _LIBERNT_ELF_H_
+#define _LIBERNT_ELF_H_ 1
 
 /* Machine-independent and word-size-independent definitions */
 #include <elf/common.h>

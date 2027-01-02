@@ -56,7 +56,7 @@ typedef struct _IT8613_DEVICE_EXTENSION
     USHORT HwmIndexPort;
     UCHAR VinMask;
     UCHAR ChannelCount;
-    UCHAR Channels[REACTOS_SENSOR_PROVIDER_MAX_CHANNELS];
+    UCHAR Channels[LIBERNT_SENSOR_PROVIDER_MAX_CHANNELS];
     BOOLEAN Started;
 } IT8613_DEVICE_EXTENSION, *PIT8613_DEVICE_EXTENSION;
 
@@ -68,17 +68,17 @@ static const GUID It8613ProviderId =
 
 static const IT8613_CHANNEL_TEMPLATE It8613ChannelTemplates[] =
 {
-    {0, REACTOS_SENSOR_CHANNEL_FLAG_READ_ONLY, 11000, 0,
+    {0, LIBERNT_SENSOR_CHANNEL_FLAG_READ_ONLY, 11000, 0,
      {0x00F01C21, 0xF5E6, 0x40FC, {0xA5, 0x9B, 0xE8, 0xF3, 0xF0, 0x09, 0x7E, 0x66}}, L"VCCCORE"},
-    {1, REACTOS_SENSOR_CHANNEL_FLAG_READ_ONLY, 11000, 0,
+    {1, LIBERNT_SENSOR_CHANNEL_FLAG_READ_ONLY, 11000, 0,
      {0xD0240722, 0xE0AF, 0x467E, {0x85, 0x41, 0x7A, 0x52, 0x98, 0x67, 0xC5, 0xC7}}, L"VCCMEM"},
-    {2, REACTOS_SENSOR_CHANNEL_FLAG_READ_ONLY, 17500, 100000,
+    {2, LIBERNT_SENSOR_CHANNEL_FLAG_READ_ONLY, 17500, 100000,
      {0xE936D182, 0x0E34, 0x491D, {0x9B, 0xA1, 0x26, 0x52, 0xB5, 0x6E, 0x54, 0x04}}, L"3.3V"},
-    {4, REACTOS_SENSOR_CHANNEL_FLAG_READ_ONLY, 92500, 0,
+    {4, LIBERNT_SENSOR_CHANNEL_FLAG_READ_ONLY, 92500, 0,
      {0x1E59E8E8, 0x4D20, 0x4E03, {0x97, 0x22, 0x6C, 0xB1, 0x33, 0xDB, 0xB4, 0x86}}, L"VDC"},
-    {5, REACTOS_SENSOR_CHANNEL_FLAG_READ_ONLY, 17600, 0,
+    {5, LIBERNT_SENSOR_CHANNEL_FLAG_READ_ONLY, 17600, 0,
      {0x4B2211B5, 0xAF5A, 0x473A, {0x90, 0xD7, 0xA6, 0x34, 0x45, 0x86, 0x1F, 0x74}}, L"VCCGT"},
-    {7, REACTOS_SENSOR_CHANNEL_FLAG_READ_ONLY | REACTOS_SENSOR_CHANNEL_FLAG_INTERNAL, 22000, 0,
+    {7, LIBERNT_SENSOR_CHANNEL_FLAG_READ_ONLY | LIBERNT_SENSOR_CHANNEL_FLAG_INTERNAL, 22000, 0,
      {0xABBFD503, 0xCC00, 0x4781, {0x90, 0xDD, 0x7B, 0xC6, 0x41, 0x3F, 0x24, 0xA2}}, L"VSB3V"}
 };
 
@@ -348,10 +348,10 @@ It8613QueryProvider(
         KeReleaseSpinLock(&DeviceExtension->PortLock, OldIrql);
         return STATUS_DEVICE_NOT_READY;
     }
-    Information->Version = REACTOS_SENSOR_PROVIDER_INTERFACE_VERSION;
+    Information->Version = LIBERNT_SENSOR_PROVIDER_INTERFACE_VERSION;
     Information->Size = sizeof(*Information);
     Information->ProviderId = It8613ProviderId;
-    Information->Flags = REACTOS_SENSOR_PROVIDER_FLAG_READ_ONLY;
+    Information->Flags = LIBERNT_SENSOR_PROVIDER_FLAG_READ_ONLY;
     Information->ChannelCount = DeviceExtension->ChannelCount;
     It8613CopyString(Information->Manufacturer, RTL_NUMBER_OF(Information->Manufacturer), L"ITE");
     It8613CopyString(Information->Model, RTL_NUMBER_OF(Information->Model), L"IT8613E Hardware Monitor");
@@ -362,8 +362,8 @@ It8613QueryProvider(
             continue;
         Channel = &Information->Channels[Index];
         Channel->SensorId = Template->SensorId;
-        Channel->Type = REACTOS_SENSOR_TYPE_VOLTAGE;
-        Channel->Unit = REACTOS_SENSOR_UNIT_MICROVOLTS;
+        Channel->Type = LIBERNT_SENSOR_TYPE_VOLTAGE;
+        Channel->Unit = LIBERNT_SENSOR_UNIT_MICROVOLTS;
         Channel->Flags = Template->Flags;
         Channel->Resolution = Template->MicrovoltsPerCount;
         It8613CopyString(Channel->Name, RTL_NUMBER_OF(Channel->Name), Template->Name);
@@ -385,7 +385,7 @@ It8613ReadChannel(
     UCHAR Vin;
     UCHAR RawValue;
 
-    if (Input->Version != REACTOS_SENSOR_PROVIDER_INTERFACE_VERSION || Input->Size < sizeof(*Input) || Input->Reserved != 0)
+    if (Input->Version != LIBERNT_SENSOR_PROVIDER_INTERFACE_VERSION || Input->Size < sizeof(*Input) || Input->Reserved != 0)
         return STATUS_INVALID_PARAMETER;
     KeAcquireSpinLock(&DeviceExtension->PortLock, &OldIrql);
     if (!DeviceExtension->Started)
@@ -409,11 +409,11 @@ It8613ReadChannel(
     KeReleaseSpinLock(&DeviceExtension->PortLock, OldIrql);
     KeQuerySystemTime(&Timestamp);
     RtlZeroMemory(Reading, sizeof(*Reading));
-    Reading->Version = REACTOS_SENSOR_PROVIDER_INTERFACE_VERSION;
+    Reading->Version = LIBERNT_SENSOR_PROVIDER_INTERFACE_VERSION;
     Reading->Size = sizeof(*Reading);
     Reading->SensorId = Template->SensorId;
-    Reading->Type = REACTOS_SENSOR_TYPE_VOLTAGE;
-    Reading->Unit = REACTOS_SENSOR_UNIT_MICROVOLTS;
+    Reading->Type = LIBERNT_SENSOR_TYPE_VOLTAGE;
+    Reading->Unit = LIBERNT_SENSOR_UNIT_MICROVOLTS;
     Reading->Flags = Template->Flags;
     Reading->RawValue = RawValue;
     Reading->Value = (LONGLONG)RawValue * Template->MicrovoltsPerCount + Template->MicrovoltOffset;
@@ -458,7 +458,7 @@ It8613DeviceControl(
         goto Complete;
     switch (Stack->Parameters.DeviceIoControl.IoControlCode)
     {
-        case IOCTL_REACTOS_SENSOR_QUERY_PROVIDER:
+        case IOCTL_LIBERNT_SENSOR_QUERY_PROVIDER:
             if (Stack->Parameters.DeviceIoControl.OutputBufferLength < sizeof(REACTOS_SENSOR_PROVIDER_INFORMATION))
                 Status = STATUS_BUFFER_TOO_SMALL;
             else
@@ -469,7 +469,7 @@ It8613DeviceControl(
             }
             break;
 
-        case IOCTL_REACTOS_SENSOR_READ_CHANNEL:
+        case IOCTL_LIBERNT_SENSOR_READ_CHANNEL:
             if (Stack->Parameters.DeviceIoControl.InputBufferLength < sizeof(Input))
                 Status = STATUS_BUFFER_TOO_SMALL;
             else if (Stack->Parameters.DeviceIoControl.OutputBufferLength < sizeof(REACTOS_SENSOR_READING))

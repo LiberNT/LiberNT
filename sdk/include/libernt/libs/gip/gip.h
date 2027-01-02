@@ -2,8 +2,8 @@
  * Copyright (c) 2026 LiberNT contributors
  * Transport-independent host-side Gaming Input Protocol support.
  */
-#ifndef REACTOS_LIBGIP_H
-#define REACTOS_LIBGIP_H
+#ifndef LIBERNT_LIBGIP_H
+#define LIBERNT_LIBGIP_H
 
 #include <stddef.h>
 #include <stdint.h>

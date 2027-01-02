@@ -4,9 +4,9 @@
 
 LANGUAGE LANG_NEUTRAL, SUBLANG_NEUTRAL
 
-#define REACTOS_STR_FILE_DESCRIPTION  "LiberNT Keyboard Layout Switcher"
-#define REACTOS_STR_INTERNAL_NAME     "kbswitch"
-#define REACTOS_STR_ORIGINAL_FILENAME "kbswitch.exe"
+#define LIBERNT_STR_FILE_DESCRIPTION  "LiberNT Keyboard Layout Switcher"
+#define LIBERNT_STR_INTERNAL_NAME     "kbswitch"
+#define LIBERNT_STR_ORIGINAL_FILENAME "kbswitch.exe"
 #include <libernt/version.rc>
 
 IDI_MAIN ICON "res/kbswitch.ico"

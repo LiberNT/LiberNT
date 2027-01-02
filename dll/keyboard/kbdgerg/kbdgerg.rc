@@ -1,5 +1,5 @@
-#define REACTOS_VERSION_DLL
-#define REACTOS_STR_FILE_DESCRIPTION  "LiberNT German de_ergo/eMeier Keyboard Layout"
-#define REACTOS_STR_INTERNAL_NAME     "kbdgerg"
-#define REACTOS_STR_ORIGINAL_FILENAME "kbdgerg.dll"
+#define LIBERNT_VERSION_DLL
+#define LIBERNT_STR_FILE_DESCRIPTION  "LiberNT German de_ergo/eMeier Keyboard Layout"
+#define LIBERNT_STR_INTERNAL_NAME     "kbdgerg"
+#define LIBERNT_STR_ORIGINAL_FILENAME "kbdgerg.dll"
 #include <libernt/version.rc>

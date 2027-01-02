@@ -4,9 +4,9 @@
 
 LANGUAGE LANG_NEUTRAL, SUBLANG_NEUTRAL
 
-#define REACTOS_STR_FILE_DESCRIPTION    "LiberNT Clip Command"
-#define REACTOS_STR_INTERNAL_NAME       "clip"
-#define REACTOS_STR_ORIGINAL_FILENAME   "clip.exe"
+#define LIBERNT_STR_FILE_DESCRIPTION    "LiberNT Clip Command"
+#define LIBERNT_STR_INTERNAL_NAME       "clip"
+#define LIBERNT_STR_ORIGINAL_FILENAME   "clip.exe"
 #include <libernt/version.rc>
 
 /* UTF-8 */

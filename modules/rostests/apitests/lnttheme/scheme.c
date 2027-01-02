@@ -139,9 +139,9 @@ static const struct
     PCWSTR Key, Value;
 } ModeValues[] =
 {
-    { REACTOS_PERSONALIZE_KEY, L"AppsUseLightTheme" },
-    { REACTOS_PERSONALIZE_KEY, L"SystemUsesLightTheme" },
-    { REACTOS_DWM_SETTINGS_KEY, REACTOS_DWM_COLOR_SCHEME },
+    { LIBERNT_PERSONALIZE_KEY, L"AppsUseLightTheme" },
+    { LIBERNT_PERSONALIZE_KEY, L"SystemUsesLightTheme" },
+    { LIBERNT_DWM_SETTINGS_KEY, LIBERNT_DWM_COLOR_SCHEME },
 };
 
 /* The theme settings as they were before the test, restored exactly after it */

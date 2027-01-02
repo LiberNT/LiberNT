@@ -43,53 +43,53 @@ static BOOL sensor_kind_from_channel(const REACTOS_SENSOR_CHANNEL_INFORMATION *c
 {
     switch (channel->Type)
     {
-        case REACTOS_SENSOR_TYPE_VOLTAGE:
-            if (channel->Unit != REACTOS_SENSOR_UNIT_MICROVOLTS)
+        case LIBERNT_SENSOR_TYPE_VOLTAGE:
+            if (channel->Unit != LIBERNT_SENSOR_UNIT_MICROVOLTS)
                 return FALSE;
             kind->category = &SENSOR_CATEGORY_ELECTRICAL;
             kind->type = &SENSOR_TYPE_VOLTAGE;
             kind->data_key = &SENSOR_DATA_TYPE_VOLTAGE_VOLTS;
-            kind->unit = REACTOS_SENSOR_UNIT_MICROVOLTS;
+            kind->unit = LIBERNT_SENSOR_UNIT_MICROVOLTS;
             kind->scale = 0.000001;
             return TRUE;
 
-        case REACTOS_SENSOR_TYPE_TEMPERATURE:
-            if (channel->Unit != REACTOS_SENSOR_UNIT_MICRODEGREES_CELSIUS)
+        case LIBERNT_SENSOR_TYPE_TEMPERATURE:
+            if (channel->Unit != LIBERNT_SENSOR_UNIT_MICRODEGREES_CELSIUS)
                 return FALSE;
             kind->category = &SENSOR_CATEGORY_ENVIRONMENTAL;
             kind->type = &SENSOR_TYPE_ENVIRONMENTAL_TEMPERATURE;
             kind->data_key = &SENSOR_DATA_TYPE_TEMPERATURE_CELSIUS;
-            kind->unit = REACTOS_SENSOR_UNIT_MICRODEGREES_CELSIUS;
+            kind->unit = LIBERNT_SENSOR_UNIT_MICRODEGREES_CELSIUS;
             kind->scale = 0.000001;
             return TRUE;
 
-        case REACTOS_SENSOR_TYPE_FAN_SPEED:
-            if (channel->Unit != REACTOS_SENSOR_UNIT_REVOLUTIONS_PER_MINUTE)
+        case LIBERNT_SENSOR_TYPE_FAN_SPEED:
+            if (channel->Unit != LIBERNT_SENSOR_UNIT_REVOLUTIONS_PER_MINUTE)
                 return FALSE;
             kind->category = &SENSOR_CATEGORY_MECHANICAL;
             kind->type = &SENSOR_TYPE_CUSTOM;
             kind->data_key = &SENSOR_DATA_TYPE_CUSTOM_VALUE1;
-            kind->unit = REACTOS_SENSOR_UNIT_REVOLUTIONS_PER_MINUTE;
+            kind->unit = LIBERNT_SENSOR_UNIT_REVOLUTIONS_PER_MINUTE;
             kind->scale = 1.0;
             return TRUE;
 
-        case REACTOS_SENSOR_TYPE_CURRENT:
-            if (channel->Unit != REACTOS_SENSOR_UNIT_MICROAMPS)
+        case LIBERNT_SENSOR_TYPE_CURRENT:
+            if (channel->Unit != LIBERNT_SENSOR_UNIT_MICROAMPS)
                 return FALSE;
             kind->category = &SENSOR_CATEGORY_ELECTRICAL;
             kind->type = &SENSOR_TYPE_CURRENT;
             kind->data_key = &SENSOR_DATA_TYPE_CURRENT_AMPS;
-            kind->unit = REACTOS_SENSOR_UNIT_MICROAMPS;
+            kind->unit = LIBERNT_SENSOR_UNIT_MICROAMPS;
             kind->scale = 0.000001;
             return TRUE;
 
-        case REACTOS_SENSOR_TYPE_POWER:
-            if (channel->Unit != REACTOS_SENSOR_UNIT_MILLIWATTS)
+        case LIBERNT_SENSOR_TYPE_POWER:
+            if (channel->Unit != LIBERNT_SENSOR_UNIT_MILLIWATTS)
                 return FALSE;
             kind->category = &SENSOR_CATEGORY_ELECTRICAL;
             kind->type = &SENSOR_TYPE_ELECTRICAL_POWER;
             kind->data_key = &SENSOR_DATA_TYPE_ELECTRICAL_POWER_WATTS;
-            kind->unit = REACTOS_SENSOR_UNIT_MILLIWATTS;
+            kind->unit = LIBERNT_SENSOR_UNIT_MILLIWATTS;
             kind->scale = 0.001;
             return TRUE;
 
@@ -390,14 +390,14 @@ static HRESULT WINAPI sensor_GetData(ISensor *iface, ISensorDataReport **out)
     if (device == INVALID_HANDLE_VALUE)
         return sensor_hresult_from_last_error();
     memset(&input, 0, sizeof(input));
-    input.Version = REACTOS_SENSOR_PROVIDER_INTERFACE_VERSION;
+    input.Version = LIBERNT_SENSOR_PROVIDER_INTERFACE_VERSION;
     input.Size = sizeof(input);
     input.ChannelIndex = sensor->channel_index;
     memset(&reading, 0, sizeof(reading));
     bytes = 0;
-    if (!DeviceIoControl(device, IOCTL_REACTOS_SENSOR_READ_CHANNEL, &input, sizeof(input), &reading, sizeof(reading), &bytes, NULL))
+    if (!DeviceIoControl(device, IOCTL_LIBERNT_SENSOR_READ_CHANNEL, &input, sizeof(input), &reading, sizeof(reading), &bytes, NULL))
         hr = sensor_hresult_from_last_error();
-    else if (bytes < sizeof(reading) || reading.Version != REACTOS_SENSOR_PROVIDER_INTERFACE_VERSION || reading.Size < sizeof(reading) || reading.Size > bytes ||
+    else if (bytes < sizeof(reading) || reading.Version != LIBERNT_SENSOR_PROVIDER_INTERFACE_VERSION || reading.Size < sizeof(reading) || reading.Size > bytes ||
              !IsEqualGUID(&reading.SensorId, &sensor->channel.SensorId) || reading.Type != sensor->channel.Type || reading.Unit != sensor->channel.Unit)
         hr = HRESULT_FROM_WIN32(ERROR_INVALID_DATA);
     else

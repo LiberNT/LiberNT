@@ -11,9 +11,9 @@
 
 #include "resource.h"
 
-#define REACTOS_STR_FILE_DESCRIPTION  "LiberNT Disk Cleanup"
-#define REACTOS_STR_INTERNAL_NAME     "cleanmgr"
-#define REACTOS_STR_ORIGINAL_FILENAME "cleanmgr.exe"
+#define LIBERNT_STR_FILE_DESCRIPTION  "LiberNT Disk Cleanup"
+#define LIBERNT_STR_INTERNAL_NAME     "cleanmgr"
+#define LIBERNT_STR_ORIGINAL_FILENAME "cleanmgr.exe"
 #include <libernt/version.rc>
 
 1 RT_MANIFEST "cleanmgr.exe.manifest"

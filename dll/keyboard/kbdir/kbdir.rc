@@ -1,5 +1,5 @@
-#define REACTOS_VERSION_DLL
-#define REACTOS_STR_FILE_DESCRIPTION  "LiberNT Irish Keyboard Layout"
-#define REACTOS_STR_INTERNAL_NAME     "kbdir"
-#define REACTOS_STR_ORIGINAL_FILENAME "kbdir.dll"
+#define LIBERNT_VERSION_DLL
+#define LIBERNT_STR_FILE_DESCRIPTION  "LiberNT Irish Keyboard Layout"
+#define LIBERNT_STR_INTERNAL_NAME     "kbdir"
+#define LIBERNT_STR_ORIGINAL_FILENAME "kbdir.dll"
 #include <libernt/version.rc>

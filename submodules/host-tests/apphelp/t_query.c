@@ -515,7 +515,7 @@ static void TestPack(void)
     HOST_CHECK(SdbPackAppCompatData(NULL, &Query, (PVOID *)&Data, &Size));
     HOST_CHECK(Data != NULL && Size == sizeof(*Data) && SdbGetAppCompatDataSize((PVOID)Data) == Size);
     HOST_CHECK(Data->dwRosProcessCompatVersion == 0x501 && !wcscmp((PCWSTR)((PBYTE)Data + LAYER_VARIABLE_OFFSET), L"256Color"));
-    HOST_CHECK(Data->dwMagic == REACTOS_SHIMDATA_MAGIC && Data->dwSize == Size && !Data->dwExeCount && Data->dwLayerCount == 1);
+    HOST_CHECK(Data->dwMagic == LIBERNT_SHIMDATA_MAGIC && Data->dwSize == Size && !Data->dwExeCount && Data->dwLayerCount == 1);
     HOST_CHECK(!Data->ullReserved);
     HOST_CHECK(SdbUnpackAppCompatData(NULL, NULL, Data, &Back) && !memcmp(&Back, &Query, sizeof(Query)));
     HOST_CHECK(!SdbUnpackAppCompatData(NULL, NULL, NULL, &Back) && !SdbUnpackAppCompatData(NULL, NULL, Data, NULL));

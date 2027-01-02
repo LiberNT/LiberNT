@@ -745,7 +745,7 @@ BOOLEAN NTAPI KdpInitializeCrashDump(_In_ HANDLE DumpFileHandle)
     RtlZeroMemory(&KdpCrashDumpState.Storage, sizeof(KdpCrashDumpState.Storage));
     KdpCrashDumpState.Storage.BytesPerSector = SizeInfo.BytesPerSector;
     KdpCrashDumpInitializationStage = "querying the storage dump interface";
-    Status = KdpSendDeviceIoControl(StorageDevice, IOCTL_REACTOS_STORAGE_GET_DUMP_INTERFACE, &KdpCrashDumpState.Storage, sizeof(KdpCrashDumpState.Storage), &KdpCrashDumpState.Storage, sizeof(KdpCrashDumpState.Storage));
+    Status = KdpSendDeviceIoControl(StorageDevice, IOCTL_LIBERNT_STORAGE_GET_DUMP_INTERFACE, &KdpCrashDumpState.Storage, sizeof(KdpCrashDumpState.Storage), &KdpCrashDumpState.Storage, sizeof(KdpCrashDumpState.Storage));
     if (!NT_SUCCESS(Status))
         goto Failure;
 
@@ -1432,7 +1432,7 @@ BOOLEAN NTAPI KdpInitializeDedicatedCrashDump(_In_ PFILE_OBJECT BootFileObject)
     RtlZeroMemory(&KdpCrashDumpState.Storage, sizeof(KdpCrashDumpState.Storage));
     KdpCrashDumpState.Storage.BytesPerSector = Geometry.BytesPerSector;
     KdpCrashDumpInitializationStage = "querying the storage dump interface";
-    Status = KdpSendDeviceIoControl(SystemDevice, IOCTL_REACTOS_STORAGE_GET_DUMP_INTERFACE, &KdpCrashDumpState.Storage, sizeof(KdpCrashDumpState.Storage), &KdpCrashDumpState.Storage, sizeof(KdpCrashDumpState.Storage));
+    Status = KdpSendDeviceIoControl(SystemDevice, IOCTL_LIBERNT_STORAGE_GET_DUMP_INTERFACE, &KdpCrashDumpState.Storage, sizeof(KdpCrashDumpState.Storage), &KdpCrashDumpState.Storage, sizeof(KdpCrashDumpState.Storage));
     if (!NT_SUCCESS(Status))
         goto Failure;
 

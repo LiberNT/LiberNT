@@ -5,8 +5,8 @@
  * COPYRIGHT:   Copyright 2026 Ahmed ARIF <arif.ing@outlook.com>
  */
 
-#ifndef _REACTOS_EMUHOST_H_
-#define _REACTOS_EMUHOST_H_
+#ifndef _LIBERNT_EMUHOST_H_
+#define _LIBERNT_EMUHOST_H_
 
 #define EMU_HOST_SERVICE_BASE   0x40000000
 #define EMU_HOST_SERVICE_LOAD   (EMU_HOST_SERVICE_BASE + 0)

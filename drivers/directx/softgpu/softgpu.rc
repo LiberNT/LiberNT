@@ -1,7 +1,7 @@
-#define REACTOS_VERSION_DLL
-#define REACTOS_STR_FILE_DESCRIPTION  "LiberNT Basic Display Adapter"
-#define REACTOS_STR_INTERNAL_NAME     "BasicDisplay"
-#define REACTOS_STR_ORIGINAL_FILENAME "BasicDisplay.sys"
-#define REACTOS_STR_PRODUCT_VERSION   "6.0.0.0"
-#define REACTOS_STR_FILE_VERSION      "6.0.0.0"
+#define LIBERNT_VERSION_DLL
+#define LIBERNT_STR_FILE_DESCRIPTION  "LiberNT Basic Display Adapter"
+#define LIBERNT_STR_INTERNAL_NAME     "BasicDisplay"
+#define LIBERNT_STR_ORIGINAL_FILENAME "BasicDisplay.sys"
+#define LIBERNT_STR_PRODUCT_VERSION   "6.0.0.0"
+#define LIBERNT_STR_FILE_VERSION      "6.0.0.0"
 #include <libernt/version.rc>

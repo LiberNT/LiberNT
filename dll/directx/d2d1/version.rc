@@ -25,7 +25,7 @@
 #define WINE_PRODUCTVERSION 10,0,26100,9178
 #define WINE_PRODUCTVERSION_STR "10.0.26100.9178"
 
-#define REACTOS_STR_COMPANY_NAME "LiberNT, Legacy Wine/ReactOS\0"
-#define REACTOS_STR_LEGAL_COPYRIGHT "(C) 1993-" COPYRIGHT_YEAR " the Wine project authors, 2026 Earzu Chan, LiberNT\0"
+#define LIBERNT_STR_COMPANY_NAME "LiberNT, Legacy Wine/ReactOS\0"
+#define LIBERNT_STR_LEGAL_COPYRIGHT "(C) 1993-" COPYRIGHT_YEAR " the Wine project authors, 2026 Earzu Chan, LiberNT\0"
 
 #include "wine/wine_common_ver.rc"

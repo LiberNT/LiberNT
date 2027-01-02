@@ -5,8 +5,8 @@
  * COPYRIGHT:   Copyright 2026 Ahmed ARIF <arif.ing@outlook.com>
  */
 
-#define REACTOS_VERSION_DLL
-#define REACTOS_STR_FILE_DESCRIPTION  "LiberNT Ralink RT2870/RT2770 USB WiFi Driver"
-#define REACTOS_STR_INTERNAL_NAME     "rt2800usb"
-#define REACTOS_STR_ORIGINAL_FILENAME "rt2800usb.sys"
+#define LIBERNT_VERSION_DLL
+#define LIBERNT_STR_FILE_DESCRIPTION  "LiberNT Ralink RT2870/RT2770 USB WiFi Driver"
+#define LIBERNT_STR_INTERNAL_NAME     "rt2800usb"
+#define LIBERNT_STR_ORIGINAL_FILENAME "rt2800usb.sys"
 #include <libernt/version.rc>

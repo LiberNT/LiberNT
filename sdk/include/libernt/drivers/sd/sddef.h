@@ -7,8 +7,8 @@
 
 #pragma once
 
-#ifndef _REACTOS_SD_SDDEF_H_
-#define _REACTOS_SD_SDDEF_H_
+#ifndef _LIBERNT_SD_SDDEF_H_
+#define _LIBERNT_SD_SDDEF_H_
 
 /**
  * @brief SD/MMC card type enumeration.
@@ -292,4 +292,4 @@ typedef struct _SD_SCR {
 #define EMMC_STATE_RCV                     6
 #define EMMC_STATUS_SWITCH_ERROR           0x00000080
 
-#endif /* _REACTOS_SD_SDDEF_H_ */
+#endif /* _LIBERNT_SD_SDDEF_H_ */

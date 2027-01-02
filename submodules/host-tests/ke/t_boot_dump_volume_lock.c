@@ -135,7 +135,7 @@ PIRP NTAPI IoBuildDeviceIoControlRequest(ULONG Code, PDEVICE_OBJECT Device, PVOI
 NTSTATUS FASTCALL IofCallDriver(PDEVICE_OBJECT Device, PIRP Irp)
 {
     HOST_CHECK(Device == &StorageDevice && Irp == &StorageIrp);
-    if (StorageCode == IOCTL_REACTOS_STORAGE_GET_DUMP_INTERFACE)
+    if (StorageCode == IOCTL_LIBERNT_STORAGE_GET_DUMP_INTERFACE)
     {
         PROS_STORAGE_DUMP_INTERFACE Storage = StorageOutput;
 
