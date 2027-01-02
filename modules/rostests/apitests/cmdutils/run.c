@@ -277,7 +277,6 @@ CreateShortTestFolder(PWSTR Folder)
         return FALSE;
     }
 
-    /* Only the caller that created the directory may populate and remove it. */
     Created = CreateDirectoryW(Folder, NULL);
     ok(Created, "cannot create '%ls': %lu\n", Folder, GetLastError());
     return Created;
