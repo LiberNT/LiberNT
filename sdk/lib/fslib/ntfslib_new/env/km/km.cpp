@@ -103,13 +103,13 @@ static NTSTATUS WriteDisk(_In_ PDEVICE_OBJECT DeviceObject, _In_ ULONGLONG Offse
  * to the disk and drop whatever they overlap, so the cache never holds data
  * the volume does not.
  */
-#define NTFS_CACHE_BLOCK_SHIFT 12
+#define NTFS_CACHE_BLOCK_SHIFT 12u
 #define NTFS_CACHE_BLOCK_SIZE  (1UL << NTFS_CACHE_BLOCK_SHIFT)
 C_ASSERT(NTFS_CACHE_BLOCK_SIZE == NTFS_METADATA_BLOCK_SIZE);
 #define NTFS_CACHE_SLOTS       4096
 #define NTFS_CACHE_WAYS        2
 #define NTFS_CACHE_SETS        (NTFS_CACHE_SLOTS / NTFS_CACHE_WAYS)
-#define NTFS_CACHE_SET_MASK    (NTFS_CACHE_SETS - 1)
+#define NTFS_CACHE_SET_MASK    (NTFS_CACHE_SETS - 1u)
 #define NTFS_DISK_IO_CHUNK_SIZE 0x100000UL
 
 typedef struct _NTFS_CACHE_SLOT
@@ -134,7 +134,58 @@ static ULONG NtfsCacheDirtyCount = 0;
 #define NTFS_CACHE_DIRTY_LIMIT 1280
 #define NTFS_CACHE_DIRTY_SLICE 128
 static FAST_MUTEX NtfsCacheMutex;
+
+struct NTFS_PENDING_FILL
+{
+    PDEVICE_OBJECT Owner;
+    ULONGLONG Block;
+    ULONGLONG Version;
+    NTFS_PENDING_FILL* Next;
+};
+static NTFS_PENDING_FILL* NtfsPendingFills[NTFS_CACHE_SETS];
 static ULONGLONG NtfsCacheWriteVersion[NTFS_CACHE_SETS];
+
+static
+VOID
+NtfsCacheNoteWrite(_In_ PDEVICE_OBJECT Owner, _In_ ULONGLONG Block, _In_ BOOLEAN WholeVolume = FALSE)
+{
+    ULONG Set = Block & NTFS_CACHE_SET_MASK;
+    ASSERT(NtfsCacheMutex.Owner == KeGetCurrentThread());
+    ++NtfsCacheWriteVersion[Set];
+    /* Unrelated blocks sharing the counter must not force a writer to retry. */
+    for (NTFS_PENDING_FILL* Fill = NtfsPendingFills[Set]; Fill; Fill = Fill->Next)
+    {
+        if (Fill->Owner != Owner || (!WholeVolume && Fill->Block != Block))
+            ++Fill->Version;
+    }
+}
+
+static
+VOID
+NtfsCacheBeginFillLocked(_Out_ NTFS_PENDING_FILL* Fill, _In_ PDEVICE_OBJECT Owner, _In_ ULONGLONG Block)
+{
+    ULONG Set = Block & NTFS_CACHE_SET_MASK;
+    ASSERT(NtfsCacheMutex.Owner == KeGetCurrentThread());
+    *Fill = {Owner, Block, NtfsCacheWriteVersion[Set], NtfsPendingFills[Set]};
+    NtfsPendingFills[Set] = Fill;
+}
+
+static
+BOOLEAN
+NtfsCacheEndFillLocked(_Inout_ NTFS_PENDING_FILL* Fill)
+{
+    ULONG Set = Fill->Block & NTFS_CACHE_SET_MASK;
+    ASSERT(NtfsCacheMutex.Owner == KeGetCurrentThread());
+    NTFS_PENDING_FILL** Link = &NtfsPendingFills[Set];
+    while (*Link != Fill)
+    {
+        ASSERT(*Link != NULL);
+        Link = &(*Link)->Next;
+    }
+    *Link = Fill->Next;
+    return Fill->Version == NtfsCacheWriteVersion[Set];
+}
+
 /* Serialize the disk writebacks of a volume without holding the cache mutex at APC_LEVEL. Volumes do not wait for
  * each other: the disk of one can be a file on another, whose writebacks then complete those of the first.
  * The first writer of a volume in the list writes, the others wait for their own event. */
@@ -318,7 +369,7 @@ NtfsCacheInvalidateRange(_In_ PDEVICE_OBJECT Owner,
     for (; Block <= LastBlock; Block++)
     {
         NTFS_CACHE_SLOT* Slot = NtfsCacheProbe(Owner, Block);
-        ++NtfsCacheWriteVersion[Block & NTFS_CACHE_SET_MASK];
+        NtfsCacheNoteWrite(Owner, Block);
 
         if (Slot)
         {
@@ -355,7 +406,7 @@ NtfsCacheDropCleanRange(_In_ PDEVICE_OBJECT Owner,
     for (; Block <= LastBlock; Block++)
     {
         NTFS_CACHE_SLOT* Slot = NtfsCacheProbe(Owner, Block);
-        ++NtfsCacheWriteVersion[Block & NTFS_CACHE_SET_MASK];
+        NtfsCacheNoteWrite(Owner, Block);
 
         if (Slot && !Slot->Dirty)
         {
@@ -393,7 +444,7 @@ NtfsCacheUpdateRange(_In_ PDEVICE_OBJECT Owner,
         ULONG BlockOffset = (ULONG)(Current & (NTFS_CACHE_BLOCK_SIZE - 1));
         ULONG Chunk = min(Remaining, NTFS_CACHE_BLOCK_SIZE - BlockOffset);
         NTFS_CACHE_SLOT* Slot = NtfsCacheProbe(Owner, Block);
-        ++NtfsCacheWriteVersion[Block & NTFS_CACHE_SET_MASK];
+        NtfsCacheNoteWrite(Owner, Block);
 
         if (Slot && Slot->Data)
         {
@@ -742,15 +793,17 @@ static
 BOOLEAN
 NtfsCacheCopyOut(_In_ PDEVICE_OBJECT Owner,
                  _In_ ULONGLONG Block, _In_ ULONG BlockOffset,
-                 _In_ ULONG Length, _Out_writes_bytes_(Length) PUCHAR Buffer)
+                 _In_ ULONG Length, _Out_writes_bytes_(Length) PUCHAR Buffer,
+                 _Out_ ULONGLONG* Version)
 {
     NTFS_CACHE_SLOT* Slot;
     BOOLEAN Hit = FALSE;
 
-    if (!NtfsCacheReady)
-        return FALSE;
+    ASSERT(NtfsCacheReady);
+    ASSERT(Version != NULL);
 
     ExAcquireFastMutex(&NtfsCacheMutex);
+    *Version = NtfsCacheWriteVersion[Block & NTFS_CACHE_SET_MASK];
     Slot = NtfsCacheProbe(Owner, Block);
     if (Slot && Slot->Data)
     {
@@ -763,18 +816,16 @@ NtfsCacheCopyOut(_In_ PDEVICE_OBJECT Owner,
 
 static
 VOID
-NtfsCacheInstall(_In_ PDEVICE_OBJECT Owner,
-                 _In_ ULONGLONG Block,
-                 _In_reads_bytes_(NTFS_CACHE_BLOCK_SIZE) PUCHAR Data,
-                 _In_opt_ const ULONGLONG *ExpectedVersion = NULL)
+NtfsCacheInstallLocked(_In_ PDEVICE_OBJECT Owner,
+                       _In_ ULONGLONG Block,
+                       _In_reads_bytes_(NTFS_CACHE_BLOCK_SIZE) PUCHAR Data,
+                       _In_opt_ const ULONGLONG* ExpectedVersion)
 {
     NTFS_CACHE_SLOT* Slot;
-
-    if (!NtfsCacheReady)
-        return;
+    ASSERT(NtfsCacheMutex.Owner == KeGetCurrentThread());
+    ASSERT(Data != NULL);
 
     /* Never lose an update by dropping the block that is being replaced. */
-    ExAcquireFastMutex(&NtfsCacheMutex);
     Slot = NtfsCacheVictim(Owner, Block);
     if (Slot->Dirty && (Slot->Tag != Block || Slot->Owner != Owner))
     {
@@ -785,29 +836,23 @@ NtfsCacheInstall(_In_ PDEVICE_OBJECT Owner,
         ExReleaseFastMutex(&NtfsCacheMutex);
         NTSTATUS Status = NtfsCacheWriteBackOne(VictimOwner, Victim);
         ObDereferenceObject(VictimOwner);
+        ExAcquireFastMutex(&NtfsCacheMutex);
         if (!NT_SUCCESS(Status))
             return;
-        ExAcquireFastMutex(&NtfsCacheMutex);
         Slot = NtfsCacheVictim(Owner, Block);
     }
     // A concurrent writer may have dirtied the newly selected victim.
     // Cache fills must also preserve newer dirty data for this same block.
-    if (Slot->Dirty || (ExpectedVersion && (*ExpectedVersion != NtfsCacheWriteVersion[Block & NTFS_CACHE_SET_MASK] ||
-                                            NtfsCacheProbe(Owner, Block) != NULL)))
-    {
-        ExReleaseFastMutex(&NtfsCacheMutex);
+    if (Slot->Dirty || (ExpectedVersion && *ExpectedVersion != NtfsCacheWriteVersion[Block & NTFS_CACHE_SET_MASK]) ||
+        NtfsCacheProbe(Owner, Block))
         return;
-    }
     if (!Slot->Data)
     {
         Slot->Data = (PUCHAR)ExAllocatePoolUninitialized(NonPagedPoolNx,
                                                          NTFS_CACHE_BLOCK_SIZE,
                                                          'CftN');
         if (!Slot->Data)
-        {
-            ExReleaseFastMutex(&NtfsCacheMutex);
             return;
-        }
     }
     RtlCopyMemory(Slot->Data, Data, NTFS_CACHE_BLOCK_SIZE);
     Slot->Tag = Block;
@@ -817,6 +862,20 @@ NtfsCacheInstall(_In_ PDEVICE_OBJECT Owner,
     Slot->Owner = Owner;
     Slot->Generation++;
     Slot->Dirty = FALSE;
+}
+
+static
+VOID
+NtfsCacheInstall(_In_ PDEVICE_OBJECT Owner,
+                 _In_ ULONGLONG Block,
+                 _In_reads_bytes_(NTFS_CACHE_BLOCK_SIZE) PUCHAR Data,
+                 _In_ const ULONGLONG* ExpectedVersion)
+{
+    if (!NtfsCacheReady)
+        return;
+
+    ExAcquireFastMutex(&NtfsCacheMutex);
+    NtfsCacheInstallLocked(Owner, Block, Data, ExpectedVersion);
     ExReleaseFastMutex(&NtfsCacheMutex);
 }
 
@@ -833,7 +892,7 @@ NtfsCacheDiscardOwner(_In_ PDEVICE_OBJECT DeviceObject)
      */
     ExAcquireFastMutex(&NtfsCacheMutex);
     for (Index = 0; Index < NTFS_CACHE_SETS; ++Index)
-        ++NtfsCacheWriteVersion[Index];
+        NtfsCacheNoteWrite(DeviceObject, Index, TRUE);
     for (Index = 0; Index < NTFS_CACHE_SLOTS; Index++)
     {
         if (NtfsCacheSlots[Index].Owner == DeviceObject &&
@@ -1256,8 +1315,9 @@ NtfsReadVolumeContext(_In_opt_ void* Context,
             ULONGLONG Block = Current >> NTFS_CACHE_BLOCK_SHIFT;
             ULONG BlockOffset = (ULONG)(Current & (NTFS_CACHE_BLOCK_SIZE - 1));
             ULONG Chunk = min(Remaining, NTFS_CACHE_BLOCK_SIZE - BlockOffset);
+            ULONGLONG Version;
 
-            if (!NtfsCacheCopyOut(DeviceObject, Block, BlockOffset, Chunk, Out))
+            if (!NtfsCacheCopyOut(DeviceObject, Block, BlockOffset, Chunk, Out, &Version))
             {
                 PUCHAR BlockData = (PUCHAR)ExAllocatePoolUninitialized(
                     NonPagedPoolNx, NTFS_CACHE_BLOCK_SIZE, 'CftN');
@@ -1276,7 +1336,7 @@ NtfsReadVolumeContext(_In_opt_ void* Context,
                 }
 
                 RtlCopyMemory(Out, BlockData + BlockOffset, Chunk);
-                NtfsCacheInstall(DeviceObject, Block, BlockData);
+                NtfsCacheInstall(DeviceObject, Block, BlockData, &Version);
                 ExFreePoolWithTag(BlockData, 'CftN');
             }
 
@@ -1398,92 +1458,60 @@ NtfsWriteVolumeContext(_In_opt_ void* Context,
 
         if (BlockOffset + Length <= NTFS_CACHE_BLOCK_SIZE)
         {
+            const ULONG MaxFillAttempts = 4;
             NTFS_CACHE_SLOT* Slot;
-            BOOLEAN Absorbed = FALSE;
 
             ExAcquireFastMutex(&NtfsCacheMutex);
             Slot = NtfsCacheProbe(DeviceObject, Block);
-            if (Slot && Slot->Data)
+            if (!Slot && Length == NTFS_CACHE_BLOCK_SIZE)
             {
+                /* A full overwrite needs no disk snapshot. */
+                NtfsCacheInstallLocked(DeviceObject, Block, Buffer, NULL);
+                Slot = NtfsCacheProbe(DeviceObject, Block);
+            }
+            for (ULONG Attempt = 1; !Slot && Length < NTFS_CACHE_BLOCK_SIZE; ++Attempt)
+            {
+                NTFS_PENDING_FILL Fill;
+                NtfsCacheBeginFillLocked(&Fill, DeviceObject, Block);
+                ExReleaseFastMutex(&NtfsCacheMutex);
+
+                PUCHAR Staged = (PUCHAR)ExAllocatePoolUninitialized(
+                    NonPagedPoolNx, NTFS_CACHE_BLOCK_SIZE, 'CftN');
+                NTSTATUS Status = Staged ? ReadDisk(DeviceObject, Block << NTFS_CACHE_BLOCK_SHIFT,
+                                                    NTFS_CACHE_BLOCK_SIZE, Staged)
+                                         : STATUS_INSUFFICIENT_RESOURCES;
+
+                ExAcquireFastMutex(&NtfsCacheMutex);
+                if (NT_SUCCESS(Status))
+                    NtfsCacheInstallLocked(DeviceObject, Block, Staged, &Fill.Version);
+                if (Staged)
+                    ExFreePoolWithTag(Staged, 'CftN');
+
+                BOOLEAN Current = NtfsCacheEndFillLocked(&Fill);
+                Slot = NtfsCacheProbe(DeviceObject, Block);
+                if (Slot || Current || Attempt == MaxFillAttempts)
+                    break;
+            }
+
+            if (Slot)
+            {
+                ASSERT(Slot->Data != NULL);
                 RtlCopyMemory(Slot->Data + BlockOffset, Buffer, Length);
                 Slot->Generation++;
-                ++NtfsCacheWriteVersion[Block & NTFS_CACHE_SET_MASK];
+                NtfsCacheNoteWrite(DeviceObject, Block);
                 if (!Slot->Dirty)
                 {
                     Slot->Dirty = TRUE;
                     NtfsCacheDirtyCount++;
                 }
-                Absorbed = TRUE;
-            }
-            ExReleaseFastMutex(&NtfsCacheMutex);
-
-            /*
-             * First touch of a metadata block: bring it in once so this
-             * update and every later one to the same block stay in memory.
-             * A fresh MFT record block otherwise costs a synchronous disk
-             * write per record, and installs nothing, so its neighbours all
-             * miss too. Only sub-block writes qualify -- those are the
-             * record-sized metadata updates; whole-block writes are bulk
-             * data and keep their existing path.
-             */
-            if (!Absorbed)
-            {
-                PUCHAR Staged = (PUCHAR)ExAllocatePoolUninitialized(
-                    NonPagedPoolNx, NTFS_CACHE_BLOCK_SIZE, 'CftN');
-
-                if (Staged)
-                {
-                    NTSTATUS FillStatus;
-
-                    if (Length == NTFS_CACHE_BLOCK_SIZE)
-                    {
-                        /* Fully covered: nothing on disk worth fetching. */
-                        FillStatus = STATUS_SUCCESS;
-                    }
-                    else
-                    {
-                        FillStatus = ReadDisk(
-                            DeviceObject,
-                            Block << NTFS_CACHE_BLOCK_SHIFT,
-                            NTFS_CACHE_BLOCK_SIZE,
-                            Staged);
-                    }
-
-                    if (NT_SUCCESS(FillStatus))
-                    {
-                        RtlCopyMemory(Staged + BlockOffset, Buffer, Length);
-                        NtfsCacheInstall(DeviceObject, Block, Staged);
-
-                        /* Mark it held-back; if the slot was lost meanwhile,
-                         * fall through and write through instead. */
-                        ExAcquireFastMutex(&NtfsCacheMutex);
-                        Slot = NtfsCacheProbe(DeviceObject, Block);
-                        if (Slot && Slot->Data)
-                        {
-                            // Install may preserve a concurrently modified block.
-                            RtlCopyMemory(Slot->Data + BlockOffset, Buffer, Length);
-                            Slot->Generation++;
-                            ++NtfsCacheWriteVersion[Block & NTFS_CACHE_SET_MASK];
-                            if (!Slot->Dirty)
-                            {
-                                Slot->Dirty = TRUE;
-                                NtfsCacheDirtyCount++;
-                            }
-                            Absorbed = TRUE;
-                        }
-                        ExReleaseFastMutex(&NtfsCacheMutex);
-                    }
-                    ExFreePoolWithTag(Staged, 'CftN');
-                }
-            }
-
-            if (Absorbed)
-            {
-                if (NtfsCacheDirtyCount > NTFS_CACHE_DIRTY_LIMIT)
+                BOOLEAN Flush = NtfsCacheDirtyCount > NTFS_CACHE_DIRTY_LIMIT;
+                ExReleaseFastMutex(&NtfsCacheMutex);
+                if (Flush)
                     NtfsCacheFlushSome(NTFS_CACHE_DIRTY_SLICE);
                 NtfsCacheScheduleLazyWrite();
                 return STATUS_SUCCESS;
             }
+            ExReleaseFastMutex(&NtfsCacheMutex);
         }
     }
 
@@ -1519,9 +1547,13 @@ NtfsWriteDiskRangeKm(_In_opt_ void *Context, _In_ ULONG SectorBytes,
     if (!NT_SUCCESS(Status))
         return Status;
 
+    NTFS_CACHE_WRITER Writer;
+    BOOLEAN Serialize = ReadAcquire(&NtfsCacheReady) != 0;
     ULONG Skip = (ULONG)(Offset % SectorBytes);
     if (!Skip && Length % SectorBytes == 0)
     {
+        if (Serialize)
+            NtfsCacheBeginWriteback(Device, &Writer);
         Status = WriteDisk(Device, Offset, Length, Buffer);
     }
     else
@@ -1536,15 +1568,38 @@ NtfsWriteDiskRangeKm(_In_opt_ void *Context, _In_ ULONG SectorBytes,
         PUCHAR Staged = new(NonPagedPool, TAG_NTFS) UCHAR[Capacity];
         if (!Staged)
             return STATUS_INSUFFICIENT_RESOURCES;
+        ULONGLONG Block = DiskOffset >> NTFS_CACHE_BLOCK_SHIFT;
+        BOOLEAN Guard = Serialize && Block == ((DiskOffset + Rounded - 1) >> NTFS_CACHE_BLOCK_SHIFT);
+        if (Serialize)
+            NtfsCacheBeginWriteback(Device, &Writer);
+
         ULONG Copied = 0;
         while (NT_SUCCESS(Status) && Rounded)
         {
             ULONG Piece = (ULONG)min(Rounded, (ULONGLONG)Capacity);
             ULONG Bytes = min(Length - Copied, Piece - Skip);
+            NTFS_PENDING_FILL Fill;
+            if (Guard)
+            {
+                ASSERT(!Copied);
+                ASSERT(Piece == Rounded);
+                ExAcquireFastMutex(&NtfsCacheMutex);
+                NtfsCacheBeginFillLocked(&Fill, Device, Block);
+                ExReleaseFastMutex(&NtfsCacheMutex);
+            }
             if (Skip)
                 Status = ReadDisk(Device, DiskOffset, SectorBytes, Staged);
             if (NT_SUCCESS(Status) && Piece == Rounded && Pad && (!Skip || Piece != SectorBytes))
                 Status = ReadDisk(Device, DiskOffset + Piece - SectorBytes, SectorBytes, Staged + Piece - SectorBytes);
+            if (Guard)
+            {
+                Guard = FALSE;
+                ExAcquireFastMutex(&NtfsCacheMutex);
+                BOOLEAN Current = NtfsCacheEndFillLocked(&Fill);
+                ExReleaseFastMutex(&NtfsCacheMutex);
+                if (!Current && NT_SUCCESS(Status))
+                    continue;
+            }
             if (NT_SUCCESS(Status))
             {
                 RtlCopyMemory(Staged + Skip, Buffer + Copied, Bytes);
@@ -1563,6 +1618,8 @@ NtfsWriteDiskRangeKm(_In_opt_ void *Context, _In_ ULONG SectorBytes,
         NtfsCacheUpdateRange(Device, Offset, Length, Buffer);
     else
         NtfsCacheDropCleanRange(Device, Offset, Length);
+    if (Serialize)
+        NtfsCacheEndWriteback(&Writer);
     return Status;
 }
 
