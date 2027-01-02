@@ -182,7 +182,7 @@ TryLoops(HANDLE Process)
     Wait[0] = Ready;
     Wait[1] = Process;
     ok(WaitForMultipleObjects(2, Wait, FALSE, INFINITE) == WAIT_OBJECT_0, "The other process ended\n");
-    ok(Shared->MenuKey == 'x' && !Shared->MenuSent, "Key %Ix, sent %d\n", Shared->MenuKey, Shared->MenuSent);
+    ok(Shared->MenuKey == 'x' && !Shared->MenuSent, "Key %Ix, sent %d\n", (size_t)Shared->MenuKey, Shared->MenuSent);
     DestroyMenu(Menu);
 }
 

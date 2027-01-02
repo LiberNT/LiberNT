@@ -240,7 +240,8 @@ static void CheckCharLine(int Line, UINT Expected, WPARAM WParam, LPARAM LParam)
         return;
     ok_(__FILE__, Line)(Message.message == Expected, "message %#x, expected %#x\n", Message.message, Expected);
     ok_(__FILE__, Line)(Message.wParam == WParam, "wparam %#Ix, expected %#Ix\n", Message.wParam, WParam);
-    ok_(__FILE__, Line)(Message.lParam == LParam, "lparam %#Ix, expected %#Ix\n", Message.lParam, LParam);
+    ok_(__FILE__, Line)(Message.lParam == LParam, "lparam %#Ix, expected %#Ix\n", (size_t)Message.lParam,
+                        (size_t)LParam);
 }
 
 static void Test_TranslateMessage(HWND Window)

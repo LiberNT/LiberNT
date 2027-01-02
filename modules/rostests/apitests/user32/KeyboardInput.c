@@ -53,7 +53,8 @@ static void CheckKeyLine(int Line, UINT Expected, HWND Window, WPARAM WParam, LP
     ok_(__FILE__, Line)(Message.message == Expected, "message %#x, expected %#x\n", Message.message, Expected);
     ok_(__FILE__, Line)(Message.hwnd == Window, "window %p, expected %p\n", Message.hwnd, Window);
     ok_(__FILE__, Line)(Message.wParam == WParam, "wparam %#Ix, expected %#Ix\n", Message.wParam, WParam);
-    ok_(__FILE__, Line)(Message.lParam == LParam, "lparam %#Ix, expected %#Ix\n", Message.lParam, LParam);
+    ok_(__FILE__, Line)(Message.lParam == LParam, "lparam %#Ix, expected %#Ix\n", (size_t)Message.lParam,
+                        (size_t)LParam);
     if (Out)
         *Out = Message;
 }
@@ -115,11 +116,11 @@ static void Test_Keys(HWND Window)
     CheckAsync('A', 0x8000);
     CheckState('A', 0);
     CheckKeyLine(__LINE__, WM_KEYDOWN, Window, 'A', 0x1e0001, &Message);
-    ok(GetMessageExtraInfo() == 0x1234, "extra info %#Ix\n", (ULONG_PTR)GetMessageExtraInfo());
+    ok(GetMessageExtraInfo() == 0x1234, "extra info %#Ix\n", (size_t)GetMessageExtraInfo());
     CheckState('A', 0xff81);
     SendKey('A', 0x1e, 0);
     CheckKey(WM_KEYDOWN, Window, 'A', 0x401e0001);
-    ok(GetMessageExtraInfo() == 0, "extra info %#Ix\n", (ULONG_PTR)GetMessageExtraInfo());
+    ok(GetMessageExtraInfo() == 0, "extra info %#Ix\n", (size_t)GetMessageExtraInfo());
     SendKey('A', 0x1e, KEYEVENTF_KEYUP);
     CheckKey(WM_KEYUP, Window, 'A', 0xc01e0001);
     CheckAsync('A', 0x0001);
@@ -234,7 +235,7 @@ static void Test_Keys(HWND Window)
     ok(TranslateMessage(&Message), "TranslateMessage failed\n");
     ok(PeekMessageW(&Message, NULL, WM_CHAR, WM_CHAR, PM_REMOVE), "no WM_CHAR\n");
     ok(Message.wParam == 0x263a, "WM_CHAR wparam %#Ix\n", Message.wParam);
-    ok(Message.lParam == 0x1, "WM_CHAR lparam %#Ix\n", Message.lParam);
+    ok(Message.lParam == 0x1, "WM_CHAR lparam %#Ix\n", (size_t)Message.lParam);
     SendKey(0, 0x263a, KEYEVENTF_UNICODE | KEYEVENTF_KEYUP);
     CheckKey(WM_KEYUP, Window, VK_PACKET, 0xc0000001);
 

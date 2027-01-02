@@ -519,12 +519,13 @@ START_TEST(LowerIntegrity)
         ok(Shared->Results[Index].Success == Cases[Index].Result && Shared->Results[Index].LastError == Cases[Index].Error,
            "%s: %d, error %lu\n", Cases[Index].Name, Shared->Results[Index].Success, Shared->Results[Index].LastError);
     }
-    ok(GetWindowLongPtrW(Shared->Window, GWLP_USERDATA) == 11, "User data %Id\n", GetWindowLongPtrW(Shared->Window, GWLP_USERDATA));
+    ok(GetWindowLongPtrW(Shared->Window, GWLP_USERDATA) == 11, "User data %Id\n",
+       (INT_PTR)GetWindowLongPtrW(Shared->Window, GWLP_USERDATA));
     ok(GetWindowLongPtrW(Shared->Window, GWLP_ID) != 77, "The menu changed\n");
     ok(GetWindowLongPtrW(Shared->Window, GWLP_HINSTANCE) == (LONG_PTR)Class.hInstance, "The instance changed\n");
     ok(GetWindowLongPtrW(Shared->Window, GWLP_WNDPROC) == (LONG_PTR)LowWindowProc, "The procedure changed\n");
-    ok(GetWindowLongPtrW(Shared->Window, 0) == 12, "Window data %Id\n", GetWindowLongPtrW(Shared->Window, 0));
-    ok(GetClassLongPtrW(Shared->Window, 0) == 13, "Class data %Id\n", GetClassLongPtrW(Shared->Window, 0));
+    ok(GetWindowLongPtrW(Shared->Window, 0) == 12, "Window data %Id\n", (INT_PTR)GetWindowLongPtrW(Shared->Window, 0));
+    ok(GetClassLongPtrW(Shared->Window, 0) == 13, "Class data %Id\n", (INT_PTR)GetClassLongPtrW(Shared->Window, 0));
     ok(GetWindowLongW(Shared->Window, GWL_STYLE) == Style, "Style %lx, was %lx\n", GetWindowLongW(Shared->Window, GWL_STYLE), Style);
     ok(GetWindowLongW(Shared->Window, GWL_EXSTYLE) == ExStyle, "Extended style %lx, was %lx\n",
        GetWindowLongW(Shared->Window, GWL_EXSTYLE), ExStyle);

@@ -324,7 +324,7 @@ static void Test_CbtActivateFocus(void)
     s_BlockCode = -1000;
     Event = FindEvent(WH_CBT, HCBT_MINMAX, 0);
     ok(Event != NULL && Event->WParam == (WPARAM)First && Event->LParam == SW_MINIMIZE, "HCBT_MINMAX %p/%Id\n",
-       Event ? (PVOID)Event->WParam : NULL, Event ? Event->LParam : 0);
+       Event ? (PVOID)Event->WParam : NULL, (INT_PTR)(Event ? Event->LParam : 0));
     ok(!IsIconic(First), "a minimize refused by the hook took place\n");
 
     s_Count = 0;
@@ -391,7 +391,8 @@ static void Test_GetMessage(HWND Window)
     ok(s_Count == 1, "the hook ran %ld times for PeekMessage(PM_NOREMOVE)\n", s_Count);
     ok(s_Events[0].Code == HC_ACTION && s_Events[0].WParam == PM_NOREMOVE, "code %d wParam %Iu\n", s_Events[0].Code, s_Events[0].WParam);
     ok(s_Events[0].Message == MSG_POSTED && s_Events[0].Window == Window && s_Events[0].MsgWParam == 5 && s_Events[0].MsgLParam == 6,
-       "the hook got message %#x %p %Iu %Id\n", s_Events[0].Message, s_Events[0].Window, s_Events[0].MsgWParam, s_Events[0].MsgLParam);
+       "the hook got message %#x %p %Iu %Id\n", s_Events[0].Message, s_Events[0].Window, s_Events[0].MsgWParam,
+       (INT_PTR)s_Events[0].MsgLParam);
     ok(PeekMessageW(&Msg, NULL, 0, 0, PM_REMOVE), "PeekMessage found nothing\n");
     ok(s_Count == 2 && s_Events[1].WParam == PM_REMOVE, "count %ld, wParam %Iu\n", s_Count, s_Events[1].WParam);
 
@@ -482,7 +483,7 @@ static void Test_CallWndProc(HWND Window)
 
     s_Count = 0;
     Result = SendMessageW(Window, MSG_SENT, 1, 2);
-    ok(Result == 1234, "SendMessage returned %Id\n", Result);
+    ok(Result == 1234, "SendMessage returned %Id\n", (INT_PTR)Result);
     ok(s_Count == 3, "%ld events for SendMessage\n", s_Count);
     if (s_Count == 3)
     {
@@ -491,11 +492,11 @@ static void Test_CallWndProc(HWND Window)
         ok(s_Events[0].Code == HC_ACTION && s_Events[0].WParam == 0, "WH_CALLWNDPROC code %d wParam %Iu\n", s_Events[0].Code,
            s_Events[0].WParam);
         ok(s_Events[0].Window == Window && s_Events[0].MsgWParam == 1 && s_Events[0].MsgLParam == 2, "CWPSTRUCT %p %Iu %Id\n",
-           s_Events[0].Window, s_Events[0].MsgWParam, s_Events[0].MsgLParam);
+           s_Events[0].Window, s_Events[0].MsgWParam, (INT_PTR)s_Events[0].MsgLParam);
         ok(s_Events[2].Code == HC_ACTION && s_Events[2].WParam == 0, "WH_CALLWNDPROCRET code %d wParam %Iu\n", s_Events[2].Code,
            s_Events[2].WParam);
         ok(s_Events[2].Result == 1234 && s_Events[2].MsgWParam == 1 && s_Events[2].MsgLParam == 2, "CWPRETSTRUCT %Id %Iu %Id\n",
-           s_Events[2].Result, s_Events[2].MsgWParam, s_Events[2].MsgLParam);
+           (INT_PTR)s_Events[2].Result, s_Events[2].MsgWParam, (INT_PTR)s_Events[2].MsgLParam);
     }
 
     s_Count = 0;
@@ -565,7 +566,7 @@ static void Test_Keyboard(HWND Window)
     ok(PeekMessageW(&Msg, NULL, WM_KEYFIRST, WM_KEYLAST, PM_NOREMOVE), "no key message\n");
     ok(s_Count == 1 && s_Events[0].Code == HC_NOREMOVE && s_Events[0].WParam == VK_F8 && s_Events[0].LParam == Msg.lParam,
        "PM_NOREMOVE: %ld calls, code %d, wParam %Iu, lParam %#Ix (message %#Ix)\n", s_Count, s_Count ? s_Events[0].Code : 0,
-       s_Count ? s_Events[0].WParam : 0, s_Count ? s_Events[0].LParam : 0, Msg.lParam);
+       s_Count ? s_Events[0].WParam : 0, (size_t)(s_Count ? s_Events[0].LParam : 0), (size_t)Msg.lParam);
     ok(PeekMessageW(&Msg, NULL, WM_KEYFIRST, WM_KEYLAST, PM_REMOVE), "no key message\n");
     ok(Msg.message == WM_KEYDOWN && Msg.wParam == VK_F8, "message %#x wParam %Iu\n", Msg.message, Msg.wParam);
     ok(s_Count == 2 && s_Events[1].Code == HC_ACTION && s_Events[1].WParam == VK_F8, "PM_REMOVE: %ld calls, code %d\n",
@@ -638,7 +639,7 @@ static void Test_Mouse(HWND Window)
         ok(Event->Point.x == 60 && Event->Point.y == 70, "pt %ld,%ld\n", Event->Point.x, Event->Point.y);
         ok(Event->Window == Window, "hwnd %p, expected %p\n", Event->Window, Window);
         ok(Event->HitTest == HTCLIENT, "wHitTestCode %u\n", Event->HitTest);
-        ok(Event->ExtraInfo == EXTRA_INFO, "dwExtraInfo %#Ix\n", Event->ExtraInfo);
+        ok(Event->ExtraInfo == EXTRA_INFO, "dwExtraInfo %#Ix\n", (size_t)Event->ExtraInfo);
     }
 
     s_Count = 0;

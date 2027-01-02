@@ -387,7 +387,7 @@ static void Test_DeviceNotify(void)
             if ((LPARAM)Devices[j].hDevice == Seen->LParam)
                 break;
         }
-        ok(j < Total && Devices[j].dwType == RIM_TYPEKEYBOARD, "notification %u device %Ix\n", i, Seen->LParam);
+        ok(j < Total && Devices[j].dwType == RIM_TYPEKEYBOARD, "notification %u device %Ix\n", i, (size_t)Seen->LParam);
     }
 
     ok(Register(USAGE_KEYBOARD, RIDEV_REMOVE, NULL), "remove failed %lu\n", GetLastError());

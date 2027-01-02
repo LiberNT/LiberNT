@@ -115,7 +115,7 @@ static void CheckSend(HWND Window, UINT Calls, UINT Returns, const char *Step)
 
     Reset();
     Result = SendMessageW(Window, TEST_MESSAGE, 40, 2);
-    ok(Result == 42, "%s: result %Id\n", Step, Result);
+    ok(Result == 42, "%s: result %Id\n", Step, (INT_PTR)Result);
     ok(ProcCalls == 1, "%s: %u calls\n", Step, ProcCalls);
     ok(HookCalls == Calls, "%s: %u hook calls, expected %u\n", Step, HookCalls, Calls);
     ok(HookReturns == Returns, "%s: %u return hook calls, expected %u\n", Step, HookReturns, Returns);
@@ -153,26 +153,26 @@ static void TestSend(HWND Window, HWND AnsiWindow)
     SetLastError(TEST_ERROR);
     Result = SendMessageW(Window, 0x20000, 1, 2);
     Error = GetLastError();
-    ok(Result == 0, "result %Id\n", Result);
+    ok(Result == 0, "result %Id\n", (INT_PTR)Result);
     ok(Error == ERROR_INVALID_PARAMETER, "error %lu\n", Error);
 
     Reset();
     Result = SendMessageW(Window, WM_GETMINMAXINFO, 0, 0);
-    ok(Result == 5 && ProcCalls == 1, "WM_GETMINMAXINFO: result %Id, %u calls\n", Result, ProcCalls);
+    ok(Result == 5 && ProcCalls == 1, "WM_GETMINMAXINFO: result %Id, %u calls\n", (INT_PTR)Result, ProcCalls);
 
     Reset();
     Result = SendMessageA(Window, WM_SETTEXT, 0, (LPARAM)"from ansi");
-    ok(Result == 77, "result %Id\n", Result);
+    ok(Result == 77, "result %Id\n", (INT_PTR)Result);
     ok(!lstrcmpW(TextW, L"from ansi"), "text %s\n", wine_dbgstr_w(TextW));
     Result = SendMessageW(AnsiWindow, WM_SETTEXT, 0, (LPARAM)L"from unicode");
-    ok(Result == 78, "result %Id\n", Result);
+    ok(Result == 78, "result %Id\n", (INT_PTR)Result);
     ok(!lstrcmpA(TextA, "from unicode"), "text %s\n", TextA);
 
     Reset();
     SetLastError(TEST_ERROR);
     Result = SendMessageW((HWND)(ULONG_PTR)0xDEAD1234, TEST_MESSAGE, 1, 2);
     Error = GetLastError();
-    ok(Result == 0, "result %Id\n", Result);
+    ok(Result == 0, "result %Id\n", (INT_PTR)Result);
     ok(Error == ERROR_INVALID_WINDOW_HANDLE, "error %lu\n", Error);
     ok(ProcCalls == 0, "%u calls\n", ProcCalls);
 }
@@ -194,7 +194,7 @@ static void CheckHandle(HWND Window, HWND Handle, BOOL Accepted, BOOL HasThread,
     SetLastError(TEST_ERROR);
     Result = SendMessageW(Handle, TEST_MESSAGE, 1, 2);
     Error = GetLastError();
-    ok(Result == (Accepted ? 3 : 0), "%s: SendMessage gave %Id\n", Name, Result);
+    ok(Result == (Accepted ? 3 : 0), "%s: SendMessage gave %Id\n", Name, (INT_PTR)Result);
     ok(Error == Wanted, "%s: SendMessage error %lu\n", Name, Error);
     ok(ProcWindow == Expected, "%s: SendMessage called %p, expected %p\n", Name, ProcWindow, Expected);
 
@@ -205,7 +205,7 @@ static void CheckHandle(HWND Window, HWND Handle, BOOL Accepted, BOOL HasThread,
     SetLastError(TEST_ERROR);
     Result = DispatchMessageW(&Msg);
     Error = GetLastError();
-    ok(Result == (Accepted ? 5 : 0), "%s: DispatchMessage gave %Id\n", Name, Result);
+    ok(Result == (Accepted ? 5 : 0), "%s: DispatchMessage gave %Id\n", Name, (INT_PTR)Result);
     ok(Error == Wanted, "%s: DispatchMessage error %lu\n", Name, Error);
     ok(ProcWindow == Expected, "%s: DispatchMessage called %p, expected %p\n", Name, ProcWindow, Expected);
 
@@ -261,14 +261,14 @@ static void TestSubclass(HWND Window)
     ok(!IsWindowUnicode(Window), "the window is still Unicode\n");
     Reset();
     Result = SendMessageW(Window, WM_SETTEXT, 0, (LPARAM)L"both ways");
-    ok(Result == 77, "result %Id\n", Result);
+    ok(Result == 77, "result %Id\n", (INT_PTR)Result);
     ok(!lstrcmpA(TextA, "both ways"), "subclass text %s\n", TextA);
     ok(!lstrcmpW(TextW, L"both ways"), "procedure text %s\n", wine_dbgstr_w(TextW));
     SetWindowLongPtrA(Window, GWLP_WNDPROC, (LONG_PTR)PreviousProc);
     ok(IsWindowUnicode(Window), "the window is not Unicode again\n");
     Reset();
     Result = SendMessageW(Window, WM_SETTEXT, 0, (LPARAM)L"restored");
-    ok(Result == 77, "result %Id\n", Result);
+    ok(Result == 77, "result %Id\n", (INT_PTR)Result);
     ok(TextA[0] == 0, "subclass text %s\n", TextA);
     ok(!lstrcmpW(TextW, L"restored"), "procedure text %s\n", wine_dbgstr_w(TextW));
 }
@@ -281,28 +281,28 @@ static void TestControl(HWND Parent)
 
     ok(List != NULL, "CreateWindow failed: %lu\n", GetLastError());
     Result = SendMessageA(List, LB_ADDSTRING, 0, (LPARAM)"first");
-    ok(Result == 0, "result %Id\n", Result);
+    ok(Result == 0, "result %Id\n", (INT_PTR)Result);
     Result = SendMessageW(List, LB_ADDSTRING, 0, (LPARAM)L"second");
-    ok(Result == 1, "result %Id\n", Result);
+    ok(Result == 1, "result %Id\n", (INT_PTR)Result);
     Result = SendMessageW(List, LB_GETCOUNT, 0, 0);
-    ok(Result == 2, "result %Id\n", Result);
+    ok(Result == 2, "result %Id\n", (INT_PTR)Result);
     Text[0] = 0;
     Result = SendMessageW(List, LB_GETTEXT, 0, (LPARAM)Text);
-    ok(Result == 5, "result %Id\n", Result);
+    ok(Result == 5, "result %Id\n", (INT_PTR)Result);
     ok(!lstrcmpW(Text, L"first"), "text %s\n", wine_dbgstr_w(Text));
 
     PreviousProc = (WNDPROC)SetWindowLongPtrW(List, GWLP_WNDPROC, (LONG_PTR)SubclassW);
     Result = SendMessageA(List, LB_ADDSTRING, 0, (LPARAM)"third");
-    ok(Result == 2, "result %Id\n", Result);
+    ok(Result == 2, "result %Id\n", (INT_PTR)Result);
     Text[0] = 0;
     Result = SendMessageW(List, LB_GETTEXT, 2, (LPARAM)Text);
-    ok(Result == 5, "result %Id\n", Result);
+    ok(Result == 5, "result %Id\n", (INT_PTR)Result);
     ok(!lstrcmpW(Text, L"third"), "text %s\n", wine_dbgstr_w(Text));
     DestroyWindow(List);
 
     SetLastError(TEST_ERROR);
     Result = SendMessageW(List, LB_GETCOUNT, 0, 0);
-    ok(Result == 0, "result %Id\n", Result);
+    ok(Result == 0, "result %Id\n", (INT_PTR)Result);
     ok(GetLastError() == ERROR_INVALID_WINDOW_HANDLE, "error %lu\n", GetLastError());
 }
 
@@ -320,7 +320,7 @@ static void TestDefault(HWND Window)
                             GetModuleHandleW(NULL), (PVOID)sizeof(TITLEBARINFOEX));
     ok(Created != NULL, "CreateWindow failed: %lu\n", GetLastError());
     ok(CreateChecked, "no WM_CREATE\n");
-    ok(CreateResult == 0, "WM_CREATE: result %Id\n", CreateResult);
+    ok(CreateResult == 0, "WM_CREATE: result %Id\n", (INT_PTR)CreateResult);
     ok(CreateError == TEST_ERROR, "WM_CREATE: error %lu\n", CreateError);
     ok(!CreateChanged, "WM_CREATE: the default procedure changed the structure\n");
     DestroyWindow(Created);
@@ -333,7 +333,7 @@ static void TestDefault(HWND Window)
         SetLastError(TEST_ERROR);
         Result = DefWindowProcW(Window, Ends[i], 0, (LPARAM)&Info);
         Error = GetLastError();
-        ok(Result == 0, "message %x: result %Id\n", Ends[i], Result);
+        ok(Result == 0, "message %x: result %Id\n", Ends[i], (INT_PTR)Result);
         ok(Error == TEST_ERROR, "message %x: error %lu\n", Ends[i], Error);
         ok(!memcmp(&Info, &Before, sizeof(Info)), "message %x: the structure changed\n", Ends[i]);
     }
@@ -341,12 +341,12 @@ static void TestDefault(HWND Window)
     SetLastError(TEST_ERROR);
     Result = DefWindowProcW(Window, WM_USER + 1, 1, 2);
     Error = GetLastError();
-    ok(Result == 0, "result %Id\n", Result);
+    ok(Result == 0, "result %Id\n", (INT_PTR)Result);
     ok(Error == TEST_ERROR, "error %lu\n", Error);
     SetLastError(TEST_ERROR);
     Result = DefWindowProcW((HWND)(ULONG_PTR)0xDEAD1234, WM_USER + 1, 1, 2);
     Error = GetLastError();
-    ok(Result == 0, "result %Id\n", Result);
+    ok(Result == 0, "result %Id\n", (INT_PTR)Result);
     ok(Error == ERROR_INVALID_WINDOW_HANDLE, "error %lu\n", Error);
 }
 

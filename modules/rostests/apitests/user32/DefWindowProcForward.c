@@ -67,7 +67,7 @@ TestWheel(
     ok(ReceivedMessage == Message, "message %04x: the parent got %04x\n", Message, ReceivedMessage);
     ok(ReceivedWindow == Parent, "message %04x: sent to %p, not the parent %p\n", Message, ReceivedWindow, Parent);
     ok(ReceivedWParam == WParam, "message %04x: wParam %Ix\n", Message, ReceivedWParam);
-    ok(ReceivedLParam == LParam, "message %04x: lParam %Ix\n", Message, ReceivedLParam);
+    ok(ReceivedLParam == LParam, "message %04x: lParam %Ix\n", Message, (size_t)ReceivedLParam);
 }
 
 static
@@ -95,7 +95,8 @@ TestHelp(
     ok(ReceivedHelp.cbSize == sizeof(Help), "WM_HELP of %p: cbSize %u\n", Source, ReceivedHelp.cbSize);
     ok(ReceivedHelp.iCtrlId == 0x1234, "WM_HELP of %p: iCtrlId %d\n", Source, ReceivedHelp.iCtrlId);
     ok(ReceivedHelp.hItemHandle == Source, "WM_HELP of %p: hItemHandle %p\n", Source, ReceivedHelp.hItemHandle);
-    ok(ReceivedHelp.dwContextId == 0x5678, "WM_HELP of %p: dwContextId %Iu\n", Source, ReceivedHelp.dwContextId);
+    ok(ReceivedHelp.dwContextId == 0x5678, "WM_HELP of %p: dwContextId %Iu\n", Source,
+       (size_t)ReceivedHelp.dwContextId);
     ok(ReceivedHelp.MousePos.x == 56 && ReceivedHelp.MousePos.y == 78, "WM_HELP of %p: MousePos %ld,%ld\n",
        Source, ReceivedHelp.MousePos.x, ReceivedHelp.MousePos.y);
 }
@@ -136,13 +137,13 @@ START_TEST(DefWindowProcForward)
     TestHelp(Owned, Parent);
 
     Result = DefWindowProcW(Parent, WM_VKEYTOITEM, MAKEWPARAM(VK_DOWN, 0), (LPARAM)Child);
-    ok(Result == -1, "WM_VKEYTOITEM returned %Id\n", Result);
+    ok(Result == -1, "WM_VKEYTOITEM returned %Id\n", (INT_PTR)Result);
     Result = DefWindowProcW(Parent, WM_CHARTOITEM, MAKEWPARAM('a', 0), (LPARAM)Child);
-    ok(Result == -1, "WM_CHARTOITEM returned %Id\n", Result);
+    ok(Result == -1, "WM_CHARTOITEM returned %Id\n", (INT_PTR)Result);
     Result = DefWindowProcA(Parent, WM_VKEYTOITEM, MAKEWPARAM(VK_DOWN, 0), (LPARAM)Child);
-    ok(Result == -1, "WM_VKEYTOITEM (ANSI) returned %Id\n", Result);
+    ok(Result == -1, "WM_VKEYTOITEM (ANSI) returned %Id\n", (INT_PTR)Result);
     Result = DefWindowProcA(Parent, WM_CHARTOITEM, MAKEWPARAM('a', 0), (LPARAM)Child);
-    ok(Result == -1, "WM_CHARTOITEM (ANSI) returned %Id\n", Result);
+    ok(Result == -1, "WM_CHARTOITEM (ANSI) returned %Id\n", (INT_PTR)Result);
 
     DestroyWindow(Owned);
     DestroyWindow(Child);

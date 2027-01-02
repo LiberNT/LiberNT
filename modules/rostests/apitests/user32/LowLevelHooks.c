@@ -219,7 +219,7 @@ static void Test_Keyboard(void)
     ok(s_Calls[0].Keyboard.scanCode == 0, "scanCode 0x%lx\n", s_Calls[0].Keyboard.scanCode);
     ok(s_Calls[0].Keyboard.flags == LLKHF_INJECTED, "flags 0x%lx\n", s_Calls[0].Keyboard.flags);
     ok(s_Calls[0].Keyboard.time == Time, "time %lu, expected %lu\n", s_Calls[0].Keyboard.time, Time);
-    ok(s_Calls[0].Keyboard.dwExtraInfo == EXTRA_INFO, "dwExtraInfo 0x%Ix\n", s_Calls[0].Keyboard.dwExtraInfo);
+    ok(s_Calls[0].Keyboard.dwExtraInfo == EXTRA_INFO, "dwExtraInfo 0x%Ix\n", (size_t)s_Calls[0].Keyboard.dwExtraInfo);
     ok(!(s_Calls[0].AsyncState & 0x8000), "the key was already down in the hook: 0x%x\n", s_Calls[0].AsyncState);
     ok(CountMessages(WM_KEYDOWN, VK_F8) == 1, "the key down did not reach the queue\n");
 
@@ -309,7 +309,7 @@ static void Test_Mouse(HWND Window)
        s_Calls[0].Mouse.pt.y);
     ok(s_Calls[0].Mouse.flags == LLMHF_INJECTED, "flags 0x%lx\n", s_Calls[0].Mouse.flags);
     ok(s_Calls[0].Mouse.mouseData == 0, "mouseData 0x%lx\n", s_Calls[0].Mouse.mouseData);
-    ok(s_Calls[0].Mouse.dwExtraInfo == EXTRA_INFO, "dwExtraInfo 0x%Ix\n", s_Calls[0].Mouse.dwExtraInfo);
+    ok(s_Calls[0].Mouse.dwExtraInfo == EXTRA_INFO, "dwExtraInfo 0x%Ix\n", (size_t)s_Calls[0].Mouse.dwExtraInfo);
     ok(GetCursorPos(&Point) && Point.x == 120 && Point.y == 110, "the pointer is at (%ld,%ld)\n", Point.x, Point.y);
     Flush();
 

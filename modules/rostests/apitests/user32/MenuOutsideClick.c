@@ -208,8 +208,8 @@ TestClick(INT Case, DWORD OwnerThread)
     Client = Point;
     if (!Clicks[Case].Caption)
         ScreenToClient(Clicked, &Client);
-    ok(DownPosition[Index] == MAKELPARAM(Client.x, Client.y), "%s: position %Ix, expected %Ix\n", Name, DownPosition[Index],
-       MAKELPARAM(Client.x, Client.y));
+    ok(DownPosition[Index] == MAKELPARAM(Client.x, Client.y), "%s: position %Ix, expected %Ix\n", Name,
+       (size_t)DownPosition[Index], (size_t)MAKELPARAM(Client.x, Client.y));
     ok(GetGUIThreadInfo(OwnerThread, &Info) && Info.hwndCapture == NULL, "%s: the capture is still %p\n", Name, Info.hwndCapture);
 }
 

@@ -150,9 +150,10 @@ HoldFieldsThread(LPVOID Parameter)
     LRESULT _Result = (Result); \
     DWORD _Error = GetLastError(); \
     if (Denied) \
-        ok(_Result == 0 && _Error == ERROR_ACCESS_DENIED, "%s: %s: %Id, error %lu\n", Name, What, _Result, _Error); \
+        ok(_Result == 0 && _Error == ERROR_ACCESS_DENIED, "%s: %s: %Id, error %lu\n", Name, What, \
+           (INT_PTR)_Result, _Error); \
     else \
-        ok(_Error == 0xdead, "%s: %s: %Id, error %lu\n", Name, What, _Result, _Error); \
+        ok(_Error == 0xdead, "%s: %s: %Id, error %lu\n", Name, What, (INT_PTR)_Result, _Error); \
 } while (0)
 
 static void
@@ -176,7 +177,7 @@ ReadField(HWND Window, const char *Name, BOOL Denied, LPCWSTR WindowText)
     ok_denied(Denied, SendMessageTimeoutW(Window, WM_GETTEXT, ARRAYSIZE(Text), (LPARAM)Text, 0, 60000, &Result), Name,
               "WM_GETTEXT with a timeout");
     ok(!lstrcmpW(Text, Denied ? L"" : L"secret"), "%s: text '%ls' with a timeout\n", Name, Text);
-    ok(Result == (Denied ? 0 : 6), "%s: result %Iu\n", Name, Result);
+    ok(Result == (Denied ? 0 : 6), "%s: result %Iu\n", Name, (size_t)Result);
     memset(Text, 0, sizeof(Text));
     Text[0] = ARRAYSIZE(Text) - 1;
     SetLastError(0xdead);

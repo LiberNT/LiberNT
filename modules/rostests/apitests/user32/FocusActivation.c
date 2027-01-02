@@ -100,7 +100,7 @@ static void CheckLog(const char *What, const LOG_ENTRY *Expected, UINT Count)
         if (Index >= Count)
         {
             ok(0, "%s: extra message %u: %p %s %Ix %Ix\n", What, Index, s_Log[Index].Window,
-               MessageName(s_Log[Index].Message), s_Log[Index].WParam, s_Log[Index].LParam);
+               MessageName(s_Log[Index].Message), s_Log[Index].WParam, (size_t)s_Log[Index].LParam);
             continue;
         }
         ok(s_Log[Index].Window == Expected[Index].Window && s_Log[Index].Message == Expected[Index].Message,
@@ -111,7 +111,7 @@ static void CheckLog(const char *What, const LOG_ENTRY *Expected, UINT Count)
                Index, MessageName(s_Log[Index].Message), s_Log[Index].WParam, Expected[Index].WParam);
         if (Expected[Index].LParam != (LPARAM)-1)
             ok(s_Log[Index].LParam == Expected[Index].LParam, "%s: message %u %s lparam %Ix, expected %Ix\n", What,
-               Index, MessageName(s_Log[Index].Message), s_Log[Index].LParam, Expected[Index].LParam);
+               Index, MessageName(s_Log[Index].Message), (size_t)s_Log[Index].LParam, (size_t)Expected[Index].LParam);
     }
 }
 

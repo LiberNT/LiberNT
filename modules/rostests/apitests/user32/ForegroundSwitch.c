@@ -136,18 +136,18 @@ static void CheckWindowLog(const char *What, HWND Window, const LOG_ENTRY *Expec
         if (Seen >= Count)
         {
             ok(0, "%s: extra message %u: %s %Ix %Ix\n", What, Seen, MessageName(Entry->Message), Entry->WParam,
-               Entry->LParam);
+               (size_t)Entry->LParam);
             Seen++;
             continue;
         }
         ok(Entry->Message == Expected[Seen].Message, "%s: message %u is %s %Ix %Ix, expected %s\n", What, Seen,
-           MessageName(Entry->Message), Entry->WParam, Entry->LParam, MessageName(Expected[Seen].Message));
+           MessageName(Entry->Message), Entry->WParam, (size_t)Entry->LParam, MessageName(Expected[Seen].Message));
         if (Entry->Message == Expected[Seen].Message && Expected[Seen].WParam != (WPARAM)-1)
             ok(Entry->WParam == Expected[Seen].WParam, "%s: message %u %s wparam %Ix, expected %Ix\n", What, Seen,
                MessageName(Entry->Message), Entry->WParam, Expected[Seen].WParam);
         if (Entry->Message == Expected[Seen].Message && Expected[Seen].LParam != (LPARAM)-1)
             ok(Entry->LParam == Expected[Seen].LParam, "%s: message %u %s lparam %Ix, expected %Ix\n", What, Seen,
-               MessageName(Entry->Message), Entry->LParam, Expected[Seen].LParam);
+               MessageName(Entry->Message), (size_t)Entry->LParam, (size_t)Expected[Seen].LParam);
         Seen++;
     }
     ok(Seen == Count, "%s: %u messages, expected %u\n", What, Seen, Count);

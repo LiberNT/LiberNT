@@ -157,7 +157,7 @@ static void Test_Messages(void)
     Found = PeekLastMove(&Message);
     ok(Found, "no WM_MOUSEMOVE after a SendInput move\n");
     ok(Found && Message.hwnd == Window, "mouse move window %p, expected %p\n", Message.hwnd, Window);
-    ok(Found && Message.lParam == MAKELPARAM(50, 60), "mouse move lParam %#Ix\n", Message.lParam);
+    ok(Found && Message.lParam == MAKELPARAM(50, 60), "mouse move lParam %#Ix\n", (size_t)Message.lParam);
     ok(Found && Message.wParam == 0, "mouse move wParam %#Ix\n", Message.wParam);
     ok(Found && Message.pt.x == 150 && Message.pt.y == 160, "mouse move pt %ld,%ld\n", Message.pt.x, Message.pt.y);
     ok(HitTests >= 1, "no WM_NCHITTEST for the mouse move\n");
@@ -167,14 +167,15 @@ static void Test_Messages(void)
     MoveTo(151, 160);
     MoveTo(152, 161);
     Found = PeekLastMove(&Message);
-    ok(Found && Message.lParam == MAKELPARAM(52, 61), "last move: found %d lParam %#Ix\n", Found, Message.lParam);
+    ok(Found && Message.lParam == MAKELPARAM(52, 61), "last move: found %d lParam %#Ix\n", Found,
+       (size_t)Message.lParam);
 
     SendMouse(MOUSEEVENTF_LEFTDOWN, 0, 0, 0, Time);
     ok(GetAsyncKeyState(VK_LBUTTON) & 0x8000, "VK_LBUTTON async %#x\n", (USHORT)GetAsyncKeyState(VK_LBUTTON));
     Found = PeekMouse(&Message);
     ok(Found && Message.message == WM_LBUTTONDOWN, "found %d message %#x, expected WM_LBUTTONDOWN\n", Found, Message.message);
     ok(Found && Message.wParam == MK_LBUTTON, "button down wParam %#Ix\n", Message.wParam);
-    ok(Found && Message.lParam == MAKELPARAM(52, 61), "button down lParam %#Ix\n", Message.lParam);
+    ok(Found && Message.lParam == MAKELPARAM(52, 61), "button down lParam %#Ix\n", (size_t)Message.lParam);
     ok(Found && Message.time == Time, "button down time %lu, expected %lu\n", Message.time, Time);
     ok(GetKeyState(VK_LBUTTON) & 0x8000, "VK_LBUTTON state %#x after removing the button down\n", (USHORT)GetKeyState(VK_LBUTTON));
     SendMouse(MOUSEEVENTF_LEFTUP, 0, 0, 0, Time + 10);
@@ -208,7 +209,7 @@ static void Test_Messages(void)
     ok(Found && Message.message == WM_MOUSEWHEEL, "found %d message %#x, expected WM_MOUSEWHEEL\n", Found, Message.message);
     ok(Found && Message.hwnd == Window, "wheel window %p, expected %p\n", Message.hwnd, Window);
     ok(Found && Message.wParam == MAKEWPARAM(0, -WHEEL_DELTA), "wheel wParam %#Ix\n", Message.wParam);
-    ok(Found && Message.lParam == MAKELPARAM(152, 161), "wheel lParam %#Ix\n", Message.lParam);
+    ok(Found && Message.lParam == MAKELPARAM(152, 161), "wheel lParam %#Ix\n", (size_t)Message.lParam);
 
     MoveTo(450, 150);
     FlushMessages();
@@ -224,7 +225,7 @@ static void Test_Messages(void)
     MoveTo(450, 150);
     Found = PeekLastMove(&Message);
     ok(Found && Message.hwnd == Window, "captured move: found %d window %p\n", Found, Message.hwnd);
-    ok(Found && Message.lParam == MAKELPARAM(350, 50), "captured move lParam %#Ix\n", Message.lParam);
+    ok(Found && Message.lParam == MAKELPARAM(350, 50), "captured move lParam %#Ix\n", (size_t)Message.lParam);
     ReleaseCapture();
     FlushMessages();
 
