@@ -24,9 +24,10 @@ PumpMessages(void)
 static void
 check_get_(int line, REFGUID guid, HRESULT hrExpected, BOOL fInfo, ULONG cGet, ULONG cEnum)
 {
-    ITfDisplayAttributeInfo *pInfo = (ITfDisplayAttributeInfo *)(ULONG_PTR)1;
+    ITfDisplayAttributeInfo *const pUnset = (ITfDisplayAttributeInfo *)(ULONG_PTR)1;
+    ITfDisplayAttributeInfo *pInfo = pUnset;
     ITfDisplayAttributeMgr *pMgr = NULL;
-    CLSID clsidOwner = CLSID_NULL;
+    CLSID clsidOwner = GUID_TestDisplayAttribute;
     GUID guidInfo = GUID_NULL;
     HRESULT hr;
 
@@ -38,7 +39,12 @@ check_get_(int line, REFGUID guid, HRESULT hrExpected, BOOL fInfo, ULONG cGet, U
     g_pTip->cGetDisplayAttribute = g_pTip->cEnumDisplayAttributes = 0;
     hr = pMgr->GetDisplayAttributeInfo(guid, &pInfo, &clsidOwner);
     ok_(__FILE__, line)(hr == hrExpected, "GetDisplayAttributeInfo returned 0x%lx\n", hr);
+    ok_(__FILE__, line)(pInfo != pUnset, "info not written\n");
+    if (pInfo == pUnset)
+        pInfo = NULL;
     ok_(__FILE__, line)((pInfo != NULL) == fInfo, "info %p\n", pInfo);
+    ok_(__FILE__, line)(IsEqualCLSID(clsidOwner, fInfo ? CLSID_TestTip : CLSID_NULL), "wrong owner %08lx\n",
+                        clsidOwner.Data1);
     ok_(__FILE__, line)(g_pTip->cGetDisplayAttribute == cGet, "asked %lu times for the attribute\n",
                         g_pTip->cGetDisplayAttribute);
     ok_(__FILE__, line)(g_pTip->cEnumDisplayAttributes == cEnum, "asked %lu times for all attributes\n",
@@ -48,7 +54,6 @@ check_get_(int line, REFGUID guid, HRESULT hrExpected, BOOL fInfo, ULONG cGet, U
         pInfo->GetGUID(&guidInfo);
         pInfo->Release();
         ok_(__FILE__, line)(IsEqualGUID(guidInfo, guid), "wrong attribute %08lx\n", guidInfo.Data1);
-        ok_(__FILE__, line)(IsEqualCLSID(clsidOwner, CLSID_TestTip), "wrong owner %08lx\n", clsidOwner.Data1);
     }
     pMgr->Release();
 }
