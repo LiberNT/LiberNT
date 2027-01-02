@@ -147,8 +147,10 @@ TestHandOverAccepted(
     for (Index = 0; Index < HANDOVER_CALLOUTS; Index++)
     {
         Image = NULL;
+#ifdef _WIN64
         if (HandOver->Callouts[Index] != NULL)
             RtlPcToFileHeader(HandOver->Callouts[Index], &Image);
+#endif
         if (Image != DxgkrnlImage)
         {
             trace("callout %lu = %p, image %p\n", Index, HandOver->Callouts[Index], Image);
@@ -174,7 +176,9 @@ TestHandOverCases(
     NTSTATUS Status;
 
     NtImage = NULL;
+#ifdef _WIN64
     RtlPcToFileHeader((PVOID)IofCallDriver, &NtImage);
+#endif
     ok(NtImage != NULL, "no image for IofCallDriver\n");
 
     HandOver = ExAllocatePoolZero(NonPagedPoolNx, 0x330, 'tHxD');

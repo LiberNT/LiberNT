@@ -579,8 +579,9 @@ static NTSTATUS APIENTRY MpRecommendMonitorModes(IN_CONST_HANDLE hAdapter,
     Mode->Origin = D3DKMDT_MCO_DRIVER;
     Mode->Preference = D3DKMDT_MP_PREFERRED;
     Status = SetInterface->pfnAddMode(pRecommendMonitorModes->hMonitorSourceModeSet, Mode);
-    if (!NT_SUCCESS(Status))
-        SetInterface->pfnReleaseModeInfo(pRecommendMonitorModes->hMonitorSourceModeSet, Mode);
+    if (!NT_SUCCESS(Status) &&
+        !NT_SUCCESS(SetInterface->pfnReleaseModeInfo(pRecommendMonitorModes->hMonitorSourceModeSet, Mode)))
+        DbgPrint("DxgkDisplay: the monitor source mode was not released\n");
     return Status;
 }
 

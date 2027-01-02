@@ -213,7 +213,9 @@ static NTSTATUS NTAPI FixturePnp(PDEVICE_OBJECT DeviceObject, PIRP Irp)
             return FixtureForward(Extension, Irp);
 
         case IRP_MN_REMOVE_DEVICE:
-            (VOID)IoSetDeviceInterfaceState(&Extension->InterfaceName, FALSE);
+            Status = IoSetDeviceInterfaceState(&Extension->InterfaceName, FALSE);
+            if (!NT_SUCCESS(Status))
+                DbgPrint("IoStartStateOrder: the interface stays enabled, %lx\n", Status);
             Irp->IoStatus.Status = STATUS_SUCCESS;
             IoSkipCurrentIrpStackLocation(Irp);
             Status = IoCallDriver(Lower, Irp);
