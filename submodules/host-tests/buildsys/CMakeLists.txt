@@ -76,3 +76,13 @@ add_test(NAME buildsys.utf8_manifest_read
             -DCC=${CMAKE_C_COMPILER}
             -DWORK=${CMAKE_CURRENT_BINARY_DIR}/utf8-manifest-read
             -P ${CMAKE_CURRENT_SOURCE_DIR}/utf8_manifest_read.cmake)
+
+if(UNIX)
+    find_package(Python3 COMPONENTS Interpreter QUIET)
+    if(Python3_Interpreter_FOUND)
+        add_test(NAME buildsys.build_with_parallel
+            COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/t_build_with_parallel.py
+                    ${LIBERNT_HOST_SOURCE_ROOT}/sdk/cmake/build-with-parallel.py)
+        set_tests_properties(buildsys.build_with_parallel PROPERTIES TIMEOUT 30)
+    endif()
+endif()
