@@ -1161,6 +1161,7 @@ CCabinetWindow::SizeToolbarButtons()
         CabinetCommand::Back, CabinetCommand::Forward, CabinetCommand::Up, CabinetCommand::Refresh
     };
     TBBUTTONINFOW info = { sizeof(info), TBIF_STYLE | TBIF_SIZE };
+    TBMETRICS metrics = { sizeof(metrics), TBMF_BUTTONSPACING };
 
     info.fsStyle = BTNS_CHECK | (m_Spec ? 0 : BTNS_SHOWTEXT | BTNS_AUTOSIZE);
     info.cx = (WORD)(m_Spec ? Scale(32) : 0);
@@ -1169,13 +1170,8 @@ CCabinetWindow::SizeToolbarButtons()
     info.cx = (WORD)(m_Spec ? Scale(34) : m_Styled ? Scale(32) : 0);
     for (UINT i = 0; i < _countof(Navigation); i++)
         SendMessageW(m_NavBar, TB_SETBUTTONINFOW, IDC_COMMAND(Navigation[i]), (LPARAM)&info);
-    if (!m_Spec)
-    {
-        TBMETRICS metrics = { sizeof(metrics), TBMF_BUTTONSPACING };
-
-        metrics.cxButtonSpacing = m_Styled ? Scale(16) : 0;
-        SendMessageW(m_NavBar, TB_SETMETRICS, 0, (LPARAM)&metrics);
-    }
+    metrics.cxButtonSpacing = m_Styled && !m_Spec ? Scale(16) : 0;
+    SendMessageW(m_NavBar, TB_SETMETRICS, 0, (LPARAM)&metrics);
     info.cx = (WORD)(m_Spec ? Scale(34) : 0);
     for (UINT i = (UINT)CabinetCommand::Cut; i <= (UINT)CabinetCommand::Delete; i++)
         SendMessageW(m_CommandBar, TB_SETBUTTONINFOW, IDC_COMMAND(i), (LPARAM)&info);

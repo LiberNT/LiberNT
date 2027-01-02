@@ -1600,24 +1600,24 @@ private:
     int LayoutPanel(int g, int left, int right, int top)
     {
         SettingGroup &group = m_Groups[g];
-        int pad = m_Theme.Scale(25), inner = max(0, right - left - 2 * pad), bezel = m_Theme.Scale(9);
-        int monitor = m_Theme.Scale(418), minimum = 0, x, y, screenHeight, monitorHeight, bottom;
+        int pad = m_Theme.Scale(20), inner = max(0, right - left - 2 * pad), bezel = m_Theme.Scale(9);
+        int gap = m_Theme.Scale(24), limit = m_Theme.Scale(418), minimum = 0, monitor, x, y, bottom;
         std::vector<RowPlace> places(group.Rows.size());
         RECT area;
         bool stacked;
 
         for (size_t r = 1; r < group.Rows.size(); r++)
             minimum = max(minimum, PanelRowWidth(group, r));
-        stacked = inner < monitor + m_Theme.Scale(32) + minimum;
-        if (stacked)
-            monitor = min(monitor, inner);
-        screenHeight = (monitor - 2 * bezel) * 9 / 16;
-        monitorHeight = screenHeight + 2 * bezel + m_Theme.Scale(16 + 6);
+        stacked = inner < m_Theme.Scale(210) + gap + minimum;
+        monitor = min(limit, stacked ? inner : inner - gap - minimum);
+        auto screenHeight = [bezel](int width) { return (width - 2 * bezel) * 9 / 16; };
+        /* Reserve the height without the scrollbar so showing it cannot make the page shorter. */
+        int previewHeight = screenHeight(min(limit, monitor + m_Gutter)) + 2 * bezel;
         x = stacked ? left + pad + (inner - monitor) / 2 : left + pad;
         if (stacked)
-            SetRect(&area, left + pad, top + pad + monitorHeight + m_Theme.Scale(24), right - pad, 0);
+            SetRect(&area, left + pad, top + pad + previewHeight + gap, right - pad, 0);
         else
-            SetRect(&area, x + monitor + m_Theme.Scale(32), top + pad, right - pad, 0);
+            SetRect(&area, x + monitor + gap, top + pad, right - pad, 0);
         for (size_t r = 0; r < places.size(); r++)
         {
             places[r].Group = g;
@@ -1628,7 +1628,6 @@ private:
             SetRectEmpty(&places[r].Bar);
         }
         SetRect(&places[0].Bar, area.left, area.top, area.right, area.top + m_Theme.Scale(27 + 4 + 16));
-        SetRect(&places[0].Control, x + bezel, top + pad + bezel, x + monitor - bezel, top + pad + bezel + screenHeight);
         y = places[0].Bar.bottom;
         for (size_t r = 1; r < places.size(); r++)
         {
@@ -1644,14 +1643,16 @@ private:
             }
             else
             {
-                y += m_Theme.Scale(row.Kind == RowKind::Button ? 22 : 18);
+                y += m_Theme.Scale(row.Kind == RowKind::Button ? 16 : 12);
                 SetRect(&place.Box, area.left, y, area.right, y + PanelRowHeight(row));
                 y = place.Box.bottom;
             }
             LayoutPanelRow(row, place);
         }
-        bottom = stacked ? y : max(y, top + pad + monitorHeight);
-        bottom += pad;
+        bottom = max(y, top + pad + previewHeight) + pad;
+        int height = screenHeight(monitor);
+        int screenTop = stacked ? top + pad + bezel : top + (bottom - top - height) / 2;
+        SetRect(&places[0].Control, x + bezel, screenTop, x + monitor - bezel, screenTop + height);
         SetRect(&places[0].Box, left, top, right, bottom);
         for (RowPlace &place : places)
             m_Places.push_back(place);
@@ -2592,7 +2593,7 @@ private:
             Gdiplus::RectF image((float)screen.left, (float)screen.top, (float)(screen.right - screen.left),
                                  (float)(screen.bottom - screen.top));
             float bezel = m_Theme.ScaleF(9.0f), strip = m_Theme.ScaleF(20.0f), square = m_Theme.ScaleF(10.0f);
-            float gap = m_Theme.ScaleF(6.0f), middle = image.X + image.Width / 2.0f, neck = image.GetBottom() + bezel;
+            float gap = m_Theme.ScaleF(6.0f), middle = image.X + image.Width / 2.0f;
             Gdiplus::RectF frame(image.X - bezel, image.Y - bezel, image.Width + 2.0f * bezel, image.Height + 2.0f * bezel);
             Gdiplus::GraphicsPath bar(Gdiplus::FillModeAlternate);
             Gdiplus::SolidBrush shade(Gdiplus::Color(0xC7, 20, 18, 16));
@@ -2615,15 +2616,6 @@ private:
                                     image.GetBottom() - strip / 2.0f - square / 2.0f, square, square);
 
                 FillRoundF(graphics, cell, m_Theme.ScaleF(2.0f), i ? Gdiplus::Color(0x6B, 0x64, 0x5B) : Opaque(c.Accent));
-            }
-            {
-                Gdiplus::SolidBrush stand(Gdiplus::Color(0x34, 0x30, 0x2B));
-
-                graphics.FillRectangle(&stand, Gdiplus::RectF(middle - m_Theme.ScaleF(9.0f), neck, m_Theme.ScaleF(18.0f),
-                                                              m_Theme.ScaleF(16.0f)));
-                FillRoundF(graphics, Gdiplus::RectF(middle - m_Theme.ScaleF(55.0f), neck + m_Theme.ScaleF(16.0f),
-                                                    m_Theme.ScaleF(110.0f), m_Theme.ScaleF(6.0f)),
-                           m_Theme.ScaleF(3.0f), Gdiplus::Color(0x34, 0x30, 0x2B));
             }
             SetRect(&line, text.left, text.top, text.right, text.top + m_Theme.Scale(27));
             canvas.Text(row.Title.c_str(), line, PanelFont(PanelText::Title), c.Text,
