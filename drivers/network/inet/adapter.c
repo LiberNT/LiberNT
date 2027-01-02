@@ -835,6 +835,18 @@ LANRegisterAdapter(NDIS_HANDLE BindContext, PNDIS_BIND_PARAMETERS Parameters)
     Status = NDISCall(Adapter, NdisRequestSetInformation, OID_GEN_CURRENT_PACKET_FILTER, &Adapter->PacketFilter, sizeof(Adapter->PacketFilter));
     if (Status != NDIS_STATUS_SUCCESS)
         goto Fail;
+    {
+        static const UCHAR AllHostsMac[IEEE_802_ADDR_LENGTH] = {0x01, 0x00, 0x5E, 0x00, 0x00, 0x01};
+        NDIS_STATUS McastStatus = LANUpdateMulticastList(Adapter, AllHostsMac, TRUE);
+
+        if (McastStatus != NDIS_STATUS_SUCCESS &&
+            McastStatus != NDIS_STATUS_NOT_SUPPORTED &&
+            McastStatus != NDIS_STATUS_INVALID_OID)
+        {
+            Status = McastStatus;
+            goto Fail;
+        }
+    }
     Bind.Context = Adapter;
     Bind.HeaderSize = Adapter->HeaderSize;
     Bind.MinFrameSize = Adapter->MinFrameSize;

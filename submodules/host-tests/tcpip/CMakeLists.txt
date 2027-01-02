@@ -62,6 +62,7 @@ host_c_test(NAME tcpip.handoff SOURCE handoff.c COMPONENT ip)
 host_c_test(NAME tcpip.buffers SOURCE buffers.c COMPONENT ip)
 
 host_c_test(NAME tcpip.lifecycle SOURCE lifecycle.c COMPONENT tcpip)
+host_c_test(NAME tcpip.all_hosts_multicast SOURCE t_all_hosts_multicast.c COMPONENT tcpip)
 
 find_package(OpenSSL QUIET COMPONENTS Crypto)
 if(OpenSSL_FOUND)
