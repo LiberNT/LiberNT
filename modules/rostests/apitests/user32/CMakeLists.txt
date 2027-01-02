@@ -132,6 +132,8 @@ list(APPEND SOURCE
     MirroredScrollLook.c
     MirroredScrollBar.c
     EnableScrollBar.c
+    FrameChangedErase.c
+    SiblingUpdateRegion.c
     EnumDisplaySettings.c
     FocusInputLanguage.c
     FocusActivation.c

@@ -319,6 +319,8 @@ extern void func_ScrollBarWndExtra(void);
 extern void func_ScrollWidthChildren(void);
 extern void func_ScrollDC(void);
 extern void func_ScrollBarValueRedraw(void);
+extern void func_FrameChangedErase(void);
+extern void func_SiblingUpdateRegion(void);
 extern void func_ScrollRangeDefault(void);
 extern void func_ScrollWindowEx(void);
 extern void func_UnhookWinEvent(void);
@@ -730,6 +732,8 @@ const struct test winetest_testlist[] =
     { "ScrollWidthChildren", func_ScrollWidthChildren },
     { "ScrollDC", func_ScrollDC },
     { "ScrollBarValueRedraw", func_ScrollBarValueRedraw },
+    { "FrameChangedErase", func_FrameChangedErase },
+    { "SiblingUpdateRegion", func_SiblingUpdateRegion },
     { "ScrollRangeDefault", func_ScrollRangeDefault },
     { "ScrollWindowEx", func_ScrollWindowEx },
     { "UnhookWinEvent", func_UnhookWinEvent },

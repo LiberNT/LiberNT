@@ -911,7 +911,7 @@ W32kApplyPlacement(
 
     OldScreenWindow = Window->WindowRect;
     OldScreenClient = Window->ClientRect;
-    if (!W32kGetWindowVisibleRegion(Window, DCX_WINDOW, &OldVisible))
+    if (!W32kGetWindowPlaceRegion(Window, &OldVisible))
         W32kRgnInitialize(&OldVisible);
 
     if (Item->KeepsBits)
