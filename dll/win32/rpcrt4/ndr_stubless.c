@@ -144,7 +144,31 @@ static inline void call_freer(PMIDL_STUB_MESSAGE pStubMsg, unsigned char *pMemor
     if (!param->attr.IsByValue) pMemory = *(unsigned char **)pMemory;
 
     m = NdrFreer[pFormat[0] & NDR_TABLE_MASK];
+#ifdef __LIBERNT__
+    {
+        unsigned int saved_in_free = pStubMsg->fInFree;
+        unsigned char *top_level = pMemory;
+
+        pStubMsg->fInFree = param->attr.IsIn;
+        _SEH2_TRY
+        {
+            if (m)
+                m(pStubMsg, pMemory, pFormat);
+        }
+        _SEH2_FINALLY
+        {
+            pStubMsg->fInFree = saved_in_free;
+        }
+        _SEH2_END;
+        if (param->attr.IsIn && param->attr.IsSimpleRef &&
+            (top_level < pStubMsg->BufferStart || top_level > pStubMsg->BufferEnd))
+        {
+            pStubMsg->pfnFree(top_level);
+        }
+    }
+#else
     if (m) m(pStubMsg, pMemory, pFormat);
+#endif
 }
 
 static DWORD calc_arg_size(MIDL_STUB_MESSAGE *pStubMsg, PFORMAT_STRING pFormat)
@@ -760,6 +784,9 @@ static LONG_PTR ndr_client_call( const MIDL_STUB_DESC *stub_desc, const PFORMAT_
     ULONG_PTR NdrCorrCache[256];
 
     /* create the full pointer translation tables, if requested */
+#ifdef __LIBERNT__
+    stub_msg->FullPtrXlatTables = NULL;
+#endif
     if (proc_header->Oi_flags & Oi_FULL_PTR_USED)
         stub_msg->FullPtrXlatTables = NdrFullPointerXlatInit(0,XLAT_CLIENT);
 
@@ -1722,6 +1749,9 @@ static void do_ndr_async_client_call( const MIDL_STUB_DESC *pStubDesc, PFORMAT_S
     TRACE("proc num: %d\n", procedure_number);
 
     /* create the full pointer translation tables, if requested */
+#ifdef __LIBERNT__
+    pStubMsg->FullPtrXlatTables = NULL;
+#endif
     if (pProcHeader->Oi_flags & Oi_FULL_PTR_USED)
         pStubMsg->FullPtrXlatTables = NdrFullPointerXlatInit(0,XLAT_CLIENT);
 

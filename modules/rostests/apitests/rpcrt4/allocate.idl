@@ -1,0 +1,101 @@
+/*
+ * PROJECT:     LiberNT API tests
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     Interface for allocate(all_nodes) topology tests
+ * COPYRIGHT:   Copyright 2026 LiberNT
+ */
+
+[
+    uuid(8f7b0f6c-6aa1-4b0b-9d2e-8d0f6f6a4c31),
+    version(1.0),
+    pointer_default(unique)
+]
+interface AllocateAllNodes
+{
+    typedef struct _ALLOC_ENTRY
+    {
+        [unique, string] wchar_t *Text;
+    } ALLOC_ENTRY, *PALLOC_ENTRY;
+
+    typedef struct _ALLOC_ROOT
+    {
+        unsigned long Count;
+        [size_is(Count)] PALLOC_ENTRY Entries;
+    } ALLOC_ROOT, *PALLOC_ROOT;
+
+    typedef struct _ALLOC_COUNTED_STRING
+    {
+        unsigned short Length;
+        unsigned short MaximumLength;
+        [size_is(MaximumLength / 2), length_is(Length / 2)] wchar_t *Buffer;
+    } ALLOC_COUNTED_STRING;
+
+    typedef struct _ALLOC_SID_AUTHORITY
+    {
+        unsigned char Value[6];
+    } ALLOC_SID_AUTHORITY;
+
+    typedef struct _ALLOC_SID_BLOB
+    {
+        unsigned char Revision;
+        unsigned char SubAuthorityCount;
+        ALLOC_SID_AUTHORITY IdentifierAuthority;
+        [size_is(SubAuthorityCount)] unsigned long SubAuthority[];
+    } ALLOC_SID_BLOB, *PALLOC_SID_BLOB;
+
+    typedef struct _ALLOC_DOMAIN_INFO
+    {
+        ALLOC_COUNTED_STRING Name;
+        PALLOC_SID_BLOB Sid;
+    } ALLOC_DOMAIN_INFO, *PALLOC_DOMAIN_INFO;
+
+    typedef struct _ALLOC_DOMAIN_LIST
+    {
+        unsigned long Entries;
+        [size_is(Entries)] PALLOC_DOMAIN_INFO Domains;
+        unsigned long MaxEntries;
+    } ALLOC_DOMAIN_LIST, *PALLOC_DOMAIN_LIST;
+
+    typedef struct _ALLOC_GUID
+    {
+        unsigned long Data1;
+        unsigned short Data2;
+        unsigned short Data3;
+        unsigned char Data4[8];
+    } ALLOC_GUID;
+
+    typedef struct _ALLOC_BASIC_INFO
+    {
+        unsigned long Role;
+        unsigned long Flags;
+        [unique, string] wchar_t *FlatName;
+        [unique, string] wchar_t *DnsName;
+        [unique, string] wchar_t *ForestName;
+        ALLOC_GUID DomainGuid;
+    } ALLOC_BASIC_INFO;
+
+    typedef struct _ALLOC_LARGE_INFO
+    {
+        hyper Values[9];
+    } ALLOC_LARGE_INFO;
+
+    typedef [switch_type(unsigned long)] union _ALLOC_INFO
+    {
+        [case(1)] ALLOC_BASIC_INFO Basic;
+        [case(2)] unsigned long Value;
+        [case(3)] ALLOC_LARGE_INFO Large;
+    } ALLOC_INFO, *PALLOC_INFO;
+
+    typedef union _ALLOC_ENCAPSULATED_INFO switch(unsigned long Level) Inner
+    {
+    case 1: ALLOC_BASIC_INFO Basic;
+    case 2: unsigned long Value;
+    case 3: ALLOC_LARGE_INFO Large;
+    } ALLOC_ENCAPSULATED_INFO, *PALLOC_ENCAPSULATED_INFO;
+
+    long AllocQuerySimple([in] handle_t Binding, [in] unsigned long Mode, [out] PALLOC_ROOT *Root);
+    long AllocSetSimple([in] handle_t Binding, [in] PALLOC_ROOT Root);
+    long AllocQueryDomains([in] handle_t Binding, [in] unsigned long Count, [out] PALLOC_DOMAIN_LIST *List);
+    long AllocQueryUnion([in] handle_t Binding, [in] unsigned long Level, [out, switch_is(Level)] PALLOC_INFO *Info);
+    long AllocQueryEncapsulatedUnion([in] handle_t Binding, [in] unsigned long Level, [out] PALLOC_ENCAPSULATED_INFO *Info);
+}
