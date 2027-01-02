@@ -29,6 +29,7 @@ host_c_test(NAME audio.wavert_cyclic_refill SOURCE t_wavert_cyclic_refill.c COMP
 host_c_test(NAME audio.ks_bus_children SOURCE t_ks_bus_children.c COMPONENT ks)
 host_c_test(NAME audio.ks_object_release SOURCE t_ks_object_release.c COMPONENT ks)
 host_c_test(NAME audio.hdaudio_stream_states SOURCE t_hdaudio_stream_states.cpp COMPONENT hdaudio)
+host_c_test(NAME audio.hdaudio_format_registers SOURCE t_hdaudio_format_registers.cpp COMPONENT hdaudio)
 host_c_test(NAME audio.hdaudio_levels SOURCE t_hdaudio_levels.cpp COMPONENT hdaudio LIBS pthread)
 set(HDAUDIO ${LIBERNT_HOST_SOURCE_ROOT}/drivers/wdm/audio/drivers/hdaudio)
 add_executable(hdaudio_board_quirk t_hdaudio_board_quirk.c ${HDAUDIO}/hdacodec.c)
