@@ -66,6 +66,7 @@ extern void func_MessageWaitingIndicator(void);
 extern void func_TermsrvAppInstallMode(void);
 extern void func_ApiSetCoreSynch(void);
 extern void func_ApplicationRecovery(void);
+extern void func_WerCustomMetadata(void);
 extern void func_ApplicationRestart(void);
 extern void func_AtomNames(void);
 extern void func_InitOnceFlags(void);
@@ -497,6 +498,7 @@ const struct test winetest_testlist[] =
     { "TermsrvAppInstallMode",        func_TermsrvAppInstallMode },
     { "ApiSetCoreSynch",             func_ApiSetCoreSynch },
     { "ApplicationRecovery",         func_ApplicationRecovery },
+    { "WerCustomMetadata",           func_WerCustomMetadata },
     { "ApplicationRestart",          func_ApplicationRestart },
     { "AtomNames",                    func_AtomNames },
     { "AuditAlarmApis",              func_AuditAlarmApis },

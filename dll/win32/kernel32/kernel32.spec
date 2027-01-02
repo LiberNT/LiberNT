@@ -1405,10 +1405,12 @@
 @ stdcall -version=0x600+ WakeAllConditionVariable(ptr) ntdll.RtlWakeAllConditionVariable
 @ stdcall -version=0x600+ WakeConditionVariable(ptr) ntdll.RtlWakeConditionVariable
 @ stdcall -thunk -version=0x600+ WerGetFlags(ptr ptr) kernelbase.WerGetFlags
+@ stdcall -thunk -version=0x600+ WerRegisterCustomMetadata(wstr wstr) kernelbase.WerRegisterCustomMetadata
 @ stdcall -thunk -version=0x600+ WerRegisterFile(wstr long long) kernelbase.WerRegisterFile
 @ stdcall -thunk -version=0x600+ WerRegisterMemoryBlock(ptr long) kernelbase.WerRegisterMemoryBlock
 @ stdcall -thunk -version=0x601+ WerRegisterRuntimeExceptionModule(wstr ptr) kernelbase.WerRegisterRuntimeExceptionModule
 @ stdcall -thunk -version=0x600+ WerSetFlags(long) kernelbase.WerSetFlags
+@ stdcall -thunk -version=0x600+ WerUnregisterCustomMetadata(wstr) kernelbase.WerUnregisterCustomMetadata
 @ stdcall -thunk -version=0x600+ WerUnregisterFile(wstr) kernelbase.WerUnregisterFile
 @ stdcall -thunk -version=0x600+ WerUnregisterMemoryBlock(ptr) kernelbase.WerUnregisterMemoryBlock
 @ stdcall -thunk -version=0x601+ WerUnregisterRuntimeExceptionModule(wstr ptr) kernelbase.WerUnregisterRuntimeExceptionModule
