@@ -381,6 +381,15 @@ if(WINLOAD_ASM_SOURCE)
     if(DBG AND NOT ARCH STREQUAL "ppc")
         target_link_libraries(winload basicnic)
     endif()
+
+    if(BOOTLOADER_HTTP_BOOT AND BOOTLOADER_HTTP_BOOT_URL AND NOT BOOTLOADER_HTTP_SYNC)
+        target_compile_definitions(winload PRIVATE
+            OSL_NETBOOT_URL="${BOOTLOADER_HTTP_BOOT_URL}"
+            OSL_NETBOOT_RAMDISK_EXTRA="${BOOTLOADER_MEDIA_RAMDISK_EXTRA}")
+        if(BOOTLOADER_HTTP_BOOT_IP)
+            target_compile_definitions(winload PRIVATE OSL_NETBOOT_ADDRESS="${BOOTLOADER_HTTP_BOOT_IP}")
+        endif()
+    endif()
     if(MSVC)
         set_property(TARGET winload PROPERTY C_STANDARD 11)
     endif()
