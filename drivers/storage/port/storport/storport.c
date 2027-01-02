@@ -3140,7 +3140,7 @@ StorPortGetPhysicalAddress(
             if (Offset < Sgl->List[Index].Length)
             {
                 PhysicalAddress.QuadPart = Sgl->List[Index].PhysicalAddress.QuadPart + Offset;
-                *Length = Sgl->List[Index].Length - Offset;
+                *Length = Sgl->List[Index].Length - (ULONG)Offset;
                 return PhysicalAddress;
             }
             Offset -= Sgl->List[Index].Length;
