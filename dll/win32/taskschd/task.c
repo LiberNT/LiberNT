@@ -32,13 +32,14 @@
 
 #include "wine/debug.h"
 #ifdef __LIBERNT__
+#include <assert.h>
 #include <sddl.h>
 #endif
 
 WINE_DEFAULT_DEBUG_CHANNEL(taskschd);
 
 #ifdef __LIBERNT__
-static HRESULT task_get_string(const WCHAR *value, BSTR *str)
+HRESULT task_get_string(const WCHAR *value, BSTR *str)
 {
     if (!str) return E_POINTER;
 
@@ -54,7 +55,7 @@ static HRESULT task_get_string(const WCHAR *value, BSTR *str)
     return S_OK;
 }
 
-static HRESULT task_put_string(WCHAR **value, const WCHAR *str)
+HRESULT task_put_string(WCHAR **value, const WCHAR *str)
 {
     WCHAR *copy = NULL;
 
@@ -133,33 +134,49 @@ static ULONG WINAPI RepetitionPattern_Release(IRepetitionPattern *iface)
 
 static HRESULT WINAPI RepetitionPattern_GetTypeInfoCount(IRepetitionPattern *iface, UINT *count)
 {
+#ifdef __LIBERNT__
+    return dispatch_get_type_info_count(count);
+#else
     RepetitionPattern *This = impl_from_IRepetitionPattern(iface);
     FIXME("(%p)->(%p)\n", This, count);
     return E_NOTIMPL;
+#endif
 }
 
 static HRESULT WINAPI RepetitionPattern_GetTypeInfo(IRepetitionPattern *iface, UINT index, LCID lcid, ITypeInfo **info)
 {
+#ifdef __LIBERNT__
+    return dispatch_get_type_info(&IID_IRepetitionPattern, index, info);
+#else
     RepetitionPattern *This = impl_from_IRepetitionPattern(iface);
     FIXME("(%p)->(%u %lu %p)\n", This, index, lcid, info);
     return E_NOTIMPL;
+#endif
 }
 
 static HRESULT WINAPI RepetitionPattern_GetIDsOfNames(IRepetitionPattern *iface, REFIID riid, LPOLESTR *names,
                                                        UINT count, LCID lcid, DISPID *dispid)
 {
+#ifdef __LIBERNT__
+    return dispatch_get_ids_of_names(&IID_IRepetitionPattern, names, count, dispid);
+#else
     RepetitionPattern *This = impl_from_IRepetitionPattern(iface);
     FIXME("(%p)->(%s %p %u %lu %p)\n", This, debugstr_guid(riid), names, count, lcid, dispid);
     return E_NOTIMPL;
+#endif
 }
 
 static HRESULT WINAPI RepetitionPattern_Invoke(IRepetitionPattern *iface, DISPID dispid, REFIID riid, LCID lcid, WORD flags,
                                                 DISPPARAMS *params, VARIANT *result, EXCEPINFO *excepinfo, UINT *argerr)
 {
+#ifdef __LIBERNT__
+    return dispatch_invoke(iface, &IID_IRepetitionPattern, dispid, flags, params, result, excepinfo, argerr);
+#else
     RepetitionPattern *This = impl_from_IRepetitionPattern(iface);
     FIXME("(%p)->(%ld %s %lx %x %p %p %p %p)\n", This, dispid, debugstr_guid(riid), lcid, flags,
           params, result, excepinfo, argerr);
     return E_NOTIMPL;
+#endif
 }
 
 static HRESULT WINAPI RepetitionPattern_get_Interval(IRepetitionPattern *iface, BSTR *interval)
@@ -274,7 +291,7 @@ static const IRepetitionPatternVtbl RepetitionPattern_vtbl = {
     RepetitionPattern_put_StopAtDurationEnd
 };
 
-static HRESULT RepetitionPattern_create(IRepetitionPattern **out)
+HRESULT RepetitionPattern_create(IRepetitionPattern **out)
 {
     RepetitionPattern *pattern;
 
@@ -288,1188 +305,6 @@ static HRESULT RepetitionPattern_create(IRepetitionPattern **out)
     pattern->stop_at_duration_end = VARIANT_FALSE;
 
     *out = &pattern->IRepetitionPattern_iface;
-    return S_OK;
-}
-
-typedef struct {
-    IDailyTrigger IDailyTrigger_iface;
-    LONG ref;
-    short interval;
-    WCHAR *start_boundary;
-    WCHAR *end_boundary;
-    BOOL enabled;
-#ifdef __LIBERNT__
-    WCHAR *id;
-    WCHAR *execution_time_limit;
-    WCHAR *random_delay;
-    IRepetitionPattern *repetition;
-#endif
-} DailyTrigger;
-
-static inline DailyTrigger *impl_from_IDailyTrigger(IDailyTrigger *iface)
-{
-    return CONTAINING_RECORD(iface, DailyTrigger, IDailyTrigger_iface);
-}
-
-static HRESULT WINAPI DailyTrigger_QueryInterface(IDailyTrigger *iface, REFIID riid, void **ppv)
-{
-    DailyTrigger *This = impl_from_IDailyTrigger(iface);
-
-    TRACE("(%p)->(%s %p)\n", This, debugstr_guid(riid), ppv);
-
-    if(IsEqualGUID(&IID_IUnknown, riid) ||
-       IsEqualGUID(&IID_IDispatch, riid) ||
-       IsEqualGUID(&IID_ITrigger, riid) ||
-       IsEqualGUID(&IID_IDailyTrigger, riid))
-    {
-        *ppv = &This->IDailyTrigger_iface;
-    }
-    else
-    {
-        FIXME("unsupported riid %s\n", debugstr_guid(riid));
-        *ppv = NULL;
-        return E_NOINTERFACE;
-    }
-
-    IUnknown_AddRef((IUnknown*)*ppv);
-    return S_OK;
-}
-
-static ULONG WINAPI DailyTrigger_AddRef(IDailyTrigger *iface)
-{
-    DailyTrigger *This = impl_from_IDailyTrigger(iface);
-    LONG ref = InterlockedIncrement(&This->ref);
-
-    TRACE("(%p) ref=%ld\n", This, ref);
-
-    return ref;
-}
-
-static ULONG WINAPI DailyTrigger_Release(IDailyTrigger *iface)
-{
-    DailyTrigger *This = impl_from_IDailyTrigger(iface);
-    LONG ref = InterlockedDecrement(&This->ref);
-
-    TRACE("(%p) ref=%ld\n", This, ref);
-
-    if(!ref)
-    {
-        TRACE("destroying %p\n", iface);
-        free(This->start_boundary);
-        free(This->end_boundary);
-#ifdef __LIBERNT__
-        free(This->id);
-        free(This->execution_time_limit);
-        free(This->random_delay);
-        if (This->repetition) IRepetitionPattern_Release(This->repetition);
-#endif
-        free(This);
-    }
-
-    return ref;
-}
-
-static HRESULT WINAPI DailyTrigger_GetTypeInfoCount(IDailyTrigger *iface, UINT *count)
-{
-    DailyTrigger *This = impl_from_IDailyTrigger(iface);
-    FIXME("(%p)->(%p)\n", This, count);
-    return E_NOTIMPL;
-}
-
-static HRESULT WINAPI DailyTrigger_GetTypeInfo(IDailyTrigger *iface, UINT index, LCID lcid, ITypeInfo **info)
-{
-    DailyTrigger *This = impl_from_IDailyTrigger(iface);
-    FIXME("(%p)->(%u %lu %p)\n", This, index, lcid, info);
-    return E_NOTIMPL;
-}
-
-static HRESULT WINAPI DailyTrigger_GetIDsOfNames(IDailyTrigger *iface, REFIID riid, LPOLESTR *names,
-                                            UINT count, LCID lcid, DISPID *dispid)
-{
-    DailyTrigger *This = impl_from_IDailyTrigger(iface);
-    FIXME("(%p)->(%s %p %u %lu %p)\n", This, debugstr_guid(riid), names, count, lcid, dispid);
-    return E_NOTIMPL;
-}
-
-static HRESULT WINAPI DailyTrigger_Invoke(IDailyTrigger *iface, DISPID dispid, REFIID riid, LCID lcid, WORD flags,
-                                     DISPPARAMS *params, VARIANT *result, EXCEPINFO *excepinfo, UINT *argerr)
-{
-    DailyTrigger *This = impl_from_IDailyTrigger(iface);
-    FIXME("(%p)->(%ld %s %lx %x %p %p %p %p)\n", This, dispid, debugstr_guid(riid), lcid, flags,
-          params, result, excepinfo, argerr);
-    return E_NOTIMPL;
-}
-
-static HRESULT WINAPI DailyTrigger_get_Type(IDailyTrigger *iface, TASK_TRIGGER_TYPE2 *type)
-{
-#ifdef __LIBERNT__
-    DailyTrigger *This = impl_from_IDailyTrigger(iface);
-
-    TRACE("(%p)->(%p)\n", This, type);
-
-    if (!type) return E_POINTER;
-
-    *type = TASK_TRIGGER_DAILY;
-    return S_OK;
-#else
-    DailyTrigger *This = impl_from_IDailyTrigger(iface);
-    FIXME("(%p)->(%p)\n", This, type);
-    return E_NOTIMPL;
-#endif
-}
-
-static HRESULT WINAPI DailyTrigger_get_Id(IDailyTrigger *iface, BSTR *id)
-{
-#ifdef __LIBERNT__
-    DailyTrigger *This = impl_from_IDailyTrigger(iface);
-
-    TRACE("(%p)->(%p)\n", This, id);
-
-    return task_get_string(This->id, id);
-#else
-    DailyTrigger *This = impl_from_IDailyTrigger(iface);
-    FIXME("(%p)->(%p)\n", This, id);
-    return E_NOTIMPL;
-#endif
-}
-
-static HRESULT WINAPI DailyTrigger_put_Id(IDailyTrigger *iface, BSTR id)
-{
-#ifdef __LIBERNT__
-    DailyTrigger *This = impl_from_IDailyTrigger(iface);
-
-    TRACE("(%p)->(%s)\n", This, debugstr_w(id));
-
-    return task_put_string(&This->id, id);
-#else
-    DailyTrigger *This = impl_from_IDailyTrigger(iface);
-    FIXME("(%p)->(%s)\n", This, debugstr_w(id));
-    return E_NOTIMPL;
-#endif
-}
-
-static HRESULT WINAPI DailyTrigger_get_Repetition(IDailyTrigger *iface, IRepetitionPattern **repeat)
-{
-#ifdef __LIBERNT__
-    DailyTrigger *This = impl_from_IDailyTrigger(iface);
-
-    TRACE("(%p)->(%p)\n", This, repeat);
-
-    if (!repeat) return E_POINTER;
-
-    if (!This->repetition)
-    {
-        HRESULT hr = RepetitionPattern_create(&This->repetition);
-        if (FAILED(hr)) return hr;
-    }
-
-    IRepetitionPattern_AddRef(This->repetition);
-    *repeat = This->repetition;
-    return S_OK;
-#else
-    DailyTrigger *This = impl_from_IDailyTrigger(iface);
-
-    TRACE("(%p)->(%p)\n", This, repeat);
-
-    if (!repeat) return E_POINTER;
-
-    return RepetitionPattern_create(repeat);
-#endif
-}
-
-static HRESULT WINAPI DailyTrigger_put_Repetition(IDailyTrigger *iface, IRepetitionPattern *repeat)
-{
-    DailyTrigger *This = impl_from_IDailyTrigger(iface);
-    FIXME("(%p)->(%p)\n", This, repeat);
-    return E_NOTIMPL;
-}
-
-static HRESULT WINAPI DailyTrigger_get_ExecutionTimeLimit(IDailyTrigger *iface, BSTR *limit)
-{
-#ifdef __LIBERNT__
-    DailyTrigger *This = impl_from_IDailyTrigger(iface);
-
-    TRACE("(%p)->(%p)\n", This, limit);
-
-    return task_get_string(This->execution_time_limit, limit);
-#else
-    DailyTrigger *This = impl_from_IDailyTrigger(iface);
-    FIXME("(%p)->(%p)\n", This, limit);
-    return E_NOTIMPL;
-#endif
-}
-
-static HRESULT WINAPI DailyTrigger_put_ExecutionTimeLimit(IDailyTrigger *iface, BSTR limit)
-{
-#ifdef __LIBERNT__
-    DailyTrigger *This = impl_from_IDailyTrigger(iface);
-
-    TRACE("(%p)->(%s)\n", This, debugstr_w(limit));
-
-    return task_put_string(&This->execution_time_limit, limit);
-#else
-    DailyTrigger *This = impl_from_IDailyTrigger(iface);
-    FIXME("(%p)->(%s)\n", This, debugstr_w(limit));
-    return E_NOTIMPL;
-#endif
-}
-
-static HRESULT WINAPI DailyTrigger_get_StartBoundary(IDailyTrigger *iface, BSTR *start)
-{
-    DailyTrigger *This = impl_from_IDailyTrigger(iface);
-
-    TRACE("(%p)->(%p)\n", This, start);
-
-    if (!start) return E_POINTER;
-
-    if (!This->start_boundary) *start = NULL;
-    else if (!(*start = SysAllocString(This->start_boundary))) return E_OUTOFMEMORY;
-
-    return S_OK;
-}
-
-static HRESULT WINAPI DailyTrigger_put_StartBoundary(IDailyTrigger *iface, BSTR start)
-{
-    DailyTrigger *This = impl_from_IDailyTrigger(iface);
-    WCHAR *str = NULL;
-
-    TRACE("(%p)->(%s)\n", This, debugstr_w(start));
-
-    if (start && !(str = wcsdup(start))) return E_OUTOFMEMORY;
-    free(This->start_boundary);
-    This->start_boundary = str;
-
-    return S_OK;
-}
-
-static HRESULT WINAPI DailyTrigger_get_EndBoundary(IDailyTrigger *iface, BSTR *end)
-{
-    DailyTrigger *This = impl_from_IDailyTrigger(iface);
-
-    TRACE("(%p)->(%p)\n", This, end);
-
-    if (!end) return E_POINTER;
-
-    if (!This->end_boundary) *end = NULL;
-    else if (!(*end = SysAllocString(This->end_boundary))) return E_OUTOFMEMORY;
-
-    return S_OK;
-}
-
-static HRESULT WINAPI DailyTrigger_put_EndBoundary(IDailyTrigger *iface, BSTR end)
-{
-    DailyTrigger *This = impl_from_IDailyTrigger(iface);
-    WCHAR *str = NULL;
-
-    TRACE("(%p)->(%s)\n", This, debugstr_w(end));
-
-    if (end && !(str = wcsdup(end))) return E_OUTOFMEMORY;
-    free(This->end_boundary);
-    This->end_boundary = str;
-
-    return S_OK;
-}
-
-static HRESULT WINAPI DailyTrigger_get_Enabled(IDailyTrigger *iface, VARIANT_BOOL *enabled)
-{
-    DailyTrigger *This = impl_from_IDailyTrigger(iface);
-
-    TRACE("(%p)->(%p)\n", This, enabled);
-
-    if (!enabled) return E_POINTER;
-
-    *enabled = This->enabled ? VARIANT_TRUE : VARIANT_FALSE;
-    return S_OK;
-}
-
-static HRESULT WINAPI DailyTrigger_put_Enabled(IDailyTrigger *iface, VARIANT_BOOL enabled)
-{
-    DailyTrigger *This = impl_from_IDailyTrigger(iface);
-
-    TRACE("(%p)->(%x)\n", This, enabled);
-
-    This->enabled = !!enabled;
-    return S_OK;
-}
-
-static HRESULT WINAPI DailyTrigger_get_DaysInterval(IDailyTrigger *iface, short *days)
-{
-    DailyTrigger *This = impl_from_IDailyTrigger(iface);
-
-    TRACE("(%p)->(%p)\n", This, days);
-
-    *days = This->interval;
-    return S_OK;
-}
-
-static HRESULT WINAPI DailyTrigger_put_DaysInterval(IDailyTrigger *iface, short days)
-{
-    DailyTrigger *This = impl_from_IDailyTrigger(iface);
-
-    TRACE("(%p)->(%d)\n", This, days);
-
-    if(days <= 0)
-        return E_INVALIDARG;
-
-    This->interval = days;
-    return S_OK;
-}
-
-static HRESULT WINAPI DailyTrigger_get_RandomDelay(IDailyTrigger *iface, BSTR *pRandomDelay)
-{
-#ifdef __LIBERNT__
-    DailyTrigger *This = impl_from_IDailyTrigger(iface);
-
-    TRACE("(%p)->(%p)\n", This, pRandomDelay);
-
-    return task_get_string(This->random_delay, pRandomDelay);
-#else
-    DailyTrigger *This = impl_from_IDailyTrigger(iface);
-    FIXME("(%p)->(%p)\n", This, pRandomDelay);
-    return E_NOTIMPL;
-#endif
-}
-
-static HRESULT WINAPI DailyTrigger_put_RandomDelay(IDailyTrigger *iface, BSTR randomDelay)
-{
-#ifdef __LIBERNT__
-    DailyTrigger *This = impl_from_IDailyTrigger(iface);
-
-    TRACE("(%p)->(%s)\n", This, debugstr_w(randomDelay));
-
-    return task_put_string(&This->random_delay, randomDelay);
-#else
-    DailyTrigger *This = impl_from_IDailyTrigger(iface);
-    FIXME("(%p)->(%s)\n", This, debugstr_w(randomDelay));
-    return E_NOTIMPL;
-#endif
-}
-
-static const IDailyTriggerVtbl DailyTrigger_vtbl = {
-    DailyTrigger_QueryInterface,
-    DailyTrigger_AddRef,
-    DailyTrigger_Release,
-    DailyTrigger_GetTypeInfoCount,
-    DailyTrigger_GetTypeInfo,
-    DailyTrigger_GetIDsOfNames,
-    DailyTrigger_Invoke,
-    DailyTrigger_get_Type,
-    DailyTrigger_get_Id,
-    DailyTrigger_put_Id,
-    DailyTrigger_get_Repetition,
-    DailyTrigger_put_Repetition,
-    DailyTrigger_get_ExecutionTimeLimit,
-    DailyTrigger_put_ExecutionTimeLimit,
-    DailyTrigger_get_StartBoundary,
-    DailyTrigger_put_StartBoundary,
-    DailyTrigger_get_EndBoundary,
-    DailyTrigger_put_EndBoundary,
-    DailyTrigger_get_Enabled,
-    DailyTrigger_put_Enabled,
-    DailyTrigger_get_DaysInterval,
-    DailyTrigger_put_DaysInterval,
-    DailyTrigger_get_RandomDelay,
-    DailyTrigger_put_RandomDelay
-};
-
-static HRESULT DailyTrigger_create(ITrigger **trigger)
-{
-    DailyTrigger *daily_trigger;
-
-    daily_trigger = malloc(sizeof(*daily_trigger));
-    if (!daily_trigger)
-        return E_OUTOFMEMORY;
-
-    daily_trigger->IDailyTrigger_iface.lpVtbl = &DailyTrigger_vtbl;
-    daily_trigger->ref = 1;
-    daily_trigger->interval = 1;
-    daily_trigger->start_boundary = NULL;
-    daily_trigger->end_boundary = NULL;
-    daily_trigger->enabled = TRUE;
-#ifdef __LIBERNT__
-    daily_trigger->id = NULL;
-    daily_trigger->execution_time_limit = NULL;
-    daily_trigger->random_delay = NULL;
-    daily_trigger->repetition = NULL;
-#endif
-
-    *trigger = (ITrigger*)&daily_trigger->IDailyTrigger_iface;
-    return S_OK;
-}
-
-typedef struct {
-    IRegistrationTrigger IRegistrationTrigger_iface;
-    BOOL enabled;
-    LONG ref;
-#ifdef __LIBERNT__
-    WCHAR *id;
-    WCHAR *start_boundary;
-    WCHAR *end_boundary;
-    WCHAR *execution_time_limit;
-    WCHAR *delay;
-    IRepetitionPattern *repetition;
-#endif
-} RegistrationTrigger;
-
-static inline RegistrationTrigger *impl_from_IRegistrationTrigger(IRegistrationTrigger *iface)
-{
-    return CONTAINING_RECORD(iface, RegistrationTrigger, IRegistrationTrigger_iface);
-}
-
-static HRESULT WINAPI RegistrationTrigger_QueryInterface(IRegistrationTrigger *iface, REFIID riid, void **ppv)
-{
-    RegistrationTrigger *This = impl_from_IRegistrationTrigger(iface);
-
-    TRACE("(%p)->(%s %p)\n", This, debugstr_guid(riid), ppv);
-
-    if(IsEqualGUID(&IID_IUnknown, riid) ||
-       IsEqualGUID(&IID_IDispatch, riid) ||
-       IsEqualGUID(&IID_ITrigger, riid) ||
-       IsEqualGUID(&IID_IRegistrationTrigger, riid))
-    {
-        *ppv = &This->IRegistrationTrigger_iface;
-    }
-    else
-    {
-        FIXME("unsupported riid %s\n", debugstr_guid(riid));
-        *ppv = NULL;
-        return E_NOINTERFACE;
-    }
-
-    IUnknown_AddRef((IUnknown*)*ppv);
-    return S_OK;
-}
-
-static ULONG WINAPI RegistrationTrigger_AddRef(IRegistrationTrigger *iface)
-{
-    RegistrationTrigger *This = impl_from_IRegistrationTrigger(iface);
-    LONG ref = InterlockedIncrement(&This->ref);
-
-    TRACE("(%p) ref=%ld\n", This, ref);
-
-    return ref;
-}
-
-static ULONG WINAPI RegistrationTrigger_Release(IRegistrationTrigger *iface)
-{
-    RegistrationTrigger *This = impl_from_IRegistrationTrigger(iface);
-    LONG ref = InterlockedDecrement(&This->ref);
-
-    TRACE("(%p) ref=%ld\n", This, ref);
-
-    if(!ref)
-    {
-        TRACE("destroying %p\n", iface);
-#ifdef __LIBERNT__
-        free(This->id);
-        free(This->start_boundary);
-        free(This->end_boundary);
-        free(This->execution_time_limit);
-        free(This->delay);
-        if (This->repetition) IRepetitionPattern_Release(This->repetition);
-#endif
-        free(This);
-    }
-
-    return ref;
-}
-
-static HRESULT WINAPI RegistrationTrigger_GetTypeInfoCount(IRegistrationTrigger *iface, UINT *count)
-{
-    RegistrationTrigger *This = impl_from_IRegistrationTrigger(iface);
-    FIXME("(%p)->(%p)\n", This, count);
-    return E_NOTIMPL;
-}
-
-static HRESULT WINAPI RegistrationTrigger_GetTypeInfo(IRegistrationTrigger *iface, UINT index, LCID lcid, ITypeInfo **info)
-{
-    RegistrationTrigger *This = impl_from_IRegistrationTrigger(iface);
-    FIXME("(%p)->(%u %lu %p)\n", This, index, lcid, info);
-    return E_NOTIMPL;
-}
-
-static HRESULT WINAPI RegistrationTrigger_GetIDsOfNames(IRegistrationTrigger *iface, REFIID riid, LPOLESTR *names,
-                                            UINT count, LCID lcid, DISPID *dispid)
-{
-    RegistrationTrigger *This = impl_from_IRegistrationTrigger(iface);
-    FIXME("(%p)->(%s %p %u %lu %p)\n", This, debugstr_guid(riid), names, count, lcid, dispid);
-    return E_NOTIMPL;
-}
-
-static HRESULT WINAPI RegistrationTrigger_Invoke(IRegistrationTrigger *iface, DISPID dispid, REFIID riid, LCID lcid, WORD flags,
-                                     DISPPARAMS *params, VARIANT *result, EXCEPINFO *excepinfo, UINT *argerr)
-{
-    RegistrationTrigger *This = impl_from_IRegistrationTrigger(iface);
-    FIXME("(%p)->(%ld %s %lx %x %p %p %p %p)\n", This, dispid, debugstr_guid(riid), lcid, flags,
-          params, result, excepinfo, argerr);
-    return E_NOTIMPL;
-}
-
-static HRESULT WINAPI RegistrationTrigger_get_Type(IRegistrationTrigger *iface, TASK_TRIGGER_TYPE2 *type)
-{
-#ifdef __LIBERNT__
-    RegistrationTrigger *This = impl_from_IRegistrationTrigger(iface);
-
-    TRACE("(%p)->(%p)\n", This, type);
-
-    if (!type) return E_POINTER;
-
-    *type = TASK_TRIGGER_REGISTRATION;
-    return S_OK;
-#else
-    RegistrationTrigger *This = impl_from_IRegistrationTrigger(iface);
-    FIXME("(%p)->(%p)\n", This, type);
-    return E_NOTIMPL;
-#endif
-}
-
-static HRESULT WINAPI RegistrationTrigger_get_Id(IRegistrationTrigger *iface, BSTR *id)
-{
-#ifdef __LIBERNT__
-    RegistrationTrigger *This = impl_from_IRegistrationTrigger(iface);
-
-    TRACE("(%p)->(%p)\n", This, id);
-
-    return task_get_string(This->id, id);
-#else
-    RegistrationTrigger *This = impl_from_IRegistrationTrigger(iface);
-    FIXME("(%p)->(%p)\n", This, id);
-    return E_NOTIMPL;
-#endif
-}
-
-static HRESULT WINAPI RegistrationTrigger_put_Id(IRegistrationTrigger *iface, BSTR id)
-{
-#ifdef __LIBERNT__
-    RegistrationTrigger *This = impl_from_IRegistrationTrigger(iface);
-
-    TRACE("(%p)->(%s)\n", This, debugstr_w(id));
-
-    return task_put_string(&This->id, id);
-#else
-    RegistrationTrigger *This = impl_from_IRegistrationTrigger(iface);
-    FIXME("(%p)->(%s)\n", This, debugstr_w(id));
-    return E_NOTIMPL;
-#endif
-}
-
-static HRESULT WINAPI RegistrationTrigger_get_Repetition(IRegistrationTrigger *iface, IRepetitionPattern **repeat)
-{
-#ifdef __LIBERNT__
-    RegistrationTrigger *This = impl_from_IRegistrationTrigger(iface);
-
-    TRACE("(%p)->(%p)\n", This, repeat);
-
-    if (!repeat) return E_POINTER;
-
-    if (!This->repetition)
-    {
-        HRESULT hr = RepetitionPattern_create(&This->repetition);
-        if (FAILED(hr)) return hr;
-    }
-
-    IRepetitionPattern_AddRef(This->repetition);
-    *repeat = This->repetition;
-    return S_OK;
-#else
-    RegistrationTrigger *This = impl_from_IRegistrationTrigger(iface);
-
-    TRACE("(%p)->(%p)\n", This, repeat);
-
-    if (!repeat) return E_POINTER;
-
-    return RepetitionPattern_create(repeat);
-#endif
-}
-
-static HRESULT WINAPI RegistrationTrigger_put_Repetition(IRegistrationTrigger *iface, IRepetitionPattern *repeat)
-{
-    RegistrationTrigger *This = impl_from_IRegistrationTrigger(iface);
-    FIXME("(%p)->(%p)\n", This, repeat);
-    return E_NOTIMPL;
-}
-
-static HRESULT WINAPI RegistrationTrigger_get_ExecutionTimeLimit(IRegistrationTrigger *iface, BSTR *limit)
-{
-#ifdef __LIBERNT__
-    RegistrationTrigger *This = impl_from_IRegistrationTrigger(iface);
-
-    TRACE("(%p)->(%p)\n", This, limit);
-
-    return task_get_string(This->execution_time_limit, limit);
-#else
-    RegistrationTrigger *This = impl_from_IRegistrationTrigger(iface);
-    FIXME("(%p)->(%p)\n", This, limit);
-    return E_NOTIMPL;
-#endif
-}
-
-static HRESULT WINAPI RegistrationTrigger_put_ExecutionTimeLimit(IRegistrationTrigger *iface, BSTR limit)
-{
-#ifdef __LIBERNT__
-    RegistrationTrigger *This = impl_from_IRegistrationTrigger(iface);
-
-    TRACE("(%p)->(%s)\n", This, debugstr_w(limit));
-
-    return task_put_string(&This->execution_time_limit, limit);
-#else
-    RegistrationTrigger *This = impl_from_IRegistrationTrigger(iface);
-    FIXME("(%p)->(%s)\n", This, debugstr_w(limit));
-    return E_NOTIMPL;
-#endif
-}
-
-static HRESULT WINAPI RegistrationTrigger_get_StartBoundary(IRegistrationTrigger *iface, BSTR *start)
-{
-#ifdef __LIBERNT__
-    RegistrationTrigger *This = impl_from_IRegistrationTrigger(iface);
-
-    TRACE("(%p)->(%p)\n", This, start);
-
-    return task_get_string(This->start_boundary, start);
-#else
-    RegistrationTrigger *This = impl_from_IRegistrationTrigger(iface);
-    FIXME("(%p)->(%p)\n", This, start);
-    return E_NOTIMPL;
-#endif
-}
-
-static HRESULT WINAPI RegistrationTrigger_put_StartBoundary(IRegistrationTrigger *iface, BSTR start)
-{
-#ifdef __LIBERNT__
-    RegistrationTrigger *This = impl_from_IRegistrationTrigger(iface);
-
-    TRACE("(%p)->(%s)\n", This, debugstr_w(start));
-
-    return task_put_string(&This->start_boundary, start);
-#else
-    RegistrationTrigger *This = impl_from_IRegistrationTrigger(iface);
-    FIXME("(%p)->(%s)\n", This, debugstr_w(start));
-    return E_NOTIMPL;
-#endif
-}
-
-static HRESULT WINAPI RegistrationTrigger_get_EndBoundary(IRegistrationTrigger *iface, BSTR *end)
-{
-#ifdef __LIBERNT__
-    RegistrationTrigger *This = impl_from_IRegistrationTrigger(iface);
-
-    TRACE("(%p)->(%p)\n", This, end);
-
-    return task_get_string(This->end_boundary, end);
-#else
-    RegistrationTrigger *This = impl_from_IRegistrationTrigger(iface);
-    FIXME("(%p)->(%p)\n", This, end);
-    return E_NOTIMPL;
-#endif
-}
-
-static HRESULT WINAPI RegistrationTrigger_put_EndBoundary(IRegistrationTrigger *iface, BSTR end)
-{
-#ifdef __LIBERNT__
-    RegistrationTrigger *This = impl_from_IRegistrationTrigger(iface);
-
-    TRACE("(%p)->(%s)\n", This, debugstr_w(end));
-
-    return task_put_string(&This->end_boundary, end);
-#else
-    RegistrationTrigger *This = impl_from_IRegistrationTrigger(iface);
-    FIXME("(%p)->(%s)\n", This, debugstr_w(end));
-    return E_NOTIMPL;
-#endif
-}
-
-static HRESULT WINAPI RegistrationTrigger_get_Enabled(IRegistrationTrigger *iface, VARIANT_BOOL *enabled)
-{
-    RegistrationTrigger *This = impl_from_IRegistrationTrigger(iface);
-
-    TRACE("(%p)->(%p)\n", This, enabled);
-
-    if (!enabled) return E_POINTER;
-
-    *enabled = This->enabled ? VARIANT_TRUE : VARIANT_FALSE;
-    return S_OK;
-}
-
-static HRESULT WINAPI RegistrationTrigger_put_Enabled(IRegistrationTrigger *iface, VARIANT_BOOL enabled)
-{
-    RegistrationTrigger *This = impl_from_IRegistrationTrigger(iface);
-
-    TRACE("(%p)->(%x)\n", This, enabled);
-
-    This->enabled = !!enabled;
-    return S_OK;
-}
-
-static HRESULT WINAPI RegistrationTrigger_get_Delay(IRegistrationTrigger *iface, BSTR *pDelay)
-{
-#ifdef __LIBERNT__
-    RegistrationTrigger *This = impl_from_IRegistrationTrigger(iface);
-
-    TRACE("(%p)->(%p)\n", This, pDelay);
-
-    return task_get_string(This->delay, pDelay);
-#else
-    RegistrationTrigger *This = impl_from_IRegistrationTrigger(iface);
-    FIXME("(%p)->(%p)\n", This, pDelay);
-    return E_NOTIMPL;
-#endif
-}
-
-static HRESULT WINAPI RegistrationTrigger_put_Delay(IRegistrationTrigger *iface, BSTR delay)
-{
-#ifdef __LIBERNT__
-    RegistrationTrigger *This = impl_from_IRegistrationTrigger(iface);
-
-    TRACE("(%p)->(%s)\n", This, debugstr_w(delay));
-
-    return task_put_string(&This->delay, delay);
-#else
-    RegistrationTrigger *This = impl_from_IRegistrationTrigger(iface);
-    FIXME("(%p)->(%s)\n", This, debugstr_w(delay));
-    return E_NOTIMPL;
-#endif
-}
-
-static const IRegistrationTriggerVtbl RegistrationTrigger_vtbl = {
-    RegistrationTrigger_QueryInterface,
-    RegistrationTrigger_AddRef,
-    RegistrationTrigger_Release,
-    RegistrationTrigger_GetTypeInfoCount,
-    RegistrationTrigger_GetTypeInfo,
-    RegistrationTrigger_GetIDsOfNames,
-    RegistrationTrigger_Invoke,
-    RegistrationTrigger_get_Type,
-    RegistrationTrigger_get_Id,
-    RegistrationTrigger_put_Id,
-    RegistrationTrigger_get_Repetition,
-    RegistrationTrigger_put_Repetition,
-    RegistrationTrigger_get_ExecutionTimeLimit,
-    RegistrationTrigger_put_ExecutionTimeLimit,
-    RegistrationTrigger_get_StartBoundary,
-    RegistrationTrigger_put_StartBoundary,
-    RegistrationTrigger_get_EndBoundary,
-    RegistrationTrigger_put_EndBoundary,
-    RegistrationTrigger_get_Enabled,
-    RegistrationTrigger_put_Enabled,
-    RegistrationTrigger_get_Delay,
-    RegistrationTrigger_put_Delay
-};
-
-static HRESULT RegistrationTrigger_create(ITrigger **trigger)
-{
-    RegistrationTrigger *registration_trigger;
-
-    registration_trigger = malloc(sizeof(*registration_trigger));
-    if (!registration_trigger)
-        return E_OUTOFMEMORY;
-
-    registration_trigger->IRegistrationTrigger_iface.lpVtbl = &RegistrationTrigger_vtbl;
-    registration_trigger->ref = 1;
-    registration_trigger->enabled = TRUE;
-#ifdef __LIBERNT__
-    registration_trigger->id = NULL;
-    registration_trigger->start_boundary = NULL;
-    registration_trigger->end_boundary = NULL;
-    registration_trigger->execution_time_limit = NULL;
-    registration_trigger->delay = NULL;
-    registration_trigger->repetition = NULL;
-#endif
-
-    *trigger = (ITrigger*)&registration_trigger->IRegistrationTrigger_iface;
-    return S_OK;
-}
-
-typedef struct {
-    ILogonTrigger ILogonTrigger_iface;
-    BOOL enabled;
-    LONG ref;
-    WCHAR *user_id;
-    WCHAR *id;
-    WCHAR *execution_time_limit;
-    WCHAR *start_boundary;
-    WCHAR *end_boundary;
-    WCHAR *delay;
-#ifdef __LIBERNT__
-    IRepetitionPattern *repetition;
-#endif
-} LogonTrigger;
-
-static inline LogonTrigger *impl_from_ILogonTrigger(ILogonTrigger *iface)
-{
-    return CONTAINING_RECORD(iface, LogonTrigger, ILogonTrigger_iface);
-}
-
-static HRESULT WINAPI LogonTrigger_QueryInterface(ILogonTrigger *iface, REFIID riid, void **ppv)
-{
-    LogonTrigger *This = impl_from_ILogonTrigger(iface);
-
-    TRACE("(%p)->(%s %p)\n", This, debugstr_guid(riid), ppv);
-
-    if(IsEqualGUID(&IID_IUnknown, riid) ||
-       IsEqualGUID(&IID_IDispatch, riid) ||
-       IsEqualGUID(&IID_ITrigger, riid) ||
-       IsEqualGUID(&IID_ILogonTrigger, riid))
-    {
-        *ppv = &This->ILogonTrigger_iface;
-    }
-    else
-    {
-        FIXME("unsupported riid %s\n", debugstr_guid(riid));
-        *ppv = NULL;
-        return E_NOINTERFACE;
-    }
-
-    IUnknown_AddRef((IUnknown*)*ppv);
-    return S_OK;
-}
-
-static ULONG WINAPI LogonTrigger_AddRef(ILogonTrigger *iface)
-{
-    LogonTrigger *This = impl_from_ILogonTrigger(iface);
-    LONG ref = InterlockedIncrement(&This->ref);
-    TRACE("(%p) ref=%ld\n", This, ref);
-
-    return ref;
-}
-
-static ULONG WINAPI LogonTrigger_Release(ILogonTrigger *iface)
-{
-    LogonTrigger *This = impl_from_ILogonTrigger(iface);
-    LONG ref = InterlockedDecrement(&This->ref);
-
-    TRACE("(%p) ref=%ld\n", This, ref);
-
-    if(!ref)
-    {
-        TRACE("destroying %p\n", iface);
-        free(This->user_id);
-        free(This->id);
-        free(This->execution_time_limit);
-        free(This->start_boundary);
-        free(This->end_boundary);
-        free(This->delay);
-#ifdef __LIBERNT__
-        if (This->repetition) IRepetitionPattern_Release(This->repetition);
-#endif
-        free(This);
-    }
-
-    return ref;
-}
-
-static HRESULT WINAPI LogonTrigger_GetTypeInfoCount(ILogonTrigger *iface, UINT *count)
-{
-    LogonTrigger *This = impl_from_ILogonTrigger(iface);
-    FIXME("(%p)->(%p)\n", This, count);
-    return E_NOTIMPL;
-}
-
-static HRESULT WINAPI LogonTrigger_GetTypeInfo(ILogonTrigger *iface, UINT index, LCID lcid, ITypeInfo **info)
-{
-    LogonTrigger *This = impl_from_ILogonTrigger(iface);
-    FIXME("(%p)->(%u %lu %p)\n", This, index, lcid, info);
-    return E_NOTIMPL;
-}
-
-static HRESULT WINAPI LogonTrigger_GetIDsOfNames(ILogonTrigger *iface, REFIID riid, LPOLESTR *names,
-                                        UINT count, LCID lcid, DISPID *dispid)
-{
-    LogonTrigger *This = impl_from_ILogonTrigger(iface);
-    FIXME("(%p)->(%s %p %u %lu %p)\n", This, debugstr_guid(riid), names, count, lcid, dispid);
-    return E_NOTIMPL;
-}
-
-static HRESULT WINAPI LogonTrigger_Invoke(ILogonTrigger *iface, DISPID dispid, REFIID riid, LCID lcid, WORD flags,
-                                 DISPPARAMS *params, VARIANT *result, EXCEPINFO *excepinfo, UINT *argerr)
-{
-    LogonTrigger *This = impl_from_ILogonTrigger(iface);
-    FIXME("(%p)->(%ld %s %lx %x %p %p %p %p)\n", This, dispid, debugstr_guid(riid), lcid, flags,
-          params, result, excepinfo, argerr);
-    return E_NOTIMPL;
-}
-
-static HRESULT WINAPI LogonTrigger_get_Type(ILogonTrigger *iface, TASK_TRIGGER_TYPE2 *type)
-{
-    LogonTrigger *This = impl_from_ILogonTrigger(iface);
-
-    TRACE("(%p)->(%p)\n", This, type);
-
-    if (!type) return E_POINTER;
-
-    *type = TASK_TRIGGER_LOGON;
-    return S_OK;
-}
-
-static HRESULT WINAPI LogonTrigger_get_Id(ILogonTrigger *iface, BSTR *id)
-{
-    LogonTrigger *This = impl_from_ILogonTrigger(iface);
-
-    TRACE("(%p)->(%p)\n", This, id);
-
-    if (!id) return E_POINTER;
-
-    if (!This->id) *id = NULL;
-    else if (!(*id = SysAllocString(This->id))) return E_OUTOFMEMORY;
-
-    return S_OK;
-}
-
-static HRESULT WINAPI LogonTrigger_put_Id(ILogonTrigger *iface, BSTR id)
-{
-    LogonTrigger *This = impl_from_ILogonTrigger(iface);
-    WCHAR *str = NULL;
-
-    TRACE("(%p)->(%s)\n", This, debugstr_w(id));
-
-    if (id && !(str = wcsdup(id))) return E_OUTOFMEMORY;
-    free(This->id);
-    This->id = str;
-    return S_OK;
-}
-
-static HRESULT WINAPI LogonTrigger_get_Repetition(ILogonTrigger *iface, IRepetitionPattern **repeat)
-{
-#ifdef __LIBERNT__
-    LogonTrigger *This = impl_from_ILogonTrigger(iface);
-
-    TRACE("(%p)->(%p)\n", This, repeat);
-
-    if (!repeat) return E_POINTER;
-
-    if (!This->repetition)
-    {
-        HRESULT hr = RepetitionPattern_create(&This->repetition);
-        if (FAILED(hr)) return hr;
-    }
-
-    IRepetitionPattern_AddRef(This->repetition);
-    *repeat = This->repetition;
-    return S_OK;
-#else
-    LogonTrigger *This = impl_from_ILogonTrigger(iface);
-
-    TRACE("(%p)->(%p)\n", This, repeat);
-
-    if (!repeat) return E_POINTER;
-
-    return RepetitionPattern_create(repeat);
-#endif
-}
-
-static HRESULT WINAPI LogonTrigger_put_Repetition(ILogonTrigger *iface, IRepetitionPattern *repeat)
-{
-    LogonTrigger *This = impl_from_ILogonTrigger(iface);
-    FIXME("(%p)->(%p)\n", This, repeat);
-    return E_NOTIMPL;
-}
-
-static HRESULT WINAPI LogonTrigger_get_ExecutionTimeLimit(ILogonTrigger *iface, BSTR *limit)
-{
-    LogonTrigger *This = impl_from_ILogonTrigger(iface);
-
-    TRACE("(%p)->(%p)\n", This, limit);
-
-    if (!limit) return E_POINTER;
-
-    if (!This->execution_time_limit) *limit = NULL;
-    else if (!(*limit = SysAllocString(This->execution_time_limit))) return E_OUTOFMEMORY;
-
-    return S_OK;
-}
-
-static HRESULT WINAPI LogonTrigger_put_ExecutionTimeLimit(ILogonTrigger *iface, BSTR limit)
-{
-    LogonTrigger *This = impl_from_ILogonTrigger(iface);
-    WCHAR *str = NULL;
-
-    TRACE("(%p)->(%s)\n", This, debugstr_w(limit));
-
-    if (limit && !(str = wcsdup(limit))) return E_OUTOFMEMORY;
-    free(This->execution_time_limit);
-    This->execution_time_limit = str;
-    return S_OK;
-}
-
-static HRESULT WINAPI LogonTrigger_get_StartBoundary(ILogonTrigger *iface, BSTR *start)
-{
-    LogonTrigger *This = impl_from_ILogonTrigger(iface);
-
-    TRACE("(%p)->(%p)\n", This, start);
-
-    if (!start) return E_POINTER;
-
-    if (!This->start_boundary) *start = NULL;
-    else if (!(*start = SysAllocString(This->start_boundary))) return E_OUTOFMEMORY;
-
-    return S_OK;
-}
-
-static HRESULT WINAPI LogonTrigger_put_StartBoundary(ILogonTrigger *iface, BSTR start)
-{
-    LogonTrigger *This = impl_from_ILogonTrigger(iface);
-    WCHAR *str = NULL;
-
-    TRACE("(%p)->(%s)\n", This, debugstr_w(start));
-
-    if (start && !(str = wcsdup(start))) return E_OUTOFMEMORY;
-    free(This->start_boundary);
-    This->start_boundary = str;
-    return S_OK;
-}
-
-static HRESULT WINAPI LogonTrigger_get_EndBoundary(ILogonTrigger *iface, BSTR *end)
-{
-    LogonTrigger *This = impl_from_ILogonTrigger(iface);
-
-    TRACE("(%p)->(%p)\n", This, end);
-
-    if (!end) return E_POINTER;
-
-    if (!This->end_boundary) *end = NULL;
-    else if (!(*end = SysAllocString(This->end_boundary))) return E_OUTOFMEMORY;
-
-    return S_OK;
-}
-
-static HRESULT WINAPI LogonTrigger_put_EndBoundary(ILogonTrigger *iface, BSTR end)
-{
-    LogonTrigger *This = impl_from_ILogonTrigger(iface);
-    WCHAR *str = NULL;
-
-    TRACE("(%p)->(%s)\n", This, debugstr_w(end));
-
-    if (end && !(str = wcsdup(end))) return E_OUTOFMEMORY;
-    free(This->end_boundary);
-    This->end_boundary = str;
-    return S_OK;
-}
-
-static HRESULT WINAPI LogonTrigger_get_Enabled(ILogonTrigger *iface, VARIANT_BOOL *enabled)
-{
-    LogonTrigger *This = impl_from_ILogonTrigger(iface);
-
-    TRACE("(%p)->(%p)\n", This, enabled);
-
-    if (!enabled) return E_POINTER;
-
-    *enabled = This->enabled ? VARIANT_TRUE : VARIANT_FALSE;
-    return S_OK;
-}
-
-static HRESULT WINAPI LogonTrigger_put_Enabled(ILogonTrigger *iface, VARIANT_BOOL enabled)
-{
-    LogonTrigger *This = impl_from_ILogonTrigger(iface);
-
-    TRACE("(%p)->(%x)\n", This, enabled);
-
-    This->enabled = !!enabled;
-    return S_OK;
-}
-
-static HRESULT WINAPI LogonTrigger_get_Delay(ILogonTrigger *iface, BSTR *pDelay)
-{
-    LogonTrigger *This = impl_from_ILogonTrigger(iface);
-
-    TRACE("(%p)->(%p)\n", This, pDelay);
-
-    if (!pDelay) return E_POINTER;
-
-    if (!This->delay) *pDelay = NULL;
-    else if (!(*pDelay = SysAllocString(This->delay))) return E_OUTOFMEMORY;
-
-    return S_OK;
-}
-
-static HRESULT WINAPI LogonTrigger_put_Delay(ILogonTrigger *iface, BSTR delay)
-{
-    LogonTrigger *This = impl_from_ILogonTrigger(iface);
-    WCHAR *str = NULL;
-
-    TRACE("(%p)->(%s)\n", This, debugstr_w(delay));
-
-    if (delay && !(str = wcsdup(delay))) return E_OUTOFMEMORY;
-    free(This->delay);
-    This->delay = str;
-    return S_OK;
-}
-
-static HRESULT WINAPI LogonTrigger_get_UserId(ILogonTrigger *iface, BSTR *pUser)
-{
-    LogonTrigger *This = impl_from_ILogonTrigger(iface);
-
-    TRACE("(%p)->(%p)\n", This, pUser);
-
-    if (!pUser) return E_POINTER;
-
-    if (!This->user_id) *pUser = NULL;
-    else if (!(*pUser = SysAllocString(This->user_id))) return E_OUTOFMEMORY;
-
-    return S_OK;
-}
-
-static HRESULT WINAPI LogonTrigger_put_UserId(ILogonTrigger *iface, BSTR user)
-{
-    LogonTrigger *This = impl_from_ILogonTrigger(iface);
-    WCHAR *str = NULL;
-
-    TRACE("(%p)->(%s)\n", This, debugstr_w(user));
-
-    if (user && !(str = wcsdup(user))) return E_OUTOFMEMORY;
-    free(This->user_id);
-    This->user_id = str;
-    return S_OK;
-}
-
-static const ILogonTriggerVtbl LogonTrigger_vtbl = {
-    LogonTrigger_QueryInterface,
-    LogonTrigger_AddRef,
-    LogonTrigger_Release,
-    LogonTrigger_GetTypeInfoCount,
-    LogonTrigger_GetTypeInfo,
-    LogonTrigger_GetIDsOfNames,
-    LogonTrigger_Invoke,
-    LogonTrigger_get_Type,
-    LogonTrigger_get_Id,
-    LogonTrigger_put_Id,
-    LogonTrigger_get_Repetition,
-    LogonTrigger_put_Repetition,
-    LogonTrigger_get_ExecutionTimeLimit,
-    LogonTrigger_put_ExecutionTimeLimit,
-    LogonTrigger_get_StartBoundary,
-    LogonTrigger_put_StartBoundary,
-    LogonTrigger_get_EndBoundary,
-    LogonTrigger_put_EndBoundary,
-    LogonTrigger_get_Enabled,
-    LogonTrigger_put_Enabled,
-    LogonTrigger_get_Delay,
-    LogonTrigger_put_Delay,
-    LogonTrigger_get_UserId,
-    LogonTrigger_put_UserId
-};
-
-static HRESULT LogonTrigger_create(ITrigger **trigger)
-{
-    LogonTrigger *logon_trigger;
-
-    logon_trigger = malloc(sizeof(*logon_trigger));
-    if (!logon_trigger)
-        return E_OUTOFMEMORY;
-
-    logon_trigger->ILogonTrigger_iface.lpVtbl = &LogonTrigger_vtbl;
-    logon_trigger->ref = 1;
-    logon_trigger->enabled = TRUE;
-    logon_trigger->user_id = NULL;
-    logon_trigger->id = NULL;
-    logon_trigger->execution_time_limit = NULL;
-    logon_trigger->start_boundary = NULL;
-    logon_trigger->end_boundary = NULL;
-    logon_trigger->delay = NULL;
-#ifdef __LIBERNT__
-    logon_trigger->repetition = NULL;
-#endif
-
-    *trigger = (ITrigger*)&logon_trigger->ILogonTrigger_iface;
     return S_OK;
 }
 
@@ -1543,33 +378,49 @@ static ULONG WINAPI TriggerCollection_Release(ITriggerCollection *iface)
 
 static HRESULT WINAPI TriggerCollection_GetTypeInfoCount(ITriggerCollection *iface, UINT *count)
 {
+#ifdef __LIBERNT__
+    return dispatch_get_type_info_count(count);
+#else
     trigger_collection *This = impl_from_ITriggerCollection(iface);
     FIXME("(%p)->(%p)\n", This, count);
     return E_NOTIMPL;
+#endif
 }
 
 static HRESULT WINAPI TriggerCollection_GetTypeInfo(ITriggerCollection *iface, UINT index, LCID lcid, ITypeInfo **info)
 {
+#ifdef __LIBERNT__
+    return dispatch_get_type_info(&IID_ITriggerCollection, index, info);
+#else
     trigger_collection *This = impl_from_ITriggerCollection(iface);
     FIXME("(%p)->(%u %lu %p)\n", This, index, lcid, info);
     return E_NOTIMPL;
+#endif
 }
 
 static HRESULT WINAPI TriggerCollection_GetIDsOfNames(ITriggerCollection *iface, REFIID riid, LPOLESTR *names,
                                                    UINT count, LCID lcid, DISPID *dispid)
 {
+#ifdef __LIBERNT__
+    return dispatch_get_ids_of_names(&IID_ITriggerCollection, names, count, dispid);
+#else
     trigger_collection *This = impl_from_ITriggerCollection(iface);
     FIXME("(%p)->(%s %p %u %lu %p)\n", This, debugstr_guid(riid), names, count, lcid, dispid);
     return E_NOTIMPL;
+#endif
 }
 
 static HRESULT WINAPI TriggerCollection_Invoke(ITriggerCollection *iface, DISPID dispid, REFIID riid, LCID lcid, WORD flags,
                                                DISPPARAMS *params, VARIANT *result, EXCEPINFO *excepinfo, UINT *argerr)
 {
+#ifdef __LIBERNT__
+    return dispatch_invoke(iface, &IID_ITriggerCollection, dispid, flags, params, result, excepinfo, argerr);
+#else
     trigger_collection *This = impl_from_ITriggerCollection(iface);
     FIXME("(%p)->(%ld %s %lx %x %p %p %p %p)\n", This, dispid, debugstr_guid(riid), lcid, flags,
           params, result, excepinfo, argerr);
     return E_NOTIMPL;
+#endif
 }
 
 static HRESULT WINAPI TriggerCollection_get_Count(ITriggerCollection *iface, LONG *count)
@@ -1613,78 +464,41 @@ static HRESULT WINAPI TriggerCollection_get_Item(ITriggerCollection *iface, LONG
 static HRESULT WINAPI TriggerCollection_get__NewEnum(ITriggerCollection *iface, IUnknown **penum)
 {
     trigger_collection *This = impl_from_ITriggerCollection(iface);
-    FIXME("(%p)->(%p)\n", This, penum);
-    return E_NOTIMPL;
+
+    TRACE("(%p)->(%p)\n", This, penum);
+
+    return dispatch_new_enum((IDispatch **)This->items, This->count, penum);
+}
+
+static HRESULT trigger_collection_add(ITriggerCollection *iface, ITrigger *trigger)
+{
+    trigger_collection *This = impl_from_ITriggerCollection(iface);
+    ITrigger **items;
+
+    items = realloc(This->items, (This->count + 1) * sizeof(*items));
+    if (!items) return E_OUTOFMEMORY;
+    ITrigger_AddRef(trigger);
+    This->items = items;
+    This->items[This->count++] = trigger;
+    return S_OK;
 }
 
 static HRESULT WINAPI TriggerCollection_Create(ITriggerCollection *iface, TASK_TRIGGER_TYPE2 type, ITrigger **trigger)
 {
-#ifdef __LIBERNT__
-    trigger_collection *This = impl_from_ITriggerCollection(iface);
-    ITrigger *created, **items;
+    ITrigger *created;
     HRESULT hr;
 
-    TRACE("(%p)->(%d %p)\n", This, type, trigger);
+    TRACE("(%p)->(%d %p)\n", iface, type, trigger);
 
-    switch(type) {
-    case TASK_TRIGGER_DAILY:
-        hr = DailyTrigger_create(&created);
-        break;
-    case TASK_TRIGGER_REGISTRATION:
-        hr = RegistrationTrigger_create(&created);
-        break;
-    case TASK_TRIGGER_LOGON:
-        hr = LogonTrigger_create(&created);
-        break;
-    case TASK_TRIGGER_EVENT:
-    case TASK_TRIGGER_TIME:
-    case TASK_TRIGGER_WEEKLY:
-    case TASK_TRIGGER_MONTHLY:
-    case TASK_TRIGGER_MONTHLYDOW:
-    case TASK_TRIGGER_IDLE:
-    case TASK_TRIGGER_BOOT:
-    case TASK_TRIGGER_SESSION_STATE_CHANGE:
-        FIXME("Unimplemented type %d\n", type);
-        return E_NOTIMPL;
-    default:
-        return E_INVALIDARG;
-    }
-    if (FAILED(hr)) return hr;
-
-    items = realloc(This->items, (This->count + 1) * sizeof(*items));
-    if (!items)
+    if (FAILED(hr = Trigger_create(type, &created))) return hr;
+    hr = trigger_collection_add(iface, created);
+    if (SUCCEEDED(hr) && trigger)
     {
-        ITrigger_Release(created);
-        return E_OUTOFMEMORY;
-    }
-    This->items = items;
-    This->items[This->count++] = created;
-
-    if (trigger)
-    {
-        ITrigger_AddRef(created);
         *trigger = created;
+        return hr;
     }
-    return S_OK;
-#else
-    trigger_collection *This = impl_from_ITriggerCollection(iface);
-
-    TRACE("(%p)->(%d %p)\n", This, type, trigger);
-
-    switch(type) {
-    case TASK_TRIGGER_DAILY:
-        return DailyTrigger_create(trigger);
-    case TASK_TRIGGER_REGISTRATION:
-        return RegistrationTrigger_create(trigger);
-    case TASK_TRIGGER_LOGON:
-        return LogonTrigger_create(trigger);
-    default:
-        FIXME("Unimplemented type %d\n", type);
-        return E_NOTIMPL;
-    }
-
-    return S_OK;
-#endif
+    ITrigger_Release(created);
+    return hr;
 }
 
 static HRESULT WINAPI TriggerCollection_Remove(ITriggerCollection *iface, VARIANT index)
@@ -1812,29 +626,45 @@ static HRESULT WINAPI RegistrationInfo_QueryInterface(IRegistrationInfo *iface, 
 
 static HRESULT WINAPI RegistrationInfo_GetTypeInfoCount(IRegistrationInfo *iface, UINT *count)
 {
+#ifdef __LIBERNT__
+    return dispatch_get_type_info_count(count);
+#else
     FIXME("%p,%p: stub\n", iface, count);
     return E_NOTIMPL;
+#endif
 }
 
 static HRESULT WINAPI RegistrationInfo_GetTypeInfo(IRegistrationInfo *iface, UINT index, LCID lcid, ITypeInfo **info)
 {
+#ifdef __LIBERNT__
+    return dispatch_get_type_info(&IID_IRegistrationInfo, index, info);
+#else
     FIXME("%p,%u,%lu,%p: stub\n", iface, index, lcid, info);
     return E_NOTIMPL;
+#endif
 }
 
 static HRESULT WINAPI RegistrationInfo_GetIDsOfNames(IRegistrationInfo *iface, REFIID riid, LPOLESTR *names,
                                                    UINT count, LCID lcid, DISPID *dispid)
 {
+#ifdef __LIBERNT__
+    return dispatch_get_ids_of_names(&IID_IRegistrationInfo, names, count, dispid);
+#else
     FIXME("%p,%s,%p,%u,%lu,%p: stub\n", iface, debugstr_guid(riid), names, count, lcid, dispid);
     return E_NOTIMPL;
+#endif
 }
 
 static HRESULT WINAPI RegistrationInfo_Invoke(IRegistrationInfo *iface, DISPID dispid, REFIID riid, LCID lcid, WORD flags,
                                             DISPPARAMS *params, VARIANT *result, EXCEPINFO *excepinfo, UINT *argerr)
 {
+#ifdef __LIBERNT__
+    return dispatch_invoke(iface, &IID_IRegistrationInfo, dispid, flags, params, result, excepinfo, argerr);
+#else
     FIXME("%p,%ld,%s,%04lx,%04x,%p,%p,%p,%p: stub\n", iface, dispid, debugstr_guid(riid), lcid, flags,
           params, result, excepinfo, argerr);
     return E_NOTIMPL;
+#endif
 }
 
 static HRESULT WINAPI RegistrationInfo_get_Description(IRegistrationInfo *iface, BSTR *description)
@@ -2189,29 +1019,45 @@ static HRESULT WINAPI IdleSettings_QueryInterface(IIdleSettings *iface, REFIID r
 
 static HRESULT WINAPI IdleSettings_GetTypeInfoCount(IIdleSettings *iface, UINT *count)
 {
+#ifdef __LIBERNT__
+    return dispatch_get_type_info_count(count);
+#else
     FIXME("%p,%p: stub\n", iface, count);
     return E_NOTIMPL;
+#endif
 }
 
 static HRESULT WINAPI IdleSettings_GetTypeInfo(IIdleSettings *iface, UINT index, LCID lcid, ITypeInfo **info)
 {
+#ifdef __LIBERNT__
+    return dispatch_get_type_info(&IID_IIdleSettings, index, info);
+#else
     FIXME("%p,%u,%lu,%p: stub\n", iface, index, lcid, info);
     return E_NOTIMPL;
+#endif
 }
 
 static HRESULT WINAPI IdleSettings_GetIDsOfNames(IIdleSettings *iface, REFIID riid, LPOLESTR *names,
                                                  UINT count, LCID lcid, DISPID *dispid)
 {
+#ifdef __LIBERNT__
+    return dispatch_get_ids_of_names(&IID_IIdleSettings, names, count, dispid);
+#else
     FIXME("%p,%s,%p,%u,%lu,%p: stub\n", iface, debugstr_guid(riid), names, count, lcid, dispid);
     return E_NOTIMPL;
+#endif
 }
 
 static HRESULT WINAPI IdleSettings_Invoke(IIdleSettings *iface, DISPID dispid, REFIID riid, LCID lcid, WORD flags,
                                           DISPPARAMS *params, VARIANT *result, EXCEPINFO *excepinfo, UINT *argerr)
 {
+#ifdef __LIBERNT__
+    return dispatch_invoke(iface, &IID_IIdleSettings, dispid, flags, params, result, excepinfo, argerr);
+#else
     FIXME("%p,%ld,%s,%04lx,%04x,%p,%p,%p,%p: stub\n", iface, dispid, debugstr_guid(riid), lcid, flags,
           params, result, excepinfo, argerr);
     return E_NOTIMPL;
+#endif
 }
 
 static HRESULT WINAPI IdleSettings_get_IdleDuration(IIdleSettings *iface, BSTR *delay)
@@ -2395,29 +1241,45 @@ static HRESULT WINAPI NetworkSettings_QueryInterface(INetworkSettings *iface, RE
 
 static HRESULT WINAPI NetworkSettings_GetTypeInfoCount(INetworkSettings *iface, UINT *count)
 {
+#ifdef __LIBERNT__
+    return dispatch_get_type_info_count(count);
+#else
     FIXME("%p,%p: stub\n", iface, count);
     return E_NOTIMPL;
+#endif
 }
 
 static HRESULT WINAPI NetworkSettings_GetTypeInfo(INetworkSettings *iface, UINT index, LCID lcid, ITypeInfo **info)
 {
+#ifdef __LIBERNT__
+    return dispatch_get_type_info(&IID_INetworkSettings, index, info);
+#else
     FIXME("%p,%u,%lu,%p: stub\n", iface, index, lcid, info);
     return E_NOTIMPL;
+#endif
 }
 
 static HRESULT WINAPI NetworkSettings_GetIDsOfNames(INetworkSettings *iface, REFIID riid, LPOLESTR *names,
                                                     UINT count, LCID lcid, DISPID *dispid)
 {
+#ifdef __LIBERNT__
+    return dispatch_get_ids_of_names(&IID_INetworkSettings, names, count, dispid);
+#else
     FIXME("%p,%s,%p,%u,%lu,%p: stub\n", iface, debugstr_guid(riid), names, count, lcid, dispid);
     return E_NOTIMPL;
+#endif
 }
 
 static HRESULT WINAPI NetworkSettings_Invoke(INetworkSettings *iface, DISPID dispid, REFIID riid, LCID lcid, WORD flags,
                                              DISPPARAMS *params, VARIANT *result, EXCEPINFO *excepinfo, UINT *argerr)
 {
+#ifdef __LIBERNT__
+    return dispatch_invoke(iface, &IID_INetworkSettings, dispid, flags, params, result, excepinfo, argerr);
+#else
     FIXME("%p,%ld,%s,%04lx,%04x,%p,%p,%p,%p: stub\n", iface, dispid, debugstr_guid(riid), lcid, flags,
           params, result, excepinfo, argerr);
     return E_NOTIMPL;
+#endif
 }
 
 static HRESULT WINAPI NetworkSettings_get_Name(INetworkSettings *iface, BSTR *name)
@@ -2570,29 +1432,45 @@ static HRESULT WINAPI TaskSettings_QueryInterface(ITaskSettings *iface, REFIID r
 
 static HRESULT WINAPI TaskSettings_GetTypeInfoCount(ITaskSettings *iface, UINT *count)
 {
+#ifdef __LIBERNT__
+    return dispatch_get_type_info_count(count);
+#else
     FIXME("%p,%p: stub\n", iface, count);
     return E_NOTIMPL;
+#endif
 }
 
 static HRESULT WINAPI TaskSettings_GetTypeInfo(ITaskSettings *iface, UINT index, LCID lcid, ITypeInfo **info)
 {
+#ifdef __LIBERNT__
+    return dispatch_get_type_info(&IID_ITaskSettings, index, info);
+#else
     FIXME("%p,%u,%lu,%p: stub\n", iface, index, lcid, info);
     return E_NOTIMPL;
+#endif
 }
 
 static HRESULT WINAPI TaskSettings_GetIDsOfNames(ITaskSettings *iface, REFIID riid, LPOLESTR *names,
                                                  UINT count, LCID lcid, DISPID *dispid)
 {
+#ifdef __LIBERNT__
+    return dispatch_get_ids_of_names(&IID_ITaskSettings, names, count, dispid);
+#else
     FIXME("%p,%s,%p,%u,%lu,%p: stub\n", iface, debugstr_guid(riid), names, count, lcid, dispid);
     return E_NOTIMPL;
+#endif
 }
 
 static HRESULT WINAPI TaskSettings_Invoke(ITaskSettings *iface, DISPID dispid, REFIID riid, LCID lcid, WORD flags,
                                           DISPPARAMS *params, VARIANT *result, EXCEPINFO *excepinfo, UINT *argerr)
 {
+#ifdef __LIBERNT__
+    return dispatch_invoke(iface, &IID_ITaskSettings, dispid, flags, params, result, excepinfo, argerr);
+#else
     FIXME("%p,%ld,%s,%04lx,%04x,%p,%p,%p,%p: stub\n", iface, dispid, debugstr_guid(riid), lcid, flags,
           params, result, excepinfo, argerr);
     return E_NOTIMPL;
+#endif
 }
 
 static HRESULT WINAPI TaskSettings_get_AllowDemandStart(ITaskSettings *iface, VARIANT_BOOL *allow)
@@ -3287,33 +2165,49 @@ static HRESULT WINAPI Principal_QueryInterface(IPrincipal *iface, REFIID riid, v
 
 static HRESULT WINAPI Principal_GetTypeInfoCount(IPrincipal *iface, UINT *count)
 {
+#ifdef __LIBERNT__
+    return dispatch_get_type_info_count(count);
+#else
     FIXME("%p,%p: stub\n", iface, count);
     return E_NOTIMPL;
+#endif
 }
 
 static HRESULT WINAPI Principal_GetTypeInfo(IPrincipal *iface, UINT index, LCID lcid, ITypeInfo **info)
 {
+#ifdef __LIBERNT__
+    return dispatch_get_type_info(&IID_IPrincipal, index, info);
+#else
     FIXME("%p,%u,%lu,%p: stub\n", iface, index, lcid, info);
     return E_NOTIMPL;
+#endif
 }
 
 static HRESULT WINAPI Principal_GetIDsOfNames(IPrincipal *iface, REFIID riid, LPOLESTR *names,
                                               UINT count, LCID lcid, DISPID *dispid)
 {
+#ifdef __LIBERNT__
+    return dispatch_get_ids_of_names(&IID_IPrincipal, names, count, dispid);
+#else
     FIXME("%p,%s,%p,%u,%lu,%p: stub\n", iface, debugstr_guid(riid), names, count, lcid, dispid);
     return E_NOTIMPL;
+#endif
 }
 
 static HRESULT WINAPI Principal_Invoke(IPrincipal *iface, DISPID dispid, REFIID riid, LCID lcid, WORD flags,
                                        DISPPARAMS *params, VARIANT *result, EXCEPINFO *excepinfo, UINT *argerr)
 {
+#ifdef __LIBERNT__
+    return dispatch_invoke(iface, &IID_IPrincipal, dispid, flags, params, result, excepinfo, argerr);
+#else
     FIXME("%p,%ld,%s,%04lx,%04x,%p,%p,%p,%p: stub\n", iface, dispid, debugstr_guid(riid), lcid, flags,
           params, result, excepinfo, argerr);
     return E_NOTIMPL;
+#endif
 }
 
 #ifdef __LIBERNT__
-static HRESULT principal_get_account(const WCHAR *value, BSTR *str)
+HRESULT task_get_account(const WCHAR *value, BSTR *str)
 {
     WCHAR name[256], domain[256];
     DWORD name_len = ARRAY_SIZE(name), domain_len = ARRAY_SIZE(domain);
@@ -3322,13 +2216,12 @@ static HRESULT principal_get_account(const WCHAR *value, BSTR *str)
 
     if (!str) return E_POINTER;
 
-    if (value && ConvertStringSidToSidW(value, &sid))
+    if (value && (value[0] == 'S' || value[0] == 's') && value[1] == '-' && ConvertStringSidToSidW(value, &sid))
     {
         BOOL found = LookupAccountSidW(NULL, sid, name, &name_len, domain, &domain_len, &use);
 
         LocalFree(sid);
-        if (found && (use == SidTypeWellKnownGroup || use == SidTypeAlias))
-            value = name;
+        if (found) value = name;
     }
 
     return task_get_string(value, str);
@@ -3398,7 +2291,7 @@ static HRESULT WINAPI Principal_get_UserId(IPrincipal *iface, BSTR *user_id)
 
     TRACE("%p,%p\n", iface, user_id);
 
-    return principal_get_account(principal->user_id, user_id);
+    return task_get_account(principal->user_id, user_id);
 #else
     FIXME("%p,%p: stub\n", iface, user_id);
     return E_NOTIMPL;
@@ -3462,7 +2355,7 @@ static HRESULT WINAPI Principal_get_GroupId(IPrincipal *iface, BSTR *group_id)
 
     TRACE("%p,%p\n", iface, group_id);
 
-    return principal_get_account(principal->group_id, group_id);
+    return task_get_account(principal->group_id, group_id);
 #else
     FIXME("%p,%p: stub\n", iface, group_id);
     return E_NOTIMPL;
@@ -3627,29 +2520,45 @@ static HRESULT WINAPI ExecAction_QueryInterface(IExecAction *iface, REFIID riid,
 
 static HRESULT WINAPI ExecAction_GetTypeInfoCount(IExecAction *iface, UINT *count)
 {
+#ifdef __LIBERNT__
+    return dispatch_get_type_info_count(count);
+#else
     FIXME("%p,%p: stub\n", iface, count);
     return E_NOTIMPL;
+#endif
 }
 
 static HRESULT WINAPI ExecAction_GetTypeInfo(IExecAction *iface, UINT index, LCID lcid, ITypeInfo **info)
 {
+#ifdef __LIBERNT__
+    return dispatch_get_type_info(&IID_IExecAction, index, info);
+#else
     FIXME("%p,%u,%lu,%p: stub\n", iface, index, lcid, info);
     return E_NOTIMPL;
+#endif
 }
 
 static HRESULT WINAPI ExecAction_GetIDsOfNames(IExecAction *iface, REFIID riid, LPOLESTR *names,
                                                UINT count, LCID lcid, DISPID *dispid)
 {
+#ifdef __LIBERNT__
+    return dispatch_get_ids_of_names(&IID_IExecAction, names, count, dispid);
+#else
     FIXME("%p,%s,%p,%u,%lu,%p: stub\n", iface, debugstr_guid(riid), names, count, lcid, dispid);
     return E_NOTIMPL;
+#endif
 }
 
 static HRESULT WINAPI ExecAction_Invoke(IExecAction *iface, DISPID dispid, REFIID riid, LCID lcid, WORD flags,
                                         DISPPARAMS *params, VARIANT *result, EXCEPINFO *excepinfo, UINT *argerr)
 {
+#ifdef __LIBERNT__
+    return dispatch_invoke(iface, &IID_IExecAction, dispid, flags, params, result, excepinfo, argerr);
+#else
     FIXME("%p,%ld,%s,%04lx,%04x,%p,%p,%p,%p: stub\n", iface, dispid, debugstr_guid(riid), lcid, flags,
           params, result, excepinfo, argerr);
     return E_NOTIMPL;
+#endif
 }
 
 static HRESULT WINAPI ExecAction_get_Id(IExecAction *iface, BSTR *id)
@@ -3880,29 +2789,45 @@ static HRESULT WINAPI Actions_QueryInterface(IActionCollection *iface, REFIID ri
 
 static HRESULT WINAPI Actions_GetTypeInfoCount(IActionCollection *iface, UINT *count)
 {
+#ifdef __LIBERNT__
+    return dispatch_get_type_info_count(count);
+#else
     FIXME("%p,%p: stub\n", iface, count);
     return E_NOTIMPL;
+#endif
 }
 
 static HRESULT WINAPI Actions_GetTypeInfo(IActionCollection *iface, UINT index, LCID lcid, ITypeInfo **info)
 {
+#ifdef __LIBERNT__
+    return dispatch_get_type_info(&IID_IActionCollection, index, info);
+#else
     FIXME("%p,%u,%lu,%p: stub\n", iface, index, lcid, info);
     return E_NOTIMPL;
+#endif
 }
 
 static HRESULT WINAPI Actions_GetIDsOfNames(IActionCollection *iface, REFIID riid, LPOLESTR *names,
                                             UINT count, LCID lcid, DISPID *dispid)
 {
+#ifdef __LIBERNT__
+    return dispatch_get_ids_of_names(&IID_IActionCollection, names, count, dispid);
+#else
     FIXME("%p,%s,%p,%u,%lu,%p: stub\n", iface, debugstr_guid(riid), names, count, lcid, dispid);
     return E_NOTIMPL;
+#endif
 }
 
 static HRESULT WINAPI Actions_Invoke(IActionCollection *iface, DISPID dispid, REFIID riid, LCID lcid, WORD flags,
                                      DISPPARAMS *params, VARIANT *result, EXCEPINFO *excepinfo, UINT *argerr)
 {
+#ifdef __LIBERNT__
+    return dispatch_invoke(iface, &IID_IActionCollection, dispid, flags, params, result, excepinfo, argerr);
+#else
     FIXME("%p,%ld,%s,%04lx,%04x,%p,%p,%p,%p: stub\n", iface, dispid, debugstr_guid(riid), lcid, flags,
           params, result, excepinfo, argerr);
     return E_NOTIMPL;
+#endif
 }
 
 static HRESULT WINAPI Actions_get_Count(IActionCollection *iface, LONG *count)
@@ -3943,8 +2868,16 @@ static HRESULT WINAPI Actions_get_Item(IActionCollection *iface, LONG index, IAc
 
 static HRESULT WINAPI Actions_get__NewEnum(IActionCollection *iface, IUnknown **penum)
 {
+#ifdef __LIBERNT__
+    Actions *actions = impl_from_IActionCollection(iface);
+
+    TRACE("%p,%p\n", iface, penum);
+
+    return dispatch_new_enum((IDispatch **)actions->items, actions->count, penum);
+#else
     FIXME("%p,%p: stub\n", iface, penum);
     return E_NOTIMPL;
+#endif
 }
 
 static HRESULT WINAPI Actions_get_XmlText(IActionCollection *iface, BSTR *xml)
@@ -4199,29 +3132,45 @@ static HRESULT WINAPI TaskDefinition_QueryInterface(ITaskDefinition *iface, REFI
 
 static HRESULT WINAPI TaskDefinition_GetTypeInfoCount(ITaskDefinition *iface, UINT *count)
 {
+#ifdef __LIBERNT__
+    return dispatch_get_type_info_count(count);
+#else
     FIXME("%p,%p: stub\n", iface, count);
     return E_NOTIMPL;
+#endif
 }
 
 static HRESULT WINAPI TaskDefinition_GetTypeInfo(ITaskDefinition *iface, UINT index, LCID lcid, ITypeInfo **info)
 {
+#ifdef __LIBERNT__
+    return dispatch_get_type_info(&IID_ITaskDefinition, index, info);
+#else
     FIXME("%p,%u,%lu,%p: stub\n", iface, index, lcid, info);
     return E_NOTIMPL;
+#endif
 }
 
 static HRESULT WINAPI TaskDefinition_GetIDsOfNames(ITaskDefinition *iface, REFIID riid, LPOLESTR *names,
                                                    UINT count, LCID lcid, DISPID *dispid)
 {
+#ifdef __LIBERNT__
+    return dispatch_get_ids_of_names(&IID_ITaskDefinition, names, count, dispid);
+#else
     FIXME("%p,%s,%p,%u,%lu,%p: stub\n", iface, debugstr_guid(riid), names, count, lcid, dispid);
     return E_NOTIMPL;
+#endif
 }
 
 static HRESULT WINAPI TaskDefinition_Invoke(ITaskDefinition *iface, DISPID dispid, REFIID riid, LCID lcid, WORD flags,
                                             DISPPARAMS *params, VARIANT *result, EXCEPINFO *excepinfo, UINT *argerr)
 {
+#ifdef __LIBERNT__
+    return dispatch_invoke(iface, &IID_ITaskDefinition, dispid, flags, params, result, excepinfo, argerr);
+#else
     FIXME("%p,%ld,%s,%04lx,%04x,%p,%p,%p,%p: stub\n", iface, dispid, debugstr_guid(riid), lcid, flags,
           params, result, excepinfo, argerr);
     return E_NOTIMPL;
+#endif
 }
 
 static HRESULT WINAPI TaskDefinition_get_RegistrationInfo(ITaskDefinition *iface, IRegistrationInfo **info)
@@ -4537,7 +3486,11 @@ static inline HRESULT write_empty_element(IStream *stream, const WCHAR *name)
     write_indent(stream);
     write_stringW(stream, L"<");
     write_stringW(stream, name);
+#ifdef __LIBERNT__
+    return write_stringW(stream, L" />\n");
+#else
     return write_stringW(stream, L"/>\n");
+#endif
 }
 
 static inline HRESULT write_element(IStream *stream, const WCHAR *name)
@@ -4556,13 +3509,36 @@ static inline HRESULT write_element_end(IStream *stream, const WCHAR *name)
     return write_stringW(stream, L">\n");
 }
 
+#ifdef __LIBERNT__
+static HRESULT write_escaped(IStream *stream, const WCHAR *value)
+{
+    HRESULT hr = S_OK;
+
+    for (; value && *value && SUCCEEDED(hr); value++)
+    {
+        switch (*value)
+        {
+        case '&': hr = write_stringW(stream, L"&amp;"); break;
+        case '<': hr = write_stringW(stream, L"&lt;"); break;
+        case '>': hr = write_stringW(stream, L"&gt;"); break;
+        default: hr = IStream_Write(stream, value, sizeof(*value), NULL); break;
+        }
+    }
+    return hr;
+}
+
+#endif
 static inline HRESULT write_text_value(IStream *stream, const WCHAR *name, const WCHAR *value)
 {
     write_indent(stream);
     write_stringW(stream, L"<");
     write_stringW(stream, name);
     write_stringW(stream, L">");
+#ifdef __LIBERNT__
+    write_escaped(stream, value);
+#else
     write_stringW(stream, value);
+#endif
     write_stringW(stream, L"</");
     write_stringW(stream, name);
     return write_stringW(stream, L">\n");
@@ -5153,110 +4129,211 @@ static HRESULT write_open_element(IStream *stream, const WCHAR *name, const WCHA
         SysFreeString(str); \
     }
 
-static HRESULT write_trigger(IStream *stream, ITrigger *trigger)
+static const WCHAR *const day_names[] = { L"Sunday", L"Monday", L"Tuesday", L"Wednesday", L"Thursday", L"Friday", L"Saturday" };
+
+static const WCHAR *const month_names[] = { L"January", L"February", L"March", L"April", L"May", L"June", L"July", L"August",
+                                            L"September", L"October", L"November", L"December" };
+
+static const struct { TASK_SESSION_STATE_CHANGE_TYPE type; const WCHAR *name; } session_changes[] =
 {
-    IRegistrationTrigger *registration = NULL;
-    IRepetitionPattern *repetition;
-    ILogonTrigger *logon = NULL;
-    IDailyTrigger *daily = NULL;
-    TASK_TRIGGER_TYPE2 type;
+    { TASK_CONSOLE_CONNECT, L"ConsoleConnect" }, { TASK_CONSOLE_DISCONNECT, L"ConsoleDisconnect" },
+    { TASK_REMOTE_CONNECT, L"RemoteConnect" }, { TASK_REMOTE_DISCONNECT, L"RemoteDisconnect" },
+    { TASK_SESSION_LOCK, L"SessionLock" }, { TASK_SESSION_UNLOCK, L"SessionUnlock" }
+};
+
+C_ASSERT((1 << ARRAY_SIZE(day_names)) - 1 == ALL_DAYS_OF_WEEK);
+C_ASSERT((1 << ARRAY_SIZE(month_names)) - 1 == ALL_MONTHS);
+
+static HRESULT write_names(IStream *stream, const WCHAR *element, const WCHAR *const *names, UINT count, UINT bits)
+{
+    HRESULT hr;
+    UINT i;
+
+    if (!bits) return write_empty_element(stream, element);
+    if (FAILED(hr = write_element(stream, element))) return hr;
+    push_indent();
+    for (i = 0; SUCCEEDED(hr) && i < count; i++)
+        if (bits & (1u << i)) hr = write_empty_element(stream, names[i]);
+    pop_indent();
+    return SUCCEEDED(hr) ? write_element_end(stream, element) : hr;
+}
+
+static HRESULT write_numbers(IStream *stream, const WCHAR *element, const WCHAR *item, UINT count, UINT bits, BOOL last)
+{
+    HRESULT hr;
+    UINT i;
+
+    if (!bits && !last) return write_empty_element(stream, element);
+    if (FAILED(hr = write_element(stream, element))) return hr;
+    push_indent();
+    for (i = 0; SUCCEEDED(hr) && i < count; i++)
+        if (bits & (1u << i)) hr = write_int_value(stream, item, i + 1);
+    if (SUCCEEDED(hr) && last) hr = write_text_value(stream, item, L"Last");
+    pop_indent();
+    return SUCCEEDED(hr) ? write_element_end(stream, element) : hr;
+}
+
+static HRESULT write_schedule(IStream *stream, const task_trigger *trigger)
+{
     const WCHAR *element;
-    VARIANT_BOOL bval;
-    short interval;
+    HRESULT hr;
+
+    switch (trigger->type)
+    {
+    case TASK_TRIGGER_DAILY: element = L"ScheduleByDay"; break;
+    case TASK_TRIGGER_WEEKLY: element = L"ScheduleByWeek"; break;
+    case TASK_TRIGGER_MONTHLY: element = L"ScheduleByMonth"; break;
+    default:
+        assert(trigger->type == TASK_TRIGGER_MONTHLYDOW);
+        element = L"ScheduleByMonthDayOfWeek";
+        break;
+    }
+
+    if (FAILED(hr = write_element(stream, element))) return hr;
+    push_indent();
+    if (trigger->type == TASK_TRIGGER_MONTHLY)
+        hr = write_numbers(stream, L"DaysOfMonth", L"Day", 31, trigger->days_of_month, trigger->run_on_last);
+    if (trigger->type == TASK_TRIGGER_MONTHLYDOW)
+        hr = write_numbers(stream, L"Weeks", L"Week", 4, trigger->weeks_of_month, trigger->run_on_last);
+    if (SUCCEEDED(hr) && (trigger->type == TASK_TRIGGER_WEEKLY || trigger->type == TASK_TRIGGER_MONTHLYDOW))
+        hr = write_names(stream, L"DaysOfWeek", day_names, ARRAY_SIZE(day_names), trigger->days_of_week);
+    if (SUCCEEDED(hr) && (trigger->type == TASK_TRIGGER_MONTHLY || trigger->type == TASK_TRIGGER_MONTHLYDOW))
+        hr = write_names(stream, L"Months", month_names, ARRAY_SIZE(month_names), trigger->months);
+    if (SUCCEEDED(hr) && trigger->type == TASK_TRIGGER_DAILY)
+        hr = write_int_value(stream, L"DaysInterval", trigger->interval);
+    if (SUCCEEDED(hr) && trigger->type == TASK_TRIGGER_WEEKLY)
+        hr = write_int_value(stream, L"WeeksInterval", trigger->interval);
+    pop_indent();
+    return SUCCEEDED(hr) ? write_element_end(stream, element) : hr;
+}
+
+static HRESULT write_value_queries(IStream *stream, ITaskNamedValueCollection *queries)
+{
+    ITaskNamedValuePair *pair;
+    LONG count = 0, i;
+    BSTR name, value;
+    HRESULT hr;
+
+    if (FAILED(hr = ITaskNamedValueCollection_get_Count(queries, &count)) || !count) return hr;
+    if (FAILED(hr = write_element(stream, L"ValueQueries"))) return hr;
+    push_indent();
+    for (i = 1; SUCCEEDED(hr) && i <= count; i++)
+    {
+        if (FAILED(hr = ITaskNamedValueCollection_get_Item(queries, i, &pair))) break;
+        name = value = NULL;
+        hr = ITaskNamedValuePair_get_Name(pair, &name);
+        if (SUCCEEDED(hr)) hr = ITaskNamedValuePair_get_Value(pair, &value);
+        if (SUCCEEDED(hr))
+        {
+            write_indent(stream);
+            write_stringW(stream, L"<Value name=\"");
+            write_escaped(stream, name);
+            write_stringW(stream, L"\">");
+            write_escaped(stream, value);
+            hr = write_stringW(stream, L"</Value>\n");
+        }
+        SysFreeString(name);
+        SysFreeString(value);
+        ITaskNamedValuePair_Release(pair);
+    }
+    pop_indent();
+    return SUCCEEDED(hr) ? write_element_end(stream, L"ValueQueries") : hr;
+}
+
+static HRESULT write_repetition(IStream *stream, IRepetitionPattern *repetition)
+{
+    VARIANT_BOOL stop = VARIANT_FALSE;
+    BSTR interval = NULL, str;
+    HRESULT hr;
+
+    if (FAILED(hr = IRepetitionPattern_get_Interval(repetition, &interval))) return hr;
+    if (interval && *interval)
+    {
+        hr = write_element(stream, L"Repetition");
+        push_indent();
+        if (SUCCEEDED(hr)) hr = write_text_value(stream, L"Interval", interval);
+        WRITE_OPTIONAL_TEXT(L"Duration", IRepetitionPattern_get_Duration(repetition, &str));
+        IRepetitionPattern_get_StopAtDurationEnd(repetition, &stop);
+        if (SUCCEEDED(hr)) hr = write_bool_value(stream, L"StopAtDurationEnd", stop);
+        pop_indent();
+        if (SUCCEEDED(hr)) hr = write_element_end(stream, L"Repetition");
+    }
+    SysFreeString(interval);
+    return hr;
+}
+
+static HRESULT write_optional_text(IStream *stream, const WCHAR *element, const WCHAR *value)
+{
+    return value && *value ? write_text_value(stream, element, value) : S_OK;
+}
+
+static HRESULT write_trigger(IStream *stream, ITrigger *iface)
+{
+    const task_trigger *trigger = impl_from_ITrigger(iface);
+    const WCHAR *element;
     HRESULT hr;
     BSTR str;
+    UINT i;
 
-    if (FAILED(hr = ITrigger_get_Type(trigger, &type)))
-        return hr;
-
-    switch (type)
+    switch (trigger->type)
     {
-    case TASK_TRIGGER_LOGON:
-        element = L"LogonTrigger";
-        if (FAILED(ITrigger_QueryInterface(trigger, &IID_ILogonTrigger, (void **)&logon))) logon = NULL;
-        break;
-    case TASK_TRIGGER_DAILY:
-        element = L"CalendarTrigger";
-        if (FAILED(ITrigger_QueryInterface(trigger, &IID_IDailyTrigger, (void **)&daily))) daily = NULL;
-        break;
-    case TASK_TRIGGER_REGISTRATION:
-        element = L"RegistrationTrigger";
-        if (FAILED(ITrigger_QueryInterface(trigger, &IID_IRegistrationTrigger, (void **)&registration))) registration = NULL;
-        break;
-    default:
-        FIXME("unhandled trigger type %d\n", type);
-        return S_OK;
+    case TASK_TRIGGER_EVENT: element = L"EventTrigger"; break;
+    case TASK_TRIGGER_TIME: element = L"TimeTrigger"; break;
+    case TASK_TRIGGER_IDLE: element = L"IdleTrigger"; break;
+    case TASK_TRIGGER_REGISTRATION: element = L"RegistrationTrigger"; break;
+    case TASK_TRIGGER_BOOT: element = L"BootTrigger"; break;
+    case TASK_TRIGGER_LOGON: element = L"LogonTrigger"; break;
+    case TASK_TRIGGER_SESSION_STATE_CHANGE: element = L"SessionStateChangeTrigger"; break;
+    default: element = L"CalendarTrigger"; break;
     }
 
-    str = NULL;
-    ITrigger_get_Id(trigger, &str);
-    hr = write_open_element(stream, element, L"id", str);
-    SysFreeString(str);
-
+    if (FAILED(hr = write_open_element(stream, element, L"id", trigger->id))) return hr;
     push_indent();
 
-    if (SUCCEEDED(hr) && ITrigger_get_Repetition(trigger, &repetition) == S_OK)
+    hr = write_repetition(stream, trigger->repetition);
+    if (SUCCEEDED(hr)) hr = write_optional_text(stream, L"StartBoundary", trigger->start_boundary);
+    if (SUCCEEDED(hr)) hr = write_optional_text(stream, L"EndBoundary", trigger->end_boundary);
+    if (SUCCEEDED(hr)) hr = write_optional_text(stream, L"ExecutionTimeLimit", trigger->execution_time_limit);
+    if (SUCCEEDED(hr)) hr = write_bool_value(stream, L"Enabled", trigger->enabled);
+
+    switch (trigger->type)
     {
+    case TASK_TRIGGER_EVENT:
+        if (SUCCEEDED(hr)) hr = write_optional_text(stream, L"Subscription", trigger->subscription);
+        if (SUCCEEDED(hr)) hr = write_optional_text(stream, L"Delay", trigger->delay);
+        if (SUCCEEDED(hr)) hr = write_value_queries(stream, trigger->queries);
+        break;
+    case TASK_TRIGGER_IDLE:
+        break;
+    case TASK_TRIGGER_TIME:
+        if (SUCCEEDED(hr)) hr = write_optional_text(stream, L"RandomDelay", trigger->delay);
+        break;
+    case TASK_TRIGGER_LOGON:
+        if (SUCCEEDED(hr)) hr = write_optional_text(stream, L"UserId", trigger->user_id);
+        if (SUCCEEDED(hr)) hr = write_optional_text(stream, L"Delay", trigger->delay);
+        break;
+    case TASK_TRIGGER_REGISTRATION:
+    case TASK_TRIGGER_BOOT:
+        if (SUCCEEDED(hr)) hr = write_optional_text(stream, L"Delay", trigger->delay);
+        break;
+    case TASK_TRIGGER_SESSION_STATE_CHANGE:
+        for (i = 0; i < ARRAY_SIZE(session_changes) && session_changes[i].type != trigger->state_change; i++);
+        assert(i < ARRAY_SIZE(session_changes));
+        if (SUCCEEDED(hr)) hr = write_text_value(stream, L"StateChange", session_changes[i].name);
         str = NULL;
-        IRepetitionPattern_get_Interval(repetition, &str);
-        if (str && *str)
-        {
-            hr = write_element(stream, L"Repetition");
-            push_indent();
-            if (SUCCEEDED(hr))
-                hr = write_text_value(stream, L"Interval", str);
-            SysFreeString(str);
-            WRITE_OPTIONAL_TEXT(L"Duration", IRepetitionPattern_get_Duration(repetition, &str));
-            bval = VARIANT_FALSE;
-            IRepetitionPattern_get_StopAtDurationEnd(repetition, &bval);
-            if (SUCCEEDED(hr))
-                hr = write_bool_value(stream, L"StopAtDurationEnd", bval);
-            pop_indent();
-            if (SUCCEEDED(hr))
-                hr = write_element_end(stream, L"Repetition");
-        }
-        else
-            SysFreeString(str);
-        IRepetitionPattern_Release(repetition);
-    }
-
-    WRITE_OPTIONAL_TEXT(L"StartBoundary", ITrigger_get_StartBoundary(trigger, &str));
-    WRITE_OPTIONAL_TEXT(L"EndBoundary", ITrigger_get_EndBoundary(trigger, &str));
-    WRITE_OPTIONAL_TEXT(L"ExecutionTimeLimit", ITrigger_get_ExecutionTimeLimit(trigger, &str));
-    if (SUCCEEDED(hr) && ITrigger_get_Enabled(trigger, &bval) == S_OK)
-        hr = write_bool_value(stream, L"Enabled", bval);
-
-    if (logon)
-    {
-        WRITE_OPTIONAL_TEXT(L"UserId", ILogonTrigger_get_UserId(logon, &str));
-        WRITE_OPTIONAL_TEXT(L"Delay", ILogonTrigger_get_Delay(logon, &str));
-        ILogonTrigger_Release(logon);
-    }
-    if (daily)
-    {
-        WRITE_OPTIONAL_TEXT(L"RandomDelay", IDailyTrigger_get_RandomDelay(daily, &str));
-        if (SUCCEEDED(hr) && IDailyTrigger_get_DaysInterval(daily, &interval) == S_OK)
-        {
-            hr = write_element(stream, L"ScheduleByDay");
-            push_indent();
-            if (SUCCEEDED(hr))
-                hr = write_int_value(stream, L"DaysInterval", interval);
-            pop_indent();
-            if (SUCCEEDED(hr))
-                hr = write_element_end(stream, L"ScheduleByDay");
-        }
-        IDailyTrigger_Release(daily);
-    }
-    if (registration)
-    {
-        WRITE_OPTIONAL_TEXT(L"Delay", IRegistrationTrigger_get_Delay(registration, &str));
-        IRegistrationTrigger_Release(registration);
+        if (SUCCEEDED(hr)) hr = task_get_account(trigger->user_id, &str);
+        if (SUCCEEDED(hr)) hr = write_optional_text(stream, L"UserId", str);
+        SysFreeString(str);
+        if (SUCCEEDED(hr)) hr = write_optional_text(stream, L"Delay", trigger->delay);
+        break;
+    default:
+        if (SUCCEEDED(hr)) hr = write_optional_text(stream, L"RandomDelay", trigger->delay);
+        if (SUCCEEDED(hr)) hr = write_schedule(stream, trigger);
+        break;
     }
 
     pop_indent();
-    if (SUCCEEDED(hr))
-        hr = write_element_end(stream, element);
-    return hr;
+    return SUCCEEDED(hr) ? write_element_end(stream, element) : hr;
 }
 
 static HRESULT write_action(IStream *stream, IAction *action)
@@ -5575,198 +4652,439 @@ static WCHAR *read_attribute(IXmlReader *reader, const WCHAR *attr)
     return ret;
 }
 
-static HRESULT read_repetition(IXmlReader *reader, ITrigger *trigger)
+static HRESULT next_child(IXmlReader *reader, const WCHAR *parent, const WCHAR **name)
 {
-    IRepetitionPattern *repetition;
-    VARIANT_BOOL bool_val;
-    const WCHAR *name;
     XmlNodeType type;
+    HRESULT hr;
+
+    while (IXmlReader_Read(reader, &type) == S_OK)
+    {
+        if (type != XmlNodeType_Element && type != XmlNodeType_EndElement) continue;
+        if ((hr = IXmlReader_GetLocalName(reader, name, NULL)) != S_OK) return hr;
+        if (type == XmlNodeType_Element) return S_OK;
+        if (!lstrcmpW(*name, parent)) return S_FALSE;
+    }
+    return SCHED_E_MALFORMEDXML;
+}
+
+static BOOL skip_digits(const WCHAR **str, UINT least, UINT most)
+{
+    UINT i;
+
+    for (i = 0; i < most && (*str)[i] >= '0' && (*str)[i] <= '9'; i++);
+    *str += i;
+    return i >= least;
+}
+
+/* The scheduler takes weeks, days, hours, minutes and seconds, but no years, months or fractions */
+static BOOL get_duration(const WCHAR *str, ULONGLONG *seconds)
+{
+    static const WCHAR units[] = L"WDHMS";
+    static const UINT unit_seconds[] = { 604800, 86400, 3600, 60, 1 };
+    UINT next = 0, end = 2, unit;
+    const WCHAR *number;
+    BOOL any = FALSE;
+
+    *seconds = 0;
+    if (*str++ != 'P') return FALSE;
+    while (*str)
+    {
+        if (*str == 'T')
+        {
+            if (end == ARRAY_SIZE(unit_seconds)) return FALSE;
+            next = 2;
+            end = ARRAY_SIZE(unit_seconds);
+            any = FALSE;
+            str++;
+            continue;
+        }
+        number = str;
+        if (!skip_digits(&str, 1, 10)) return FALSE;
+        for (unit = next; unit < end && units[unit] != *str; unit++);
+        if (unit == end) return FALSE;
+        *seconds += _wcstoui64(number, NULL, 10) * unit_seconds[unit];
+        next = unit + 1;
+        any = TRUE;
+        str++;
+    }
+    return any && *seconds <= MAXLONG;
+}
+
+static BOOL is_duration(const WCHAR *str)
+{
+    ULONGLONG seconds;
+
+    return get_duration(str, &seconds);
+}
+
+static BOOL is_random_delay(const WCHAR *str)
+{
+    ULONGLONG seconds;
+
+    return get_duration(str, &seconds) && seconds <= 31 * 86400;
+}
+
+static BOOL is_repetition_interval(const WCHAR *str)
+{
+    ULONGLONG seconds;
+
+    return get_duration(str, &seconds) && seconds >= 60 && seconds <= 31 * 86400;
+}
+
+static BOOL is_repetition_duration(const WCHAR *str)
+{
+    ULONGLONG seconds;
+
+    return get_duration(str, &seconds) && seconds >= 60;
+}
+
+static BOOL is_date_time(const WCHAR *str)
+{
+    static const WCHAR separators[] = L"--T::";
+    WORD fields[6] = { 0 };
+    SYSTEMTIME time = { 0 };
+    FILETIME file_time;
+    UINT i;
+
+    for (i = 0; i < ARRAY_SIZE(fields); i++)
+    {
+        if (i && *str++ != separators[i - 1]) return FALSE;
+        fields[i] = (WORD)wcstoul(str, NULL, 10);
+        if (!skip_digits(&str, i ? 2 : 4, i ? 2 : 4)) return FALSE;
+        if (i == 4 && *str != ':') break;
+    }
+    time.wYear = fields[0];
+    time.wMonth = fields[1];
+    time.wDay = fields[2];
+    time.wHour = fields[3];
+    time.wMinute = fields[4];
+    time.wSecond = fields[5];
+    if (!SystemTimeToFileTime(&time, &file_time)) return FALSE;
+
+    if (*str == '.' && i == ARRAY_SIZE(fields))
+    {
+        str++;
+        if (!skip_digits(&str, 1, ~0u)) return FALSE;
+    }
+    if (*str == 'Z') return !str[1];
+    if (*str == '+' || *str == '-')
+    {
+        UINT hours = wcstoul(++str, NULL, 10), minutes;
+
+        if (!skip_digits(&str, 2, 2) || *str++ != ':') return FALSE;
+        minutes = wcstoul(str, NULL, 10);
+        if (!skip_digits(&str, 2, 2) || minutes > 59 || hours > 14) return FALSE;
+    }
+    return !*str;
+}
+
+static HRESULT read_trimmed(IXmlReader *reader, WCHAR **value)
+{
+    static const WCHAR blanks[] = L" \t\r\n";
+    size_t length;
+    WCHAR *text;
+    HRESULT hr;
+
+    if ((hr = read_text_value(reader, &text)) != S_OK) return hr;
+    text += wcsspn(text, blanks);
+    for (length = wcslen(text); length && wcschr(blanks, text[length - 1]); length--);
+    if (!(*value = malloc((length + 1) * sizeof(WCHAR)))) return E_OUTOFMEMORY;
+    memcpy(*value, text, length * sizeof(WCHAR));
+    (*value)[length] = 0;
+    return S_OK;
+}
+
+static HRESULT read_string(IXmlReader *reader, WCHAR **field, BOOL (*valid)(const WCHAR *))
+{
     WCHAR *value;
     HRESULT hr;
 
-    if (IXmlReader_IsEmptyElement(reader))
-        return S_OK;
-
-    hr = ITrigger_get_Repetition(trigger, &repetition);
-    if (hr != S_OK) return hr;
-
-    hr = SCHED_E_MALFORMEDXML;
-    while (IXmlReader_Read(reader, &type) == S_OK)
+    if ((hr = read_trimmed(reader, &value)) != S_OK) return hr;
+    if (!*value || (valid && !valid(value)))
     {
-        if (type == XmlNodeType_EndElement)
-        {
-            hr = IXmlReader_GetLocalName(reader, &name, NULL);
-            if (hr != S_OK || !lstrcmpW(name, L"Repetition")) break;
-            hr = SCHED_E_MALFORMEDXML;
-        }
-        else if (type == XmlNodeType_Element)
-        {
-            hr = IXmlReader_GetLocalName(reader, &name, NULL);
-            if (hr != S_OK) break;
-
-            if (!lstrcmpW(name, L"Interval"))
-            {
-                if ((hr = read_text_value(reader, &value)) == S_OK)
-                    hr = IRepetitionPattern_put_Interval(repetition, value);
-            }
-            else if (!lstrcmpW(name, L"Duration"))
-            {
-                if ((hr = read_text_value(reader, &value)) == S_OK)
-                    hr = IRepetitionPattern_put_Duration(repetition, value);
-            }
-            else if (!lstrcmpW(name, L"StopAtDurationEnd"))
-            {
-                if ((hr = read_variantbool_value(reader, &bool_val)) == S_OK)
-                    hr = IRepetitionPattern_put_StopAtDurationEnd(repetition, bool_val);
-            }
-            else
-            {
-                FIXME("unhandled Repetition element %s\n", debugstr_w(name));
-                hr = skip_element(reader);
-            }
-
-            if (hr != S_OK) break;
-            hr = SCHED_E_MALFORMEDXML;
-        }
+        free(value);
+        return SCHED_E_INVALIDVALUE;
     }
+    free(*field);
+    *field = value;
+    return S_OK;
+}
 
-    IRepetitionPattern_Release(repetition);
+static HRESULT read_number(IXmlReader *reader, const WCHAR *last, int most, int *number)
+{
+    const WCHAR *end;
+    WCHAR *value;
+    HRESULT hr;
+
+    if ((hr = read_trimmed(reader, &value)) != S_OK) return hr;
+    if (last && !lstrcmpW(value, last))
+        *number = 0;
+    else
+    {
+        end = value;
+        if (skip_digits(&end, 1, 9) && !*end) *number = wcstol(value, NULL, 10);
+        else hr = SCHED_E_INVALIDVALUE;
+        if (hr == S_OK && (*number < 1 || *number > most)) hr = SCHED_E_INVALIDVALUE;
+    }
+    free(value);
     return hr;
 }
 
-static HRESULT read_trigger(IXmlReader *reader, ITriggerCollection *triggers,
-                            TASK_TRIGGER_TYPE2 trigger_type, const WCHAR *element)
+static HRESULT read_boolean(IXmlReader *reader, VARIANT_BOOL *boolean)
 {
-    BOOL empty = IXmlReader_IsEmptyElement(reader), unsupported = FALSE;
-    IRegistrationTrigger *registration = NULL;
-    ILogonTrigger *logon = NULL;
-    IDailyTrigger *daily = NULL;
-    VARIANT_BOOL bool_val;
-    const WCHAR *name;
-    ITrigger *trigger;
-    XmlNodeType type;
-    WCHAR *value, *id;
-    int int_val;
+    WCHAR *value;
     HRESULT hr;
 
-    id = read_attribute(reader, L"id");
-    hr = ITriggerCollection_Create(triggers, trigger_type, &trigger);
-    if (hr != S_OK)
+    if ((hr = read_trimmed(reader, &value)) != S_OK) return hr;
+    if (!lstrcmpW(value, L"true") || !lstrcmpW(value, L"1")) *boolean = VARIANT_TRUE;
+    else if (!lstrcmpW(value, L"false") || !lstrcmpW(value, L"0")) *boolean = VARIANT_FALSE;
+    else hr = SCHED_E_INVALIDVALUE;
+    free(value);
+    return hr;
+}
+
+static HRESULT find_child(const WCHAR *const *names, UINT count, const WCHAR *name, UINT *seen, UINT *index)
+{
+    UINT i;
+
+    assert(count <= 32);
+    for (i = 0; i < count && lstrcmpW(name, names[i]); i++);
+    if (i == count) return SCHED_E_UNEXPECTEDNODE;
+    if (*seen & (1u << i)) return SCHED_E_TOO_MANY_NODES;
+    *seen |= 1u << i;
+    *index = i;
+    return S_OK;
+}
+
+static HRESULT read_names(IXmlReader *reader, const WCHAR *element, const WCHAR *const *names, UINT count, short *bits)
+{
+    UINT seen = 0, index;
+    const WCHAR *name;
+    HRESULT hr;
+
+    if (IXmlReader_IsEmptyElement(reader)) return SCHED_E_MISSINGNODE;
+    while ((hr = next_child(reader, element, &name)) == S_OK)
+        if ((hr = find_child(names, count, name, &seen, &index)) != S_OK) return hr;
+    if (hr != S_FALSE) return hr;
+    *bits = (short)seen;
+    return seen ? S_OK : SCHED_E_MISSINGNODE;
+}
+
+static HRESULT read_numbers(IXmlReader *reader, const WCHAR *element, const WCHAR *item, int most, LONG *bits, VARIANT_BOOL *last)
+{
+    const WCHAR *name;
+    int number;
+    HRESULT hr;
+
+    *bits = 0;
+    *last = VARIANT_FALSE;
+    if (IXmlReader_IsEmptyElement(reader)) return SCHED_E_MISSINGNODE;
+    while ((hr = next_child(reader, element, &name)) == S_OK)
     {
-        free(id);
-        return hr;
+        if (lstrcmpW(name, item)) return SCHED_E_UNEXPECTEDNODE;
+        if ((hr = read_number(reader, L"Last", most, &number)) != S_OK) return hr;
+        if (number) *bits |= 1 << (number - 1);
+        else *last = VARIANT_TRUE;
     }
-    if (id) ITrigger_put_Id(trigger, id);
-    free(id);
+    if (hr != S_FALSE) return hr;
+    return *bits || *last ? S_OK : SCHED_E_MISSINGNODE;
+}
 
-    if (empty)
+enum { DAYS_INTERVAL, WEEKS_INTERVAL, DAYS_OF_WEEK, DAYS_OF_MONTH, WEEKS, MONTHS };
+
+static HRESULT read_schedule(IXmlReader *reader, task_trigger *trigger, const WCHAR *element)
+{
+    static const WCHAR *const parts[] = { L"DaysInterval", L"WeeksInterval", L"DaysOfWeek", L"DaysOfMonth", L"Weeks", L"Months" };
+    static const struct { const WCHAR *name; TASK_TRIGGER_TYPE2 type; UINT allowed, required; } kinds[] =
     {
-        ITrigger_Release(trigger);
-        return S_OK;
-    }
+        { L"ScheduleByDay", TASK_TRIGGER_DAILY, 1 << DAYS_INTERVAL, 0 },
+        { L"ScheduleByWeek", TASK_TRIGGER_WEEKLY, 1 << WEEKS_INTERVAL | 1 << DAYS_OF_WEEK, 1 << DAYS_OF_WEEK },
+        { L"ScheduleByMonth", TASK_TRIGGER_MONTHLY, 1 << DAYS_OF_MONTH | 1 << MONTHS, 1 << DAYS_OF_MONTH },
+        { L"ScheduleByMonthDayOfWeek", TASK_TRIGGER_MONTHLYDOW, 1 << WEEKS | 1 << DAYS_OF_WEEK | 1 << MONTHS,
+          1 << WEEKS | 1 << DAYS_OF_WEEK }
+    };
+    BOOL empty = IXmlReader_IsEmptyElement(reader);
+    UINT kind, seen = 0, part;
+    const WCHAR *name;
+    LONG weeks = 0;
+    int number;
+    HRESULT hr = S_FALSE;
 
-    if (trigger_type == TASK_TRIGGER_LOGON &&
-        FAILED(ITrigger_QueryInterface(trigger, &IID_ILogonTrigger, (void **)&logon))) logon = NULL;
-    if (trigger_type == TASK_TRIGGER_DAILY &&
-        FAILED(ITrigger_QueryInterface(trigger, &IID_IDailyTrigger, (void **)&daily))) daily = NULL;
-    if (trigger_type == TASK_TRIGGER_REGISTRATION &&
-        FAILED(ITrigger_QueryInterface(trigger, &IID_IRegistrationTrigger, (void **)&registration))) registration = NULL;
+    for (kind = 0; kind < ARRAY_SIZE(kinds) && lstrcmpW(element, kinds[kind].name); kind++);
+    if (kind == ARRAY_SIZE(kinds)) return SCHED_E_UNEXPECTEDNODE;
+    trigger_set_type(trigger, kinds[kind].type);
 
-    hr = SCHED_E_MALFORMEDXML;
-    while (IXmlReader_Read(reader, &type) == S_OK)
+    while (!empty && (hr = next_child(reader, kinds[kind].name, &name)) == S_OK)
     {
-        if (type == XmlNodeType_EndElement)
+        if ((hr = find_child(parts, ARRAY_SIZE(parts), name, &seen, &part)) != S_OK) return hr;
+        if (seen & ~kinds[kind].allowed) return SCHED_E_UNEXPECTEDNODE;
+        switch (part)
         {
-            hr = IXmlReader_GetLocalName(reader, &name, NULL);
-            if (hr != S_OK || !lstrcmpW(name, element)) break;
-            hr = SCHED_E_MALFORMEDXML;
+        case DAYS_INTERVAL:
+        case WEEKS_INTERVAL:
+            hr = read_number(reader, NULL, part == DAYS_INTERVAL ? 365 : 52, &number);
+            if (hr == S_OK) trigger->interval = (short)number;
+            break;
+        case DAYS_OF_WEEK:
+            hr = read_names(reader, L"DaysOfWeek", day_names, ARRAY_SIZE(day_names), &trigger->days_of_week);
+            break;
+        case DAYS_OF_MONTH:
+            hr = read_numbers(reader, L"DaysOfMonth", L"Day", 31, &trigger->days_of_month, &trigger->run_on_last);
+            break;
+        case WEEKS:
+            hr = read_numbers(reader, L"Weeks", L"Week", 4, &weeks, &trigger->run_on_last);
+            if (hr == S_OK) trigger->weeks_of_month = (short)weeks;
+            break;
+        case MONTHS:
+            hr = read_names(reader, L"Months", month_names, ARRAY_SIZE(month_names), &trigger->months);
+            break;
         }
-        else if (type == XmlNodeType_Element)
-        {
-            hr = IXmlReader_GetLocalName(reader, &name, NULL);
-            if (hr != S_OK) break;
-
-            TRACE("Element: %s\n", debugstr_w(name));
-
-            if (!lstrcmpW(name, L"StartBoundary"))
-            {
-                if ((hr = read_text_value(reader, &value)) == S_OK)
-                    hr = ITrigger_put_StartBoundary(trigger, value);
-            }
-            else if (!lstrcmpW(name, L"EndBoundary"))
-            {
-                if ((hr = read_text_value(reader, &value)) == S_OK)
-                    hr = ITrigger_put_EndBoundary(trigger, value);
-            }
-            else if (!lstrcmpW(name, L"ExecutionTimeLimit"))
-            {
-                if ((hr = read_text_value(reader, &value)) == S_OK)
-                    hr = ITrigger_put_ExecutionTimeLimit(trigger, value);
-            }
-            else if (!lstrcmpW(name, L"Enabled"))
-            {
-                if ((hr = read_variantbool_value(reader, &bool_val)) == S_OK)
-                    hr = ITrigger_put_Enabled(trigger, bool_val);
-            }
-            else if (!lstrcmpW(name, L"Repetition"))
-                hr = read_repetition(reader, trigger);
-            else if (!lstrcmpW(name, L"Delay") && logon)
-            {
-                if ((hr = read_text_value(reader, &value)) == S_OK)
-                    hr = ILogonTrigger_put_Delay(logon, value);
-            }
-            else if (!lstrcmpW(name, L"Delay") && registration)
-            {
-                if ((hr = read_text_value(reader, &value)) == S_OK)
-                    hr = IRegistrationTrigger_put_Delay(registration, value);
-            }
-            else if (!lstrcmpW(name, L"UserId") && logon)
-            {
-                if ((hr = read_text_value(reader, &value)) == S_OK)
-                    hr = ILogonTrigger_put_UserId(logon, value);
-            }
-            else if (!lstrcmpW(name, L"RandomDelay") && daily)
-            {
-                if ((hr = read_text_value(reader, &value)) == S_OK)
-                    hr = IDailyTrigger_put_RandomDelay(daily, value);
-            }
-            else if (!lstrcmpW(name, L"ScheduleByDay") && daily)
-                hr = S_OK;
-            else if (!lstrcmpW(name, L"DaysInterval") && daily)
-            {
-                if ((hr = read_int_value(reader, &int_val)) == S_OK)
-                    hr = IDailyTrigger_put_DaysInterval(daily, (short)int_val);
-            }
-            else
-            {
-                FIXME("unhandled %s element %s\n", debugstr_w(element), debugstr_w(name));
-                if (!wcsncmp(name, L"ScheduleBy", 10)) unsupported = TRUE;
-                hr = skip_element(reader);
-            }
-
-            if (hr != S_OK) break;
-            hr = SCHED_E_MALFORMEDXML;
-        }
+        if (hr != S_OK) return hr;
     }
+    if (hr != S_FALSE) return hr;
+    return (seen & kinds[kind].required) == kinds[kind].required ? S_OK : SCHED_E_MISSINGNODE;
+}
 
-    if (logon) ILogonTrigger_Release(logon);
-    if (daily) IDailyTrigger_Release(daily);
-    if (registration) IRegistrationTrigger_Release(registration);
-    ITrigger_Release(trigger);
+static HRESULT read_value_queries(IXmlReader *reader, ITaskNamedValueCollection *queries)
+{
+    WCHAR *query, *value;
+    const WCHAR *name;
+    UINT attributes;
+    HRESULT hr;
 
-    if (hr == S_OK && unsupported)
+    if (IXmlReader_IsEmptyElement(reader)) return SCHED_E_MISSINGNODE;
+    while ((hr = next_child(reader, L"ValueQueries", &name)) == S_OK)
     {
-        VARIANT index;
-        LONG count;
-
-        if (ITriggerCollection_get_Count(triggers, &count) == S_OK)
+        if (lstrcmpW(name, L"Value")) return SCHED_E_UNEXPECTEDNODE;
+        if (!(query = read_attribute(reader, L"name"))) return SCHED_E_MISSINGNODE;
+        hr = S_OK;
+        if (!*query) hr = SCHED_E_INVALIDVALUE;
+        else if (FAILED(IXmlReader_GetAttributeCount(reader, &attributes)) || attributes != 1) hr = SCHED_E_UNEXPECTEDNODE;
+        if (hr == S_OK && (hr = read_trimmed(reader, &value)) == S_OK)
         {
-            V_VT(&index) = VT_I4;
-            V_I4(&index) = count;
-            ITriggerCollection_Remove(triggers, index);
+            hr = *value ? named_values_insert(queries, query, value) : SCHED_E_MISSINGNODE;
+            free(value);
         }
+        free(query);
+        if (hr != S_OK) return hr;
+    }
+    return hr == S_FALSE ? S_OK : hr;
+}
+
+static HRESULT read_repetition(IXmlReader *reader, IRepetitionPattern *repetition)
+{
+    static const WCHAR *const parts[] = { L"Interval", L"Duration", L"StopAtDurationEnd" };
+    WCHAR *interval = NULL, *duration = NULL;
+    VARIANT_BOOL stop = VARIANT_FALSE;
+    UINT seen = 0, part;
+    const WCHAR *name;
+    HRESULT hr;
+
+    if (IXmlReader_IsEmptyElement(reader)) return SCHED_E_MISSINGNODE;
+    while ((hr = next_child(reader, L"Repetition", &name)) == S_OK)
+    {
+        if ((hr = find_child(parts, ARRAY_SIZE(parts), name, &seen, &part)) != S_OK) break;
+        if (part == 0) hr = read_string(reader, &interval, is_repetition_interval);
+        else if (part == 1) hr = read_string(reader, &duration, is_repetition_duration);
+        else hr = read_boolean(reader, &stop);
+        if (hr != S_OK) break;
+    }
+    if (hr == S_FALSE) hr = interval ? S_OK : SCHED_E_MISSINGNODE;
+    if (hr == S_OK) hr = IRepetitionPattern_put_Interval(repetition, interval);
+    if (hr == S_OK) hr = IRepetitionPattern_put_Duration(repetition, duration);
+    if (hr == S_OK) hr = IRepetitionPattern_put_StopAtDurationEnd(repetition, stop);
+    free(interval);
+    free(duration);
+    return hr;
+}
+
+static HRESULT read_state_change(IXmlReader *reader, TASK_SESSION_STATE_CHANGE_TYPE *change)
+{
+    WCHAR *value;
+    HRESULT hr;
+    UINT i;
+
+    if ((hr = read_trimmed(reader, &value)) != S_OK) return hr;
+    for (i = 0; i < ARRAY_SIZE(session_changes) && lstrcmpW(value, session_changes[i].name); i++);
+    free(value);
+    if (i == ARRAY_SIZE(session_changes)) return SCHED_E_INVALIDVALUE;
+    *change = session_changes[i].type;
+    return S_OK;
+}
+
+enum
+{
+    REPETITION, START_BOUNDARY, END_BOUNDARY, EXECUTION_TIME_LIMIT, ENABLED, SUBSCRIPTION, DELAY, RANDOM_DELAY, USER_ID,
+    STATE_CHANGE, VALUE_QUERIES, PERIOD_OF_OCCURRENCE, NUMBER_OF_OCCURRENCES, MATCHING_ELEMENT, SCHEDULE
+};
+
+static HRESULT read_trigger(IXmlReader *reader, ITriggerCollection *triggers, const WCHAR *element,
+                            TASK_TRIGGER_TYPE2 type, UINT allowed, UINT required)
+{
+    static const WCHAR *const parts[] =
+    {
+        L"Repetition", L"StartBoundary", L"EndBoundary", L"ExecutionTimeLimit", L"Enabled", L"Subscription", L"Delay",
+        L"RandomDelay", L"UserId", L"StateChange", L"ValueQueries", L"PeriodOfOccurrence", L"NumberOfOccurrences",
+        L"MatchingElement"
+    };
+    BOOL empty = IXmlReader_IsEmptyElement(reader);
+    UINT seen = 0, part;
+    task_trigger *trigger;
+    const WCHAR *name;
+    ITrigger *iface;
+    HRESULT hr;
+
+    C_ASSERT(ARRAY_SIZE(parts) == SCHEDULE);
+
+    if (FAILED(hr = Trigger_create(type, &iface))) return hr;
+    trigger = impl_from_ITrigger(iface);
+    trigger->id = read_attribute(reader, L"id");
+
+    hr = S_FALSE;
+    while (!empty && (hr = next_child(reader, element, &name)) == S_OK)
+    {
+        TRACE("Element: %s\n", debugstr_w(name));
+
+        if ((allowed & (1 << SCHEDULE)) && !wcsncmp(name, L"ScheduleBy", 10))
+        {
+            if (seen & (1 << SCHEDULE))
+            {
+                hr = SCHED_E_UNEXPECTEDNODE;
+                break;
+            }
+            seen |= 1 << SCHEDULE;
+            if ((hr = read_schedule(reader, trigger, name)) != S_OK) break;
+            continue;
+        }
+        if ((hr = find_child(parts, ARRAY_SIZE(parts), name, &seen, &part)) != S_OK) break;
+        if (seen & ~allowed)
+        {
+            hr = SCHED_E_UNEXPECTEDNODE;
+            break;
+        }
+
+        switch (part)
+        {
+        case REPETITION: hr = read_repetition(reader, trigger->repetition); break;
+        case START_BOUNDARY: hr = read_string(reader, &trigger->start_boundary, is_date_time); break;
+        case END_BOUNDARY: hr = read_string(reader, &trigger->end_boundary, is_date_time); break;
+        case EXECUTION_TIME_LIMIT: hr = read_string(reader, &trigger->execution_time_limit, is_duration); break;
+        case ENABLED: hr = read_boolean(reader, &trigger->enabled); break;
+        case SUBSCRIPTION: hr = read_string(reader, &trigger->subscription, NULL); break;
+        case DELAY: hr = read_string(reader, &trigger->delay, is_duration); break;
+        case RANDOM_DELAY: hr = read_string(reader, &trigger->delay, is_random_delay); break;
+        case USER_ID: hr = read_string(reader, &trigger->user_id, NULL); break;
+        case STATE_CHANGE: hr = read_state_change(reader, &trigger->state_change); break;
+        case VALUE_QUERIES: hr = read_value_queries(reader, trigger->queries); break;
+        default: hr = skip_element(reader); break;
+        }
+        if (hr != S_OK) break;
     }
 
+    if (hr == S_FALSE)
+        hr = (seen & required) == required ? trigger_collection_add(triggers, iface) : SCHED_E_MISSINGNODE;
+
+    ITrigger_Release(iface);
     return hr;
 }
 
@@ -5849,55 +5167,41 @@ static HRESULT read_exec_action(IXmlReader *reader, IActionCollection *actions)
 static HRESULT read_triggers(IXmlReader *reader, ITaskDefinition *taskdef)
 {
 #ifdef __LIBERNT__
+    static const UINT common = 1 << REPETITION | 1 << START_BOUNDARY | 1 << END_BOUNDARY | 1 << EXECUTION_TIME_LIMIT | 1 << ENABLED;
+    static const struct { const WCHAR *element; TASK_TRIGGER_TYPE2 type; UINT allowed, required; } kinds[] =
+    {
+        { L"EventTrigger", TASK_TRIGGER_EVENT, 1 << SUBSCRIPTION | 1 << DELAY | 1 << VALUE_QUERIES | 1 << PERIOD_OF_OCCURRENCE |
+          1 << NUMBER_OF_OCCURRENCES | 1 << MATCHING_ELEMENT, 1 << SUBSCRIPTION },
+        { L"TimeTrigger", TASK_TRIGGER_TIME, 1 << RANDOM_DELAY, 1 << START_BOUNDARY },
+        { L"CalendarTrigger", TASK_TRIGGER_DAILY, 1 << RANDOM_DELAY | 1 << SCHEDULE, 1 << START_BOUNDARY | 1 << SCHEDULE },
+        { L"IdleTrigger", TASK_TRIGGER_IDLE },
+        { L"RegistrationTrigger", TASK_TRIGGER_REGISTRATION, 1 << DELAY },
+        { L"BootTrigger", TASK_TRIGGER_BOOT, 1 << DELAY },
+        { L"LogonTrigger", TASK_TRIGGER_LOGON, 1 << DELAY | 1 << USER_ID },
+        { L"SessionStateChangeTrigger", TASK_TRIGGER_SESSION_STATE_CHANGE, 1 << DELAY | 1 << USER_ID | 1 << STATE_CHANGE,
+          1 << STATE_CHANGE }
+    };
     BOOL empty = IXmlReader_IsEmptyElement(reader);
     ITriggerCollection *triggers;
     const WCHAR *name;
-    XmlNodeType type;
     HRESULT hr;
+    UINT i;
 
     hr = ITaskDefinition_get_Triggers(taskdef, &triggers);
     if (hr != S_OK) return hr;
 
     ITriggerCollection_Clear(triggers);
 
-    if (empty)
+    hr = S_FALSE;
+    while (!empty && (hr = next_child(reader, L"Triggers", &name)) == S_OK)
     {
-        ITriggerCollection_Release(triggers);
-        return S_OK;
+        for (i = 0; i < ARRAY_SIZE(kinds) && lstrcmpW(name, kinds[i].element); i++);
+        if (i == ARRAY_SIZE(kinds)) hr = SCHED_E_UNEXPECTEDNODE;
+        else hr = read_trigger(reader, triggers, kinds[i].element, kinds[i].type, common | kinds[i].allowed, kinds[i].required);
+        if (hr != S_OK) break;
     }
-
-    hr = SCHED_E_MALFORMEDXML;
-    while (IXmlReader_Read(reader, &type) == S_OK)
-    {
-        if (type == XmlNodeType_EndElement)
-        {
-            hr = IXmlReader_GetLocalName(reader, &name, NULL);
-            if (hr != S_OK || !lstrcmpW(name, L"Triggers")) break;
-            hr = SCHED_E_MALFORMEDXML;
-        }
-        else if (type == XmlNodeType_Element)
-        {
-            hr = IXmlReader_GetLocalName(reader, &name, NULL);
-            if (hr != S_OK) break;
-
-            TRACE("Element: %s\n", debugstr_w(name));
-
-            if (!lstrcmpW(name, L"LogonTrigger"))
-                hr = read_trigger(reader, triggers, TASK_TRIGGER_LOGON, L"LogonTrigger");
-            else if (!lstrcmpW(name, L"CalendarTrigger"))
-                hr = read_trigger(reader, triggers, TASK_TRIGGER_DAILY, L"CalendarTrigger");
-            else if (!lstrcmpW(name, L"RegistrationTrigger"))
-                hr = read_trigger(reader, triggers, TASK_TRIGGER_REGISTRATION, L"RegistrationTrigger");
-            else
-            {
-                FIXME("unhandled Triggers element %s\n", debugstr_w(name));
-                hr = skip_element(reader);
-            }
-
-            if (hr != S_OK) break;
-            hr = SCHED_E_MALFORMEDXML;
-        }
-    }
+    if (hr == S_FALSE) hr = S_OK;
+    else ITriggerCollection_Clear(triggers);
 
     ITriggerCollection_Release(triggers);
     return hr;
@@ -6993,29 +6297,45 @@ static HRESULT WINAPI TaskService_QueryInterface(ITaskService *iface, REFIID rii
 
 static HRESULT WINAPI TaskService_GetTypeInfoCount(ITaskService *iface, UINT *count)
 {
+#ifdef __LIBERNT__
+    return dispatch_get_type_info_count(count);
+#else
     FIXME("%p,%p: stub\n", iface, count);
     return E_NOTIMPL;
+#endif
 }
 
 static HRESULT WINAPI TaskService_GetTypeInfo(ITaskService *iface, UINT index, LCID lcid, ITypeInfo **info)
 {
+#ifdef __LIBERNT__
+    return dispatch_get_type_info(&IID_ITaskService, index, info);
+#else
     FIXME("%p,%u,%lu,%p: stub\n", iface, index, lcid, info);
     return E_NOTIMPL;
+#endif
 }
 
 static HRESULT WINAPI TaskService_GetIDsOfNames(ITaskService *iface, REFIID riid, LPOLESTR *names,
                                                 UINT count, LCID lcid, DISPID *dispid)
 {
+#ifdef __LIBERNT__
+    return dispatch_get_ids_of_names(&IID_ITaskService, names, count, dispid);
+#else
     FIXME("%p,%s,%p,%u,%lu,%p: stub\n", iface, debugstr_guid(riid), names, count, lcid, dispid);
     return E_NOTIMPL;
+#endif
 }
 
 static HRESULT WINAPI TaskService_Invoke(ITaskService *iface, DISPID dispid, REFIID riid, LCID lcid, WORD flags,
                                          DISPPARAMS *params, VARIANT *result, EXCEPINFO *excepinfo, UINT *argerr)
 {
+#ifdef __LIBERNT__
+    return dispatch_invoke(iface, &IID_ITaskService, dispid, flags, params, result, excepinfo, argerr);
+#else
     FIXME("%p,%ld,%s,%04lx,%04x,%p,%p,%p,%p: stub\n", iface, dispid, debugstr_guid(riid), lcid, flags,
           params, result, excepinfo, argerr);
     return E_NOTIMPL;
+#endif
 }
 
 static HRESULT WINAPI TaskService_GetFolder(ITaskService *iface, BSTR path, ITaskFolder **folder)
@@ -7050,11 +6370,62 @@ static HRESULT WINAPI TaskService_NewTask(ITaskService *iface, DWORD flags, ITas
     return TaskDefinition_create(definition);
 }
 
+#ifdef __LIBERNT__
+static HRESULT check_credentials(const VARIANT *user, const VARIANT *domain, const VARIANT *password)
+{
+    BSTR user_name = NULL, domain_name = NULL, password_text = NULL;
+    HANDLE token;
+    HRESULT hr;
+
+    hr = get_optional_string(user, &user_name);
+    if (SUCCEEDED(hr)) hr = get_optional_string(domain, &domain_name);
+    if (SUCCEEDED(hr)) hr = get_optional_string(password, &password_text);
+    if (SUCCEEDED(hr) && user_name)
+    {
+        if (LogonUserW(user_name, domain_name, password_text ? password_text : L"", LOGON32_LOGON_NETWORK,
+                       LOGON32_PROVIDER_DEFAULT, &token))
+        {
+            /* TODO: connect as this user, the caller's own identity is used */
+            FIXME("connecting as the caller instead of %s\n", debugstr_w(user_name));
+            CloseHandle(token);
+        }
+        else hr = E_ACCESSDENIED;
+    }
+    else if (SUCCEEDED(hr) && (domain_name || password_text)) hr = E_OUTOFMEMORY;
+
+    if (password_text) SecureZeroMemory(password_text, SysStringByteLen(password_text));
+    SysFreeString(password_text);
+    SysFreeString(domain_name);
+    SysFreeString(user_name);
+    return hr;
+}
+
+static HRESULT check_server(const VARIANT *server, const WCHAR *comp_name)
+{
+    const WCHAR *name;
+    HRESULT hr;
+    BSTR text;
+
+    if (FAILED(hr = get_optional_string(server, &text))) return hr;
+    if (!text) return S_OK;
+
+    name = text;
+    if (name[0] == '\\' && name[1] == '\\') name += 2;
+    if (wcsicmp(name, comp_name))
+    {
+        FIXME("connection to remote server %s is not supported\n", debugstr_w(text));
+        hr = HRESULT_FROM_WIN32(ERROR_BAD_NETPATH);
+    }
+    SysFreeString(text);
+    return hr;
+}
+#else
 static inline BOOL is_variant_null(const VARIANT *var)
 {
     return V_VT(var) == VT_EMPTY || V_VT(var) == VT_NULL ||
           (V_VT(var) == VT_BSTR && (V_BSTR(var) == NULL || !*V_BSTR(var)));
 }
+#endif
 
 static HRESULT start_schedsvc(void)
 {
@@ -7142,8 +6513,10 @@ static HRESULT WINAPI TaskService_Connect(ITaskService *iface, VARIANT server, V
     TRACE("%p,%s,%s,%s,%s\n", iface, debugstr_variant(&server), debugstr_variant(&user),
           debugstr_variant(&domain), debugstr_variant(&password));
 
+#ifndef __LIBERNT__
     if (!is_variant_null(&user) || !is_variant_null(&domain) || !is_variant_null(&password))
         FIXME("user/domain/password are ignored\n");
+#endif
 
     len = ARRAY_SIZE(comp_name);
     if (!GetComputerNameW(comp_name, &len))
@@ -7161,6 +6534,10 @@ static HRESULT WINAPI TaskService_Connect(ITaskService *iface, VARIANT server, V
         wcsupr(domain_name);
     }
 
+#ifdef __LIBERNT__
+    if (FAILED(hr = check_server(&server, comp_name))) return hr;
+    if (FAILED(hr = check_credentials(&user, &domain, &password))) return hr;
+#else
     if (!is_variant_null(&server))
     {
         const WCHAR *server_name;
@@ -7182,6 +6559,7 @@ static HRESULT WINAPI TaskService_Connect(ITaskService *iface, VARIANT server, V
             return HRESULT_FROM_WIN32(ERROR_BAD_NETPATH);
         }
     }
+#endif
 
     hr = start_schedsvc();
     if (hr != S_OK) return hr;
