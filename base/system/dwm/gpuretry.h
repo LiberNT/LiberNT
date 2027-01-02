@@ -97,3 +97,11 @@ DwmGpuRedrawAfterLeftOut(ULONG *Frames, BOOL LeftOut)
     ++*Frames;
     return TRUE;
 }
+
+/* An occluded output fetches a frame only after a wake. One wake stands for all damage up to a successful fetch, and a
+ * screen read counts as served with the fetch after its copy, so after these the next fetch must not wait for a wake */
+static __inline BOOL
+DwmGpuOccludedFetchDue(BOOL Fetched, BOOL Held, ULONG ScreenRead)
+{
+    return !Fetched || Held || ScreenRead != 0;
+}

@@ -1256,6 +1256,7 @@ DwmComposeLoop(HANDLE hStopEvent)
     BOOL screenMirrorPrimed = FALSE;
     BOOL gpuDeferred = FALSE;
     BOOL occludedService = FALSE;
+    BOOL occludedFetchDue = FALSE;
     DWORD occludedComposeLast = 0;
     DWORD gpuLastOutputCheck = 0;
     DWM_GPU_START gpuStart = {FALSE, FALSE, FALSE, GetTickCount(), 0};
@@ -1407,7 +1408,11 @@ DwmComposeLoop(HANDLE hStopEvent)
              * into a render loop; a wake only fetches the frame, which
              * serves pending screen reads, and output availability is tested
              * periodically. */
-            if (Elapsed < 200)
+            if (Elapsed < 200 && occludedFetchDue)
+            {
+                occludedService = TRUE;
+            }
+            else if (Elapsed < 200)
             {
                 HANDLE WaitHandles[2] = {hStopEvent, hWake};
                 DWORD Wait = MsgWaitForMultipleObjects(ARRAYSIZE(WaitHandles), WaitHandles, FALSE,
@@ -1530,6 +1535,7 @@ DwmComposeLoop(HANDLE hStopEvent)
             g_composeDetached = TRUE;
             break;
         }
+        occludedFetchDue = DwmGpuOccludedFetchDue(st >= 0, hdr->Magic == DWM_FRAME_MAGIC && hdr->Held, st >= 0 ? hdr->ScreenReadRequest : 0);
         if (st < 0)
         {
             Sleep(50);
