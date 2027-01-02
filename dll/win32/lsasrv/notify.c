@@ -47,7 +47,7 @@ LsapGetNotificationEntry(
 
         if ((CurrentNotification->ClientId.UniqueProcess == pRequestMsg->h.ClientId.UniqueProcess) &&
             (CurrentNotification->InformationClass == pRequestMsg->PolicyChangeNotify.Request.InformationClass) &&
-            (CurrentNotification->EventHandle == pRequestMsg->PolicyChangeNotify.Request.NotificationEventHandle))
+            ((ULONG_PTR)CurrentNotification->EventHandle == pRequestMsg->PolicyChangeNotify.Request.NotificationEventHandle))
             return CurrentNotification;
 
         NotificationEntry = NotificationEntry->Flink;
@@ -82,7 +82,7 @@ LsapAddNotification(
 
     /* Copy the notification data */
     pEntry->InformationClass = pRequestMsg->PolicyChangeNotify.Request.InformationClass;
-    pEntry->EventHandle = pRequestMsg->PolicyChangeNotify.Request.NotificationEventHandle;
+    pEntry->EventHandle = (HANDLE)(ULONG_PTR)pRequestMsg->PolicyChangeNotify.Request.NotificationEventHandle;
     pEntry->ClientId = pRequestMsg->h.ClientId;
 
     /* Open the client process */

@@ -127,7 +127,7 @@ LsaCallAuthenticationPackage(IN HANDLE LsaHandle,
     ApiMessage.h.u2.ZeroInit = 0;
 
     ApiMessage.CallAuthenticationPackage.Request.AuthenticationPackage = AuthenticationPackage;
-    ApiMessage.CallAuthenticationPackage.Request.ProtocolSubmitBuffer = ProtocolSubmitBuffer;
+    ApiMessage.CallAuthenticationPackage.Request.ProtocolSubmitBuffer = (ULONG_PTR)ProtocolSubmitBuffer;
     ApiMessage.CallAuthenticationPackage.Request.SubmitBufferLength = SubmitBufferLength;
 
     Status = LsapClientCall(LsaHandle, &ApiMessage);
@@ -143,7 +143,7 @@ LsaCallAuthenticationPackage(IN HANDLE LsaHandle,
         return ApiMessage.Status;
     }
 
-    *ProtocolReturnBuffer = ApiMessage.CallAuthenticationPackage.Reply.ProtocolReturnBuffer;
+    *ProtocolReturnBuffer = (PVOID)(ULONG_PTR)ApiMessage.CallAuthenticationPackage.Reply.ProtocolReturnBuffer;
     *ReturnBufferLength = ApiMessage.CallAuthenticationPackage.Reply.ReturnBufferLength;
     *ProtocolStatus = ApiMessage.CallAuthenticationPackage.Reply.ProtocolStatus;
 
@@ -277,12 +277,15 @@ LsapClientLogonUser(IN LSA_API_NUMBER ApiNumber,
     ApiMessage.h.u1.s1.TotalLength = LSA_PORT_MESSAGE_SIZE;
     ApiMessage.h.u2.ZeroInit = 0;
 
-    ApiMessage.LogonUser.Request.OriginName = *OriginName;
+    ApiMessage.LogonUser.Request.OriginNameLength = OriginName->Length;
+    ApiMessage.LogonUser.Request.OriginNameMaximumLength = OriginName->MaximumLength;
+    ApiMessage.LogonUser.Request.Reserved = 0;
+    ApiMessage.LogonUser.Request.OriginNameBuffer = (ULONG_PTR)OriginName->Buffer;
     ApiMessage.LogonUser.Request.LogonType = LogonType;
     ApiMessage.LogonUser.Request.AuthenticationPackage = AuthenticationPackage;
-    ApiMessage.LogonUser.Request.AuthenticationInformation = AuthenticationInformation;
+    ApiMessage.LogonUser.Request.AuthenticationInformation = (ULONG_PTR)AuthenticationInformation;
     ApiMessage.LogonUser.Request.AuthenticationInformationLength = AuthenticationInformationLength;
-    ApiMessage.LogonUser.Request.LocalGroups = LocalGroups;
+    ApiMessage.LogonUser.Request.LocalGroups = (ULONG_PTR)LocalGroups;
     if (LocalGroups != NULL)
         ApiMessage.LogonUser.Request.LocalGroupsCount = LocalGroups->GroupCount;
     else
@@ -302,11 +305,16 @@ LsapClientLogonUser(IN LSA_API_NUMBER ApiNumber,
         return ApiMessage.Status;
     }
 
-    *ProfileBuffer = ApiMessage.LogonUser.Reply.ProfileBuffer;
+    *ProfileBuffer = (PVOID)(ULONG_PTR)ApiMessage.LogonUser.Reply.ProfileBuffer;
     *ProfileBufferLength = ApiMessage.LogonUser.Reply.ProfileBufferLength;
     *LogonId = ApiMessage.LogonUser.Reply.LogonId;
-    *Token = ApiMessage.LogonUser.Reply.Token;
-    *Quotas = ApiMessage.LogonUser.Reply.Quotas;
+    *Token = (HANDLE)(ULONG_PTR)ApiMessage.LogonUser.Reply.Token;
+    Quotas->PagedPoolLimit = (SIZE_T)ApiMessage.LogonUser.Reply.Quotas.PagedPoolLimit;
+    Quotas->NonPagedPoolLimit = (SIZE_T)ApiMessage.LogonUser.Reply.Quotas.NonPagedPoolLimit;
+    Quotas->MinimumWorkingSetSize = (SIZE_T)ApiMessage.LogonUser.Reply.Quotas.MinimumWorkingSetSize;
+    Quotas->MaximumWorkingSetSize = (SIZE_T)ApiMessage.LogonUser.Reply.Quotas.MaximumWorkingSetSize;
+    Quotas->PagefileLimit = (SIZE_T)ApiMessage.LogonUser.Reply.Quotas.PagefileLimit;
+    Quotas->TimeLimit = ApiMessage.LogonUser.Reply.Quotas.TimeLimit;
 
     return Status;
 }

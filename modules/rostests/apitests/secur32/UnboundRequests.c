@@ -122,7 +122,7 @@ START_TEST(UnboundRequests)
     ZeroMemory(&Message, sizeof(Message));
     Message.ApiNumber = LSASS_REQUEST_CALL_AUTHENTICATION_PACKAGE;
     Message.CallAuthenticationPackage.Request.AuthenticationPackage = Package;
-    Message.CallAuthenticationPackage.Request.ProtocolSubmitBuffer = Submit;
+    Message.CallAuthenticationPackage.Request.ProtocolSubmitBuffer = (ULONG_PTR)Submit;
     Message.CallAuthenticationPackage.Request.SubmitBufferLength = sizeof(Submit);
     Status = Send(Port, &Message, LSA_PORT_DATA_SIZE(Message.CallAuthenticationPackage), &Reply);
     ok(!NT_SUCCESS(Status) || !NT_SUCCESS(Reply), "call package returned 0x%08lx, reply 0x%08lx\n", Status, Reply);

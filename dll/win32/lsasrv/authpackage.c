@@ -418,7 +418,7 @@ LsapAllocateClientBuffer(IN PLSA_CLIENT_REQUEST ClientRequest,
     Length = LengthRequired;
     return NtAllocateVirtualMemory(LogonContext->ClientProcessHandle,
                                    ClientBaseAddress,
-                                   0,
+                                   LsapIsWow64Client(LogonContext) ? MAXULONG : 0,
                                    &Length,
                                    MEM_COMMIT,
                                    PAGE_READWRITE);
@@ -642,13 +642,31 @@ LsapTerminateLogon(
 }
 
 
+static
+BOOL
+LsapIsMsv1_0Package(
+    _In_ PAUTH_PACKAGE Package)
+{
+    return Package->Name != NULL &&
+           Package->Name->Buffer != NULL &&
+           Package->Name->Length == sizeof(MSV1_0_PACKAGE_NAME) - 1 &&
+           _strnicmp(Package->Name->Buffer, MSV1_0_PACKAGE_NAME, Package->Name->Length) == 0;
+}
+
+
 NTSTATUS
 LsapCallAuthenticationPackage(PLSA_API_MSG RequestMsg,
                               PLSAP_LOGON_CONTEXT LogonContext)
 {
     PAUTH_PACKAGE Package;
     PVOID LocalBuffer = NULL;
+    PVOID ClientBuffer;
+    PVOID ReturnBuffer = NULL;
+    ULONG ReturnBufferLength = 0;
+    ULONG SubmitBufferLength;
     ULONG PackageId;
+    NTSTATUS ProtocolStatus = STATUS_SUCCESS;
+    BOOL Convert;
     NTSTATUS Status;
 
     TRACE("(%p %p)\n", RequestMsg, LogonContext);
@@ -664,26 +682,41 @@ LsapCallAuthenticationPackage(PLSA_API_MSG RequestMsg,
         return STATUS_NO_SUCH_PACKAGE;
     }
 
-    if (RequestMsg->CallAuthenticationPackage.Request.SubmitBufferLength > 0)
+    ClientBuffer = (PVOID)(ULONG_PTR)RequestMsg->CallAuthenticationPackage.Request.ProtocolSubmitBuffer;
+    SubmitBufferLength = RequestMsg->CallAuthenticationPackage.Request.SubmitBufferLength;
+    Convert = LsapIsMsv1_0Package(Package) && LsapIsWow64Client(LogonContext);
+
+    if (SubmitBufferLength > 0)
     {
         LocalBuffer = RtlAllocateHeap(RtlGetProcessHeap(),
                                       HEAP_ZERO_MEMORY,
-                                      RequestMsg->CallAuthenticationPackage.Request.SubmitBufferLength);
+                                      SubmitBufferLength);
         if (LocalBuffer == NULL)
         {
             return STATUS_INSUFFICIENT_RESOURCES;
         }
 
         Status = NtReadVirtualMemory(LogonContext->ClientProcessHandle,
-                                     RequestMsg->CallAuthenticationPackage.Request.ProtocolSubmitBuffer,
+                                     ClientBuffer,
                                      LocalBuffer,
-                                     RequestMsg->CallAuthenticationPackage.Request.SubmitBufferLength,
+                                     SubmitBufferLength,
                                      NULL);
         if (!NT_SUCCESS(Status))
         {
             TRACE("NtReadVirtualMemory() failed (Status 0x%08lx)\n", Status);
             RtlFreeHeap(RtlGetProcessHeap(), 0, LocalBuffer);
             return Status;
+        }
+
+        if (Convert)
+        {
+            Status = LsapWidenCallBuffer(ClientBuffer, &LocalBuffer, &SubmitBufferLength);
+            if (!NT_SUCCESS(Status))
+            {
+                TRACE("LsapWidenCallBuffer() failed (Status 0x%08lx)\n", Status);
+                RtlFreeHeap(RtlGetProcessHeap(), 0, LocalBuffer);
+                return Status;
+            }
         }
     }
 
@@ -692,19 +725,19 @@ LsapCallAuthenticationPackage(PLSA_API_MSG RequestMsg,
     if (LogonContext->TrustedCaller)
         Status = Package->LsaApCallPackage((PLSA_CLIENT_REQUEST)LogonContext,
                                            LocalBuffer,
-                                           RequestMsg->CallAuthenticationPackage.Request.ProtocolSubmitBuffer,
-                                           RequestMsg->CallAuthenticationPackage.Request.SubmitBufferLength,
-                                           &RequestMsg->CallAuthenticationPackage.Reply.ProtocolReturnBuffer,
-                                           &RequestMsg->CallAuthenticationPackage.Reply.ReturnBufferLength,
-                                           &RequestMsg->CallAuthenticationPackage.Reply.ProtocolStatus);
+                                           ClientBuffer,
+                                           SubmitBufferLength,
+                                           &ReturnBuffer,
+                                           &ReturnBufferLength,
+                                           &ProtocolStatus);
     else
         Status = Package->LsaApCallPackageUntrusted((PLSA_CLIENT_REQUEST)LogonContext,
                                                     LocalBuffer,
-                                                    RequestMsg->CallAuthenticationPackage.Request.ProtocolSubmitBuffer,
-                                                    RequestMsg->CallAuthenticationPackage.Request.SubmitBufferLength,
-                                                    &RequestMsg->CallAuthenticationPackage.Reply.ProtocolReturnBuffer,
-                                                    &RequestMsg->CallAuthenticationPackage.Reply.ReturnBufferLength,
-                                                    &RequestMsg->CallAuthenticationPackage.Reply.ProtocolStatus);
+                                                    ClientBuffer,
+                                                    SubmitBufferLength,
+                                                    &ReturnBuffer,
+                                                    &ReturnBufferLength,
+                                                    &ProtocolStatus);
 
     LsapSetClientContext(NULL);
 
@@ -712,6 +745,21 @@ LsapCallAuthenticationPackage(PLSA_API_MSG RequestMsg,
     {
         TRACE("Package->LsaApCallPackage() failed (Status 0x%08lx)\n", Status);
     }
+    else if (Convert)
+    {
+        Status = LsapNarrowCallBuffer(LogonContext, ReturnBuffer, ReturnBufferLength);
+        if (!NT_SUCCESS(Status))
+        {
+            TRACE("LsapNarrowCallBuffer() failed (Status 0x%08lx)\n", Status);
+            LsapFreeClientBuffer((PLSA_CLIENT_REQUEST)LogonContext, ReturnBuffer);
+            ReturnBuffer = NULL;
+            ReturnBufferLength = 0;
+        }
+    }
+
+    RequestMsg->CallAuthenticationPackage.Reply.ProtocolReturnBuffer = (ULONG_PTR)ReturnBuffer;
+    RequestMsg->CallAuthenticationPackage.Reply.ReturnBufferLength = ReturnBufferLength;
+    RequestMsg->CallAuthenticationPackage.Reply.ProtocolStatus = ProtocolStatus;
 
     if (LocalBuffer != NULL)
         RtlFreeHeap(RtlGetProcessHeap(), 0, LocalBuffer);
@@ -754,11 +802,17 @@ LsapCopyLocalGroups(
         return STATUS_INSUFFICIENT_RESOURCES;
     }
 
-    Status = NtReadVirtualMemory(LogonContext->ClientProcessHandle,
-                                 ClientGroups,
-                                 LocalGroups,
-                                 LocalGroupsLength,
-                                 NULL);
+    if (LsapIsWow64Client(LogonContext))
+        Status = LsapReadClientGroups32(LogonContext,
+                                        ClientGroups,
+                                        ClientGroupsCount,
+                                        LocalGroups);
+    else
+        Status = NtReadVirtualMemory(LogonContext->ClientProcessHandle,
+                                     ClientGroups,
+                                     LocalGroups,
+                                     LocalGroupsLength,
+                                     NULL);
     if (!NT_SUCCESS(Status))
         goto done;
 
@@ -1778,12 +1832,18 @@ LsapLogonUser(PLSA_API_MSG RequestMsg,
     PVOID LocalAuthInfo = NULL;
     PTOKEN_GROUPS LocalGroups = NULL;
     HANDLE TokenHandle = NULL;
+    HANDLE ClientTokenHandle;
+    PVOID ClientAuthInfo;
+    PVOID ProfileBuffer = NULL;
+    ULONG AuthInfoLength;
+    ULONG ProfileBufferLength = 0;
     ULONG i;
     ULONG PackageId;
     SECURITY_LOGON_TYPE LogonType;
     BOOLEAN S4ULogon = FALSE;
     BOOLEAN S4UIdentify = FALSE;
-    BOOLEAN Msv1_0Package;
+    BOOL Msv1_0Package;
+    BOOL Convert;
     BOOLEAN PackageCalled = FALSE;
     ULONG MessageType = 0;
     NTSTATUS Status;
@@ -1815,12 +1875,17 @@ LsapLogonUser(PLSA_API_MSG RequestMsg,
     if (RequestMsg->LogonUser.Request.LocalGroupsCount > 0 && !LogonContext->TrustedCaller)
         return STATUS_ACCESS_DENIED;
 
-    if (RequestMsg->LogonUser.Request.AuthenticationInformationLength > 0)
+    ClientAuthInfo = (PVOID)(ULONG_PTR)RequestMsg->LogonUser.Request.AuthenticationInformation;
+    AuthInfoLength = RequestMsg->LogonUser.Request.AuthenticationInformationLength;
+    Msv1_0Package = LsapIsMsv1_0Package(Package);
+    Convert = Msv1_0Package && LsapIsWow64Client(LogonContext);
+
+    if (AuthInfoLength > 0)
     {
         /* Allocate the local authentication info buffer */
         LocalAuthInfo = RtlAllocateHeap(RtlGetProcessHeap(),
                                         HEAP_ZERO_MEMORY,
-                                        RequestMsg->LogonUser.Request.AuthenticationInformationLength);
+                                        AuthInfoLength);
         if (LocalAuthInfo == NULL)
         {
             ERR("RtlAllocateHeap() failed\n");
@@ -1829,9 +1894,9 @@ LsapLogonUser(PLSA_API_MSG RequestMsg,
 
         /* Read the authentication info from the callers address space */
         Status = NtReadVirtualMemory(LogonContext->ClientProcessHandle,
-                                     RequestMsg->LogonUser.Request.AuthenticationInformation,
+                                     ClientAuthInfo,
                                      LocalAuthInfo,
-                                     RequestMsg->LogonUser.Request.AuthenticationInformationLength,
+                                     AuthInfoLength,
                                      NULL);
         if (!NT_SUCCESS(Status))
         {
@@ -1839,12 +1904,23 @@ LsapLogonUser(PLSA_API_MSG RequestMsg,
             RtlFreeHeap(RtlGetProcessHeap(), 0, LocalAuthInfo);
             return Status;
         }
+
+        if (Convert)
+        {
+            Status = LsapWidenLogonBuffer(ClientAuthInfo, &LocalAuthInfo, &AuthInfoLength);
+            if (!NT_SUCCESS(Status))
+            {
+                ERR("LsapWidenLogonBuffer() failed (Status 0x%08lx)\n", Status);
+                RtlFreeHeap(RtlGetProcessHeap(), 0, LocalAuthInfo);
+                return Status;
+            }
+        }
     }
 
     if (RequestMsg->LogonUser.Request.LocalGroupsCount > 0)
     {
         Status = LsapCopyLocalGroups(LogonContext,
-                                     RequestMsg->LogonUser.Request.LocalGroups,
+                                     (PTOKEN_GROUPS)(ULONG_PTR)RequestMsg->LogonUser.Request.LocalGroups,
                                      RequestMsg->LogonUser.Request.LocalGroupsCount,
                                      &LocalGroups);
         if (!NT_SUCCESS(Status))
@@ -1864,13 +1940,9 @@ LsapLogonUser(PLSA_API_MSG RequestMsg,
 
     LsapSetClientContext(LogonContext);
 
-    Msv1_0Package = Package->Name != NULL &&
-                    Package->Name->Buffer != NULL &&
-                    Package->Name->Length == sizeof(MSV1_0_PACKAGE_NAME) - 1 &&
-                    _strnicmp(Package->Name->Buffer, MSV1_0_PACKAGE_NAME, Package->Name->Length) == 0;
     if (Msv1_0Package &&
         LocalAuthInfo != NULL &&
-        RequestMsg->LogonUser.Request.AuthenticationInformationLength >= sizeof(ULONG))
+        AuthInfoLength >= sizeof(ULONG))
         MessageType = *(PULONG)LocalAuthInfo;
 
     if (MessageType == MsV1_0S4ULogon)
@@ -1889,7 +1961,7 @@ LsapLogonUser(PLSA_API_MSG RequestMsg,
 
     if (!LogonContext->SspiNetworkLogon &&
         (MessageType == MsV1_0Lm20Logon || MessageType == MsV1_0NetworkLogon) &&
-        RequestMsg->LogonUser.Request.AuthenticationInformationLength >= sizeof(MSV1_0_LM20_LOGON) &&
+        AuthInfoLength >= sizeof(MSV1_0_LM20_LOGON) &&
         ((PMSV1_0_LM20_LOGON)LocalAuthInfo)->Workstation.Length == 0)
     {
         Status = STATUS_INVALID_PARAMETER;
@@ -1903,10 +1975,10 @@ LsapLogonUser(PLSA_API_MSG RequestMsg,
         Status = Package->LsaApLogonUserEx2((PLSA_CLIENT_REQUEST)LogonContext,
                                             RequestMsg->LogonUser.Request.LogonType,
                                             LocalAuthInfo,
-                                            RequestMsg->LogonUser.Request.AuthenticationInformation,
-                                            RequestMsg->LogonUser.Request.AuthenticationInformationLength,
-                                            &RequestMsg->LogonUser.Reply.ProfileBuffer,
-                                            &RequestMsg->LogonUser.Reply.ProfileBufferLength,
+                                            ClientAuthInfo,
+                                            AuthInfoLength,
+                                            &ProfileBuffer,
+                                            &ProfileBufferLength,
                                             &RequestMsg->LogonUser.Reply.LogonId,
                                             &RequestMsg->LogonUser.Reply.SubStatus,
                                             &TokenInformationType,
@@ -1922,10 +1994,10 @@ LsapLogonUser(PLSA_API_MSG RequestMsg,
         Status = Package->LsaApLogonUserEx((PLSA_CLIENT_REQUEST)LogonContext,
                                            RequestMsg->LogonUser.Request.LogonType,
                                            LocalAuthInfo,
-                                           RequestMsg->LogonUser.Request.AuthenticationInformation,
-                                           RequestMsg->LogonUser.Request.AuthenticationInformationLength,
-                                           &RequestMsg->LogonUser.Reply.ProfileBuffer,
-                                           &RequestMsg->LogonUser.Reply.ProfileBufferLength,
+                                           ClientAuthInfo,
+                                           AuthInfoLength,
+                                           &ProfileBuffer,
+                                           &ProfileBufferLength,
                                            &RequestMsg->LogonUser.Reply.LogonId,
                                            &RequestMsg->LogonUser.Reply.SubStatus,
                                            &TokenInformationType,
@@ -1939,10 +2011,10 @@ LsapLogonUser(PLSA_API_MSG RequestMsg,
         Status = Package->LsaApLogonUser((PLSA_CLIENT_REQUEST)LogonContext,
                                          RequestMsg->LogonUser.Request.LogonType,
                                          LocalAuthInfo,
-                                         RequestMsg->LogonUser.Request.AuthenticationInformation,
-                                         RequestMsg->LogonUser.Request.AuthenticationInformationLength,
-                                         &RequestMsg->LogonUser.Reply.ProfileBuffer,
-                                         &RequestMsg->LogonUser.Reply.ProfileBufferLength,
+                                         ClientAuthInfo,
+                                         AuthInfoLength,
+                                         &ProfileBuffer,
+                                         &ProfileBufferLength,
                                          &RequestMsg->LogonUser.Reply.LogonId,
                                          &RequestMsg->LogonUser.Reply.SubStatus,
                                          &TokenInformationType,
@@ -1957,6 +2029,16 @@ LsapLogonUser(PLSA_API_MSG RequestMsg,
     {
         ERR("LsaApLogonUser/Ex/2 failed (Status 0x%08lx)\n", Status);
         goto done;
+    }
+
+    if (Convert)
+    {
+        Status = LsapNarrowProfileBuffer(LogonContext, ProfileBuffer, ProfileBufferLength);
+        if (!NT_SUCCESS(Status))
+        {
+            ERR("LsapNarrowProfileBuffer() failed (Status 0x%08lx)\n", Status);
+            goto done;
+        }
     }
 
     if (LocalGroups != NULL && LocalGroups->GroupCount > 0)
@@ -2167,7 +2249,7 @@ LsapLogonUser(PLSA_API_MSG RequestMsg,
     Status = NtDuplicateObject(NtCurrentProcess(),
                                TokenHandle,
                                LogonContext->ClientProcessHandle,
-                               &RequestMsg->LogonUser.Reply.Token,
+                               &ClientTokenHandle,
                                0,
                                0,
                                DUPLICATE_SAME_ACCESS | DUPLICATE_SAME_ATTRIBUTES | DUPLICATE_CLOSE_SOURCE);
@@ -2176,6 +2258,10 @@ LsapLogonUser(PLSA_API_MSG RequestMsg,
         ERR("NtDuplicateObject failed (Status 0x%08lx)\n", Status);
         goto done;
     }
+
+    RequestMsg->LogonUser.Reply.ProfileBuffer = (ULONG_PTR)ProfileBuffer;
+    RequestMsg->LogonUser.Reply.ProfileBufferLength = ProfileBufferLength;
+    RequestMsg->LogonUser.Reply.Token = (ULONG_PTR)ClientTokenHandle;
 
 done:
     if (!NT_SUCCESS(Status) && PackageCalled)
@@ -2188,8 +2274,8 @@ done:
 
         /* Release the profile buffer */
         LsapFreeClientBuffer((PLSA_CLIENT_REQUEST)LogonContext,
-                             RequestMsg->LogonUser.Reply.ProfileBuffer);
-        RequestMsg->LogonUser.Reply.ProfileBuffer = NULL;
+                             ProfileBuffer);
+        RequestMsg->LogonUser.Reply.ProfileBuffer = 0;
     }
 
     if (TokenHandle != NULL)
