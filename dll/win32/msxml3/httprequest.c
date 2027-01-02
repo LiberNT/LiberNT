@@ -97,6 +97,9 @@ typedef struct
     BindStatusCallback *bsc;
     LONG status;
     BSTR status_text;
+#ifdef __LIBERNT__
+    IUnknown *outer;
+#endif
 
     /* IObjectWithSite*/
     IUnknown *site;
@@ -175,9 +178,18 @@ static void httprequest_setreadystate(httprequest *This, READYSTATE state)
     if (This->sink && last != state)
     {
         DISPPARAMS params;
+#ifdef __LIBERNT__
+        IDispatch *sink = This->sink;
+
+        memset(&params, 0, sizeof(params));
+        IDispatch_AddRef(sink);
+        IDispatch_Invoke(sink, 0, &IID_NULL, LOCALE_SYSTEM_DEFAULT, DISPATCH_METHOD, &params, 0, 0, 0);
+        IDispatch_Release(sink);
+#else
 
         memset(&params, 0, sizeof(params));
         IDispatch_Invoke(This->sink, 0, &IID_NULL, LOCALE_SYSTEM_DEFAULT, DISPATCH_METHOD, &params, 0, 0, 0);
+#endif
     }
 }
 
@@ -229,6 +241,7 @@ struct BindStatusCallback
     IUri *origin;
     bool restricted;
     bool refused;
+    bool busy;
 #endif
 };
 
@@ -249,6 +262,28 @@ static inline BindStatusCallback *impl_from_IAuthenticate( IAuthenticate *iface 
 
 static void BindStatusCallback_Detach(BindStatusCallback *bsc)
 {
+#ifdef __LIBERNT__
+    IBinding *binding;
+    IUnknown *outer;
+
+    if (!bsc)
+        return;
+
+    binding = bsc->binding;
+    bsc->binding = NULL;
+    outer = bsc->busy ? bsc->request->outer : NULL;
+    bsc->busy = false;
+    bsc->request->bsc = NULL;
+    bsc->request = NULL;
+    if (binding)
+    {
+        IBinding_Abort(binding);
+        IBinding_Release(binding);
+    }
+    IBindStatusCallback_Release(&bsc->IBindStatusCallback_iface);
+    if (outer)
+        IUnknown_Release(outer);
+#else
     if (bsc)
     {
         if (bsc->binding) IBinding_Abort(bsc->binding);
@@ -256,7 +291,22 @@ static void BindStatusCallback_Detach(BindStatusCallback *bsc)
         bsc->request = NULL;
         IBindStatusCallback_Release(&bsc->IBindStatusCallback_iface);
     }
+#endif
 }
+
+#ifdef __LIBERNT__
+static HRESULT BindStatusCallback_report_state(BindStatusCallback *bsc, READYSTATE state)
+{
+    httprequest *request = bsc->request;
+    HRESULT hr;
+
+    IUnknown_AddRef(request->outer);
+    httprequest_setreadystate(request, state);
+    hr = bsc->request ? S_OK : E_ABORT;
+    IUnknown_Release(request->outer);
+    return hr;
+}
+#endif
 
 static HRESULT WINAPI BindStatusCallback_QueryInterface(IBindStatusCallback *iface,
         REFIID riid, void **ppv)
@@ -338,6 +388,19 @@ static HRESULT WINAPI BindStatusCallback_OnStartBinding(IBindStatusCallback *ifa
     TRACE("%p, %ld, %p.\n", iface, reserved, pbind);
 
     if (!pbind) return E_INVALIDARG;
+#ifdef __LIBERNT__
+    HRESULT hr;
+
+    if (!This->request)
+        return E_ABORT;
+
+    This->binding = pbind;
+    IBinding_AddRef(pbind);
+
+    if (FAILED(hr = CreateStreamOnHGlobal(NULL, TRUE, &This->stream)))
+        return hr;
+    return BindStatusCallback_report_state(This, READYSTATE_LOADED);
+#else
 
     This->binding = pbind;
     IBinding_AddRef(pbind);
@@ -345,6 +408,7 @@ static HRESULT WINAPI BindStatusCallback_OnStartBinding(IBindStatusCallback *ifa
     httprequest_setreadystate(This->request, READYSTATE_LOADED);
 
     return CreateStreamOnHGlobal(NULL, TRUE, &This->stream);
+#endif
 }
 
 static HRESULT WINAPI BindStatusCallback_GetPriority(IBindStatusCallback *iface, LONG *pPriority)
@@ -404,16 +468,21 @@ static HRESULT WINAPI BindStatusCallback_OnStopBinding(IBindStatusCallback *ifac
     }
 
 #ifdef __LIBERNT__
-    if (This->refused)
-        return S_OK;
-#endif
-
+    if (hr == S_OK && !This->refused && This->request)
+        BindStatusCallback_report_state(This, READYSTATE_COMPLETE);
+    if (This->busy)
+    {
+        This->busy = false;
+        IUnknown_Release(This->request->outer);
+    }
+#else
     if (hr == S_OK)
     {
         BindStatusCallback_Detach(This->request->bsc);
         This->request->bsc = This;
         httprequest_setreadystate(This->request, READYSTATE_COMPLETE);
     }
+#endif
 
     return S_OK;
 }
@@ -425,6 +494,11 @@ static HRESULT WINAPI BindStatusCallback_GetBindInfo(IBindStatusCallback *iface,
 
     TRACE("(%p)->(%p %p)\n", This, bind_flags, pbindinfo);
 
+#ifdef __LIBERNT__
+    if (!This->request)
+        return E_ABORT;
+
+#endif
     *bind_flags = 0;
     if (This->request->async) *bind_flags |= BINDF_ASYNCHRONOUS;
 
@@ -460,6 +534,8 @@ static HRESULT WINAPI BindStatusCallback_OnDataAvailable(IBindStatusCallback *if
 #ifdef __LIBERNT__
     if (This->refused)
         return E_ACCESSDENIED;
+    if (!This->request)
+        return E_ABORT;
 
 #endif
     do
@@ -470,9 +546,13 @@ static HRESULT WINAPI BindStatusCallback_OnDataAvailable(IBindStatusCallback *if
         hr = IStream_Write(This->stream, buf, read, &written);
     } while((hr == S_OK) && written != 0 && read != 0);
 
+#ifdef __LIBERNT__
+    return BindStatusCallback_report_state(This, READYSTATE_INTERACTIVE);
+#else
     httprequest_setreadystate(This->request, READYSTATE_INTERACTIVE);
 
     return S_OK;
+#endif
 }
 
 static HRESULT WINAPI BindStatusCallback_OnObjectAvailable(IBindStatusCallback *iface,
@@ -533,6 +613,11 @@ static HRESULT WINAPI BSCHttpNegotiate_BeginningTransaction(IHttpNegotiate *ifac
 
     *add_headers = NULL;
 
+#ifdef __LIBERNT__
+    if (!This->request)
+        return E_ABORT;
+
+#endif
     if (This->request->use_utf8_content)
         size = sizeof(content_type_utf8W);
 
@@ -641,6 +726,8 @@ static HRESULT WINAPI BSCHttpNegotiate_OnResponse(IHttpNegotiate *iface, DWORD c
 #ifdef __LIBERNT__
     if (This->refused)
         return S_OK;
+    if (!This->request)
+        return E_ABORT;
 
 #endif
     This->request->status = code;
@@ -720,6 +807,11 @@ static HRESULT WINAPI Authenticate_Authenticate(IAuthenticate *iface,
 
     TRACE("(%p)->(%p %p %p)\n", This, hwnd, username, password);
 
+#ifdef __LIBERNT__
+    if (!request)
+        return E_ABORT;
+
+#endif
     if (request->user && *request->user)
     {
         if (hwnd) *hwnd = NULL;
@@ -746,7 +838,11 @@ static const IAuthenticateVtbl AuthenticateVtbl = {
     Authenticate_Authenticate
 };
 
+#ifdef __LIBERNT__
+static HRESULT BindStatusCallback_create(httprequest *This, const VARIANT *body)
+#else
 static HRESULT BindStatusCallback_create(httprequest* This, BindStatusCallback **obj, const VARIANT *body)
+#endif
 {
     BindStatusCallback *bsc;
     IBindCtx *pbc = NULL;
@@ -768,6 +864,7 @@ static HRESULT BindStatusCallback_create(httprequest* This, BindStatusCallback *
     bsc->origin = NULL;
     bsc->restricted = !!This->safeopt;
     bsc->refused = false;
+    bsc->busy = false;
 #endif
 
     TRACE("(%p)->(%p)\n", This, bsc);
@@ -865,6 +962,10 @@ static HRESULT BindStatusCallback_create(httprequest* This, BindStatusCallback *
 #ifdef __LIBERNT__
     if ((bsc->origin = This->base_uri))
         IUri_AddRef(bsc->origin);
+    BindStatusCallback_Detach(This->bsc);
+    This->bsc = bsc;
+    bsc->busy = true;
+    IUnknown_AddRef(This->outer);
     IBindStatusCallback_AddRef(&bsc->IBindStatusCallback_iface);
 #endif
     hr = CreateBindCtx(0, &pbc);
@@ -891,9 +992,21 @@ static HRESULT BindStatusCallback_create(httprequest* This, BindStatusCallback *
 #ifdef __LIBERNT__
     if (bsc->refused)
         hr = E_ACCESSDENIED;
+    if (FAILED(hr) && bsc->request)
+    {
+        if (bsc->request->state != READYSTATE_COMPLETE)
+        {
+            BindStatusCallback_Detach(bsc);
+        }
+        else if (!bsc->stream && FAILED(CreateStreamOnHGlobal(NULL, TRUE, &bsc->stream)))
+        {
+            bsc->request->state = READYSTATE_LOADING;
+            BindStatusCallback_Detach(bsc);
+        }
+    }
     IBindStatusCallback_Release(&bsc->IBindStatusCallback_iface);
-
-#endif
+    return hr;
+#else
     if (FAILED(hr))
     {
         IBindStatusCallback_Release(&bsc->IBindStatusCallback_iface);
@@ -902,6 +1015,7 @@ static HRESULT BindStatusCallback_create(httprequest* This, BindStatusCallback *
 
     *obj = bsc;
     return hr;
+#endif
 }
 
 #ifdef __LIBERNT__
@@ -958,6 +1072,17 @@ static HRESULT verify_uri(httprequest *This, IUri *uri)
 }
 #endif
 
+#ifdef __LIBERNT__
+static void httprequest_discard_response(httprequest *This)
+{
+    BindStatusCallback_Detach(This->bsc);
+    free_response_headers(This);
+    SysFreeString(This->status_text);
+    This->status_text = NULL;
+    This->status = 0;
+}
+
+#endif
 static HRESULT httprequest_open(httprequest *This, BSTR method, BSTR url,
         VARIANT async, VARIANT user, VARIANT password)
 {
@@ -967,6 +1092,13 @@ static HRESULT httprequest_open(httprequest *This, BSTR method, BSTR url,
 
     if (!method || !url) return E_INVALIDARG;
 
+#ifdef __LIBERNT__
+    READYSTATE state = This->state;
+
+    httprequest_discard_response(This);
+    This->state = READYSTATE_UNINITIALIZED;
+
+#endif
     /* free previously set data */
     if(This->uri) {
         IUri_Release(This->uri);
@@ -1061,6 +1193,9 @@ static HRESULT httprequest_open(httprequest *This, BSTR method, BSTR url,
     hr = VariantChangeType(&is_async, &async, 0, VT_BOOL);
     This->async = hr == S_OK && V_BOOL(&is_async);
 
+#ifdef __LIBERNT__
+    This->state = state;
+#endif
     httprequest_setreadystate(This, READYSTATE_LOADING);
 
     return S_OK;
@@ -1158,13 +1293,21 @@ static HRESULT httprequest_getAllResponseHeaders(httprequest *This, BSTR *resphe
 
 static HRESULT httprequest_send(httprequest *This, VARIANT body)
 {
+#ifdef __LIBERNT__
+    HRESULT hr;
+
+    if (This->state == READYSTATE_UNINITIALIZED) return httprequest_state_error(This, XHR_E_NOT_OPENED, E_FAIL);
+    if (This->state == READYSTATE_COMPLETE) return httprequest_state_error(This, XHR_E_ALREADY_SENT, E_FAIL);
+    if (This->state != READYSTATE_LOADING) return E_FAIL;
+
+    IUnknown_AddRef(This->outer);
+    hr = BindStatusCallback_create(This, &body);
+    IUnknown_Release(This->outer);
+    return hr;
+#else
     BindStatusCallback *bsc = NULL;
     HRESULT hr;
 
-#ifdef __LIBERNT__
-    if (This->state == READYSTATE_UNINITIALIZED) return httprequest_state_error(This, XHR_E_NOT_OPENED, E_FAIL);
-    if (This->state == READYSTATE_COMPLETE) return httprequest_state_error(This, XHR_E_ALREADY_SENT, E_FAIL);
-#endif
     if (This->state != READYSTATE_LOADING) return E_FAIL;
 
     hr = BindStatusCallback_create(This, &bsc, &body);
@@ -1173,11 +1316,16 @@ static HRESULT httprequest_send(httprequest *This, VARIANT body)
         BindStatusCallback_Detach(bsc);
 
     return hr;
+#endif
 }
 
 static HRESULT httprequest_abort(httprequest *This)
 {
+#ifdef __LIBERNT__
+    httprequest_discard_response(This);
+#else
     BindStatusCallback_Detach(This->bsc);
+#endif
 
     httprequest_setreadystate(This, READYSTATE_UNINITIALIZED);
 
@@ -1431,14 +1579,25 @@ static HRESULT httprequest_get_readyState(httprequest *This, LONG *state)
 
 static HRESULT httprequest_put_onreadystatechange(httprequest *This, IDispatch *sink)
 {
+#ifdef __LIBERNT__
+    IDispatch *previous = This->sink;
+
+    if ((This->sink = sink)) IDispatch_AddRef(This->sink);
+    if (previous) IDispatch_Release(previous);
+#else
     if (This->sink) IDispatch_Release(This->sink);
     if ((This->sink = sink)) IDispatch_AddRef(This->sink);
+#endif
 
     return S_OK;
 }
 
 static void httprequest_release(httprequest *This)
 {
+#ifdef __LIBERNT__
+    BindStatusCallback_Detach(This->bsc);
+
+#endif
     if (This->site)
         IUnknown_Release( This->site );
     if (This->uri)
@@ -1455,9 +1614,11 @@ static void httprequest_release(httprequest *This)
     free_response_headers(This);
     SysFreeString(This->status_text);
 
+#ifndef __LIBERNT__
     /* detach callback object */
     BindStatusCallback_Detach(This->bsc);
 
+#endif
     if (This->sink) IDispatch_Release(This->sink);
 }
 
@@ -2343,6 +2504,7 @@ static void init_httprequest(httprequest *req)
     req->safeopt = 0;
 #ifdef __LIBERNT__
     req->version = MSXML_DEFAULT;
+    req->outer = (IUnknown *)&req->IXMLHTTPRequest_iface;
 #endif
 }
 
@@ -2377,6 +2539,7 @@ HRESULT ServerXMLHTTP_create(void **obj)
     init_httprequest(&req->req);
     req->IServerXMLHTTPRequest_iface.lpVtbl = &ServerXMLHTTPRequestVtbl;
 #ifdef __LIBERNT__
+    req->req.outer = (IUnknown *)&req->IServerXMLHTTPRequest_iface;
     req->proxy_setting = SXH_PROXY_SET_DEFAULT;
     req->proxy_server = NULL;
     req->proxy_bypass = NULL;

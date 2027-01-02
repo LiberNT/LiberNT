@@ -37,7 +37,7 @@ static __inline void __SHCloneStrW(WCHAR **target, const WCHAR *source)
     lstrcpyW(*target, source);
 }
 
-// NOTE: You have to sync the following code to dll/win32/shell32/shlexec.cpp.
+// NOTE: The rules are those of dll/win32/shell32/execute/commandline.cpp.
 static LPCWSTR
 SplitParams(LPCWSTR psz, LPWSTR pszArg0, size_t cchArg0)
 {

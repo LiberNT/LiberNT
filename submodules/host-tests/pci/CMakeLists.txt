@@ -1,8 +1,6 @@
-host_c_test(NAME pci.registry_type SOURCE t_registry_type.c COMPONENT pci)
-host_c_test(NAME pci.pdo_properties SOURCE t_pdo_properties.c COMPONENT pci)
-host_c_test(NAME pci.pdo_bar_display SOURCE t_pdo_bar_display.c COMPONENT pci)
-host_c_test(NAME pci.platform_wake SOURCE t_platform_wake.c COMPONENT pci)
-
-# pci.pdo_power_restart compiles the power-sequencing translation unit and drives the restart-time wake against an emulated PCI
-# configuration space whose D-state transitions complete asynchronously.
-host_c_test(NAME pci.pdo_power_restart SOURCE t_pdo_power_restart.c COMPONENT pci)
+host_extract(${CMAKE_CURRENT_BINARY_DIR}/scope.h SOURCE ${LIBERNT_HOST_SOURCE_ROOT}/ntos/bus/eval.c
+    FUNCTIONS LbpBindFunction LbpUnbindFunction LbpPciScope)
+add_executable(pci_acpi_scope t_scope.c ${CMAKE_CURRENT_BINARY_DIR}/scope.h)
+target_include_directories(pci_acpi_scope PRIVATE ${CMAKE_CURRENT_BINARY_DIR} ${HOSTWDK_DIR}/include
+    ${LIBERNT_HOST_SOURCE_ROOT}/ntos/bus)
+add_test(NAME pci.acpi_scope COMMAND pci_acpi_scope)

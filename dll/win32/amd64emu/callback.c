@@ -6,52 +6,8 @@
  */
 
 #include "amd64emu.h"
+#include "usercallback.h"
 
-enum
-{
-#define DEFINE_USER32_CALLBACK(id, value, fn) id = value,
-#include <u32cb.h>
-#undef DEFINE_USER32_CALLBACK
-};
-
-static
-BOOLEAN
-EmuIsImageBase(
-    _In_ PVOID Base)
-{
-    MEMORY_BASIC_INFORMATION Information;
-
-    return NT_SUCCESS(NtQueryVirtualMemory(NtCurrentProcess(),
-                                           Base,
-                                           MemoryBasicInformation,
-                                           &Information,
-                                           sizeof(Information),
-                                           NULL)) &&
-           Information.Type == MEM_IMAGE &&
-           Information.AllocationBase == Base;
-}
-
-static
-VOID
-EmuTranslateClientModule(
-    _Inout_ PVOID *Module)
-{
-    MEMORY_BASIC_INFORMATION Information;
-
-    if (EmuIsImageBase(*Module)) return;
-    if (NT_SUCCESS(NtQueryVirtualMemory(NtCurrentProcess(),
-                                        EmuProcess.GuestPeb->KernelCallbackTable,
-                                        MemoryBasicInformation,
-                                        &Information,
-                                        sizeof(Information),
-                                        NULL)) &&
-        Information.Type == MEM_IMAGE)
-    {
-        *Module = Information.AllocationBase;
-    }
-}
-
-static
 NTSTATUS
 EmuUserCallback(
     _In_ ULONG Index,
@@ -75,7 +31,6 @@ EmuUserCallback(
     _SEH2_TRY
     {
         RtlCopyMemory(Frame + 1, Argument, Length);
-        if (Index == USER32_CALLBACK_LOADMENU && Length >= sizeof(PVOID)) EmuTranslateClientModule((PVOID *)(Frame + 1));
         RtlZeroMemory(Frame, sizeof(*Frame));
         Frame->Buffer = (ULONG64)(Frame + 1);
         Frame->Length = Length;
@@ -126,23 +81,8 @@ EmuCallbackReturn(
     EmuFatal(Status, "callback return failed");
 }
 
-#define DEFINE_USER32_CALLBACK(id, value, fn) \
-    static NTSTATUS NTAPI EmuCallback##value(_In_ PVOID Argument, _In_ ULONG Length) \
-    { \
-        return EmuUserCallback(value, Argument, Length); \
-    }
-#include <u32cb.h>
-#undef DEFINE_USER32_CALLBACK
-
-#define DEFINE_USER32_CALLBACK(id, value, fn) [value] = EmuCallback##value,
-static PVOID EmuCallbackTable[] =
-{
-#include <u32cb.h>
-};
-#undef DEFINE_USER32_CALLBACK
-
 VOID
 EmuInitializeCallbacks(VOID)
 {
-    NtCurrentPeb()->KernelCallbackTable = EmuCallbackTable;
+    NtCurrentPeb()->KernelCallbackTable = (PVOID)EmuCallbackTable;
 }

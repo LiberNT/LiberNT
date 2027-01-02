@@ -65,7 +65,7 @@ StoredCaptionWidth(VOID)
 START_TEST(CaptionMetrics)
 {
     static const INT Widths[] = { 60, 36, 22, MINIMUM_STORED_WIDTH, 4 };
-    static const INT Heights[] = { 18, 30, 40 };
+    static const INT Heights[] = { 18, 30, 40, 66, 120 };
     INT Stored, DefaultMinimum, Base, Height, Button, Minimum, Expected;
     ULONG i;
 
@@ -77,7 +77,7 @@ START_TEST(CaptionMetrics)
     DefaultMinimum = GetSystemMetrics(SM_CXMIN);
 
     ok(Height == Initial.iCaptionHeight, "SM_CYSIZE is %d, the caption height %d\n", Height, Initial.iCaptionHeight);
-    ok(Button == MulDiv(Height, 23, 14), "SM_CXSIZE is %d for a caption height of %d, expected %d\n", Button, Height, MulDiv(Height, 23, 14));
+    ok(Button == MulDiv(Height, 28, 17), "SM_CXSIZE is %d for a caption height of %d, expected %d\n", Button, Height, MulDiv(Height, 28, 17));
     ok(Initial.iCaptionWidth == Button, "The reported caption width is %d, SM_CXSIZE is %d\n", Initial.iCaptionWidth, Button);
     ok(Stored == 22, "The stored caption width is %d, expected 22\n", Stored);
     ok(GetSystemMetrics(SM_CXMINTRACK) == DefaultMinimum, "SM_CXMINTRACK is %d, SM_CXMIN %d\n", GetSystemMetrics(SM_CXMINTRACK), DefaultMinimum);
@@ -106,7 +106,7 @@ START_TEST(CaptionMetrics)
     {
         ok(SetCaption(22, Heights[i]), "%d: the metrics cannot be set: %lu\n", Heights[i], GetLastError());
         ok(GetSystemMetrics(SM_CYSIZE) == Heights[i], "A caption height of %d gives SM_CYSIZE %d\n", Heights[i], GetSystemMetrics(SM_CYSIZE));
-        Expected = MulDiv(Heights[i], 23, 14);
+        Expected = MulDiv(Heights[i], 28, 17);
         ok(GetSystemMetrics(SM_CXSIZE) == Expected, "A caption height of %d gives SM_CXSIZE %d, expected %d\n",
            Heights[i], GetSystemMetrics(SM_CXSIZE), Expected);
         ok(ReportedCaptionWidth() == Expected, "A caption height of %d is reported with a width of %d, expected %d\n",

@@ -153,8 +153,77 @@ free_source:
     DeleteBlendSurface(&source);
 }
 
+static void
+TestBlendParameters(void)
+{
+    static const struct
+    {
+        int dx, dy, dw, dh, sx, sy, sw, sh;
+        BOOL same, alpha24, result;
+    } cases[] =
+    {
+        { 0, 0, 4, 4, 0, 0, 4, 4, FALSE, FALSE, TRUE },
+        { 0, 0, 4, 4, -1, 0, 4, 4, FALSE, FALSE, FALSE },
+        { 0, 0, 4, 4, 0, -1, 4, 4, FALSE, FALSE, FALSE },
+        { 0, 0, 4, 4, 6, 0, 4, 4, FALSE, FALSE, FALSE },
+        { 0, 0, 4, 4, 0, 6, 4, 4, FALSE, FALSE, FALSE },
+        { 0, 0, 4, 4, 0, 0, -4, 4, FALSE, FALSE, FALSE },
+        { 4, 0, -4, 4, 0, 0, 4, 4, FALSE, FALSE, FALSE },
+        { 0, 4, 4, -4, 0, 0, 4, 4, FALSE, FALSE, FALSE },
+        { 0, 0, 0, 4, 0, 0, 4, 4, FALSE, FALSE, TRUE },
+        { 0, 0, 4, 4, 0, 0, 4, 4, FALSE, TRUE, FALSE },
+        { 0, 0, 4, 4, 2, 2, 4, 4, TRUE, FALSE, FALSE },
+        { 0, 0, 2, 2, 4, 4, 2, 2, TRUE, FALSE, TRUE },
+    };
+    BLEND_SURFACE target, source, source24;
+    BLENDFUNCTION blend;
+    UINT i, x;
+    BOOL ret;
+
+    if (!CreateBlendSurface(&target, 8, 32, FALSE)) { ok(0, "target allocation failed\n"); return; }
+    if (!CreateBlendSurface(&source, 8, 32, FALSE)) { ok(0, "source allocation failed\n"); DeleteBlendSurface(&target); return; }
+    if (!CreateBlendSurface(&source24, 8, 24, FALSE))
+    {
+        ok(0, "24 bpp source allocation failed\n");
+        DeleteBlendSurface(&source);
+        DeleteBlendSurface(&target);
+        return;
+    }
+    for (i = 0; i < ARRAY_SIZE(cases); ++i)
+    {
+        HDC from = cases[i].same ? target.dc : cases[i].alpha24 ? source24.dc : source.dc;
+
+        ZeroMemory(target.bits, target.stride * 8);
+        for (x = 0; x < 64; ++x)
+            ((DWORD *)source.bits)[x] = cases[i].same ? 0 : 0xffffffff;
+        memset(source24.bits, 0xff, source24.stride * 8);
+        blend.BlendOp = AC_SRC_OVER;
+        blend.BlendFlags = 0;
+        blend.SourceConstantAlpha = 0x80;
+        blend.AlphaFormat = cases[i].alpha24 ? AC_SRC_ALPHA : 0;
+        SetLastError(0xdeadbeef);
+        ret = GdiAlphaBlend(target.dc, cases[i].dx, cases[i].dy, cases[i].dw, cases[i].dh, from,
+                            cases[i].sx, cases[i].sy, cases[i].sw, cases[i].sh, blend);
+        ok(ret == cases[i].result, "case %u: GdiAlphaBlend returned %d, error %lu\n", i, ret, GetLastError());
+        if (!cases[i].result)
+            ok(GetLastError() == ERROR_INVALID_PARAMETER, "case %u: error %lu\n", i, GetLastError());
+        GdiFlush();
+        if (i == 0)
+        {
+            DWORD got = ((DWORD *)target.bits)[0] & 0xffffff, past = ((DWORD *)target.bits)[4 * 8 + 4];
+            ok(got >= 0x7f7f7f && got <= 0x818181 && ((got >> 16) & 0xff) == (got & 0xff) &&
+               ((got >> 8) & 0xff) == (got & 0xff), "constant alpha blend gave %06lx\n", got);
+            ok(past == 0, "the blend wrote outside its rectangle: %08lx\n", past);
+        }
+    }
+    DeleteBlendSurface(&source24);
+    DeleteBlendSurface(&source);
+    DeleteBlendSurface(&target);
+}
+
 START_TEST(AlphaBlend)
 {
+    TestBlendParameters();
     TestBlendScaling(8, FALSE);
     TestBlendScaling(16, FALSE);
     TestBlendScaling(16, TRUE);

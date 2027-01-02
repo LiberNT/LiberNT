@@ -50,6 +50,7 @@ TCPFinEventHandler(PVOID Context, err_t Error)
             Status = Connection->ReceiveShutdownStatus = STATUS_CONNECTION_ABORTED;
         ASSERT(Connection->ResetStatus == STATUS_SUCCESS);
         Connection->ResetStatus = Status;
+        StreamClearInput(Connection);
     }
     ConnectStatus = Status;
     if (Error == ERR_RST)

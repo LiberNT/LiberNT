@@ -1,10 +1,7 @@
 /*
- * PROJECT:     ReactOS System Libraries
- * LICENSE:     GPL-2.0+ (https://spdx.org/licenses/GPL-2.0+)
- * PURPOSE:     Fiber Implementation
- * COPYRIGHT:   Copyright 2005-2011 Alex Ionescu (alex@relsoft.net)
- *              Copyright 2003-2008 KJK::Hyperion (noog@libero.it)
- *              Copyright 2018 Mark Jansen (mark.jansen@reactos.org)
+ * PROJECT:     LiberNT Win32 Base API
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     Creation, conversion and deletion of fibers
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
@@ -19,20 +16,25 @@ BasepCheckFiberFlags(
 {
     if (!(Flags & ~FIBER_FLAG_FLOAT_SWITCH))
         return TRUE;
-    SetLastError(ERROR_INVALID_PARAMETER);
-    return FALSE;
+    return BasepFailure(ERROR_INVALID_PARAMETER);
 }
 
 static PFIBER
 BasepAllocateFiber(
-    _In_opt_ PVOID Parameter)
+    _In_opt_ PVOID Parameter,
+    _In_ DWORD Flags)
 {
     PFIBER Fiber = RtlAllocateHeap(RtlGetProcessHeap(), HEAP_ZERO_MEMORY, sizeof(*Fiber));
 
-    if (Fiber)
-        Fiber->FiberData = Parameter;
-    else
+    if (!Fiber)
+    {
         SetLastError(ERROR_NOT_ENOUGH_MEMORY);
+        return NULL;
+    }
+    Fiber->FiberData = Parameter;
+    Fiber->FiberContext.ContextFlags = CONTEXT_FULL;
+    if (Flags & FIBER_FLAG_FLOAT_SWITCH)
+        Fiber->FiberContext.ContextFlags |= CONTEXT_FLOATING_POINT;
     return Fiber;
 }
 
@@ -47,7 +49,7 @@ CreateFiberEx(SIZE_T dwStackCommitSize, SIZE_T dwStackReserveSize, DWORD dwFlags
 
     if (!BasepCheckFiberFlags(dwFlags))
         return NULL;
-    Fiber = BasepAllocateFiber(lpParameter);
+    Fiber = BasepAllocateFiber(lpParameter, dwFlags);
     if (!Fiber)
         return NULL;
 
@@ -79,6 +81,21 @@ CreateFiber(SIZE_T dwStackSize, LPFIBER_START_ROUTINE lpStartAddress, LPVOID lpP
     return CreateFiberEx(dwStackSize, 0, 0, lpStartAddress, lpParameter);
 }
 
+/* SwitchToFiber stores the registers when the thread leaves the fiber */
+static VOID
+BasepCaptureThreadState(
+    _Out_ PFIBER Fiber,
+    _In_ PTEB Teb)
+{
+    Fiber->FlsData = Teb->FlsData;
+    Fiber->ActivationContextStackPointer = Teb->ActivationContextStackPointer;
+    Fiber->GuaranteedStackBytes = Teb->GuaranteedStackBytes;
+    Fiber->DeallocationStack = Teb->DeallocationStack;
+    Fiber->StackLimit = Teb->NtTib.StackLimit;
+    Fiber->StackBase = Teb->NtTib.StackBase;
+    Fiber->ExceptionList = Teb->NtTib.ExceptionList;
+}
+
 LPVOID
 WINAPI
 ConvertThreadToFiberEx(LPVOID lpParameter, DWORD dwFlags)
@@ -93,20 +110,14 @@ ConvertThreadToFiberEx(LPVOID lpParameter, DWORD dwFlags)
         SetLastError(ERROR_ALREADY_FIBER);
         return NULL;
     }
-    Fiber = BasepAllocateFiber(lpParameter);
-    if (!Fiber)
-        return NULL;
 
-    /* SwitchToFiber stores everything else when the thread leaves this fiber */
-    Fiber->ExceptionList = Teb->NtTib.ExceptionList;
-    Fiber->StackBase = Teb->NtTib.StackBase;
-    Fiber->StackLimit = Teb->NtTib.StackLimit;
-    Fiber->DeallocationStack = Teb->DeallocationStack;
-    Fiber->GuaranteedStackBytes = Teb->GuaranteedStackBytes;
-    Fiber->ActivationContextStackPointer = Teb->ActivationContextStackPointer;
-    Fiber->FlsData = Teb->FlsData;
-    Teb->NtTib.FiberData = Fiber;
-    Teb->HasFiberData = TRUE;
+    Fiber = BasepAllocateFiber(lpParameter, dwFlags);
+    if (Fiber)
+    {
+        BasepCaptureThreadState(Fiber, Teb);
+        Teb->NtTib.FiberData = Fiber;
+        Teb->HasFiberData = TRUE;
+    }
     return Fiber;
 }
 
@@ -125,10 +136,7 @@ ConvertFiberToThread(VOID)
     PVOID Fiber;
 
     if (!Teb->HasFiberData)
-    {
-        SetLastError(ERROR_ALREADY_THREAD);
-        return FALSE;
-    }
+        return BasepFailure(ERROR_ALREADY_THREAD);
 
     Fiber = Teb->NtTib.FiberData;
     Teb->HasFiberData = FALSE;
@@ -167,5 +175,3 @@ IsThreadAFiber(VOID)
 {
     return NtCurrentTeb()->HasFiberData;
 }
-
-/* EOF */

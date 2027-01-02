@@ -20,6 +20,7 @@ ULONG64 __readgsqword(ULONG Offset);
 VOID __writegsbyte(ULONG Offset, UCHAR Data);
 VOID __writegsword(ULONG Offset, USHORT Data);
 VOID __writegsdword(ULONG Offset, ULONG Data);
+VOID __addgsdword(ULONG Offset, ULONG Data);
 VOID __writegsqword(ULONG Offset, ULONG64 Data);
 ULONG64 __readmsr(ULONG Register);
 VOID __writemsr(ULONG Register, ULONG64 Value);

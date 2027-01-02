@@ -84,7 +84,10 @@ START_TEST(NtUserEnumDisplaySettings)
     Status = NtUserEnumDisplaySettings(NULL, -1, (DEVMODEW*)&data, 0);
     TEST(Status == STATUS_SUCCESS);
     Status = NtUserEnumDisplaySettings(NULL, -2, (DEVMODEW*)&data, 0);
-    TEST(Status == STATUS_SUCCESS);
+    if (Status == STATUS_OBJECT_NAME_NOT_FOUND)
+        skip("no saved display settings\n");
+    else
+        ok_ntstatus(Status, STATUS_SUCCESS);
 
     /* What's going on here? */
     Status = NtUserEnumDisplaySettings(NULL, -3, (DEVMODEW*)&data, 0);

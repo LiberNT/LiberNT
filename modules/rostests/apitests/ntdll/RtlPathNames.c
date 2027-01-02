@@ -494,6 +494,17 @@ CheckLongNames(VOID)
         { L"\\\\?\\", 32000, STATUS_SUCCESS, STATUS_SUCCESS },
         { L"\\\\?\\", 32767, STATUS_NAME_TOO_LONG, STATUS_NAME_TOO_LONG },
     };
+    static const struct { PCWSTR Prefix; ULONG Chars; NTSTATUS Status; NTSTATUS LongStatus; } Directories[] =
+    {
+        { L"S:\\", 258, STATUS_OBJECT_PATH_NOT_FOUND, STATUS_OBJECT_PATH_NOT_FOUND },
+        { L"S:\\", 259, STATUS_OBJECT_PATH_NOT_FOUND, STATUS_OBJECT_PATH_NOT_FOUND },
+        { L"S:\\", 260, STATUS_NAME_TOO_LONG, STATUS_OBJECT_PATH_NOT_FOUND },
+        { L"S:\\", 32000, STATUS_NAME_TOO_LONG, STATUS_OBJECT_PATH_NOT_FOUND },
+        { L"S:\\", 32764, STATUS_NAME_TOO_LONG, STATUS_NAME_TOO_LONG },
+        { L"S:\\", 32765, STATUS_NAME_TOO_LONG, STATUS_INTEGER_OVERFLOW },
+        { L"\\\\?\\", 32765, STATUS_NAME_TOO_LONG, STATUS_INTEGER_OVERFLOW },
+        { L"S:\\", 32766, STATUS_NAME_TOO_LONG, STATUS_INTEGER_OVERFLOW },
+    };
     const BOOLEAN OldAware = NtCurrentPeb()->IsLongPathAwareProcess;
     UNICODE_STRING Directory;
     PWSTR Name;
@@ -525,13 +536,22 @@ CheckLongNames(VOID)
     }
     NtCurrentPeb()->IsLongPathAwareProcess = OldAware;
 
-    wcscpy(Name, Path(L"S:\\"));
-    for (k = 3; k < 300; k++)
-        Name[k] = L'a';
-    Name[k] = UNICODE_NULL;
-    RtlInitUnicodeString(&Directory, Name);
-    Status = RtlSetCurrentDirectory_U(&Directory);
-    ok(Status == STATUS_NAME_TOO_LONG, "Status 0x%lx\n", Status);
+    for (Aware = 0; Aware < 2; Aware++)
+    {
+        NtCurrentPeb()->IsLongPathAwareProcess = Aware;
+        for (i = 0; i < RTL_NUMBER_OF(Directories); i++)
+        {
+            wcscpy(Name, Path(Directories[i].Prefix));
+            for (k = (ULONG)wcslen(Name); k < Directories[i].Chars; k++)
+                Name[k] = k % 100 == 99 ? L'\\' : L'a';
+            Name[k] = UNICODE_NULL;
+            RtlInitUnicodeString(&Directory, Name);
+            Status = RtlSetCurrentDirectory_U(&Directory);
+            ok(Status == (Aware ? Directories[i].LongStatus : Directories[i].Status), "%S, %lu, aware %lu: 0x%lx\n",
+               Directories[i].Prefix, Directories[i].Chars, Aware, Status);
+        }
+    }
+    NtCurrentPeb()->IsLongPathAwareProcess = OldAware;
     RtlFreeHeap(RtlGetProcessHeap(), 0, Name);
 }
 
@@ -566,10 +586,10 @@ CheckStringForms(VOID)
         Status = pRtlGetFullPathName_UstrEx(&Name, Tests[i].Static ? &Fixed : NULL, Tests[i].Dynamic ? &Dynamic : NULL,
                                             &Used, &PartSize, &Invalid, &Type, &Needed);
         ok(Status == Tests[i].Status, "%lu: status 0x%lx\n", i, Status);
-        ok(Needed == Tests[i].Needed, "%lu: needs %Iu, expected %lu\n", i, Needed, Tests[i].Needed);
+        ok(Needed == Tests[i].Needed, "%lu: needs %Iu, expected %lu\n", i, (size_t)Needed, Tests[i].Needed);
         Expected = Tests[i].Used == 1 ? &Fixed : Tests[i].Used == 2 ? &Dynamic : NULL;
         ok(Tests[i].Static || Tests[i].Dynamic ? Used == Expected : Used == NULL, "%lu: string %p, expected %p\n", i, Used, Expected);
-        ok(PartSize == (NT_SUCCESS(Tests[i].Status) ? 20 : 0), "%lu: file part at %Iu\n", i, PartSize);
+        ok(PartSize == (NT_SUCCESS(Tests[i].Status) ? 20 : 0), "%lu: file part at %Iu\n", i, (size_t)PartSize);
         ok(Type == RtlPathTypeRelative && !Invalid, "%lu: type %d, invalid %d\n", i, Type, Invalid);
         if (NT_SUCCESS(Status) && Expected)
         {
@@ -621,7 +641,7 @@ CheckNtToDos(VOID)
     Status = pRtlNtPathNameToDosPathName(0, &String, &Type, NULL);
     ok(Status == STATUS_SUCCESS, "Status 0x%lx\n", Status);
     ok(String.ByteBuffer.Buffer != (PUCHAR)Buffer, "The small buffer stays\n");
-    ok(String.ByteBuffer.Size == 20, "Size %Iu\n", String.ByteBuffer.Size);
+    ok(String.ByteBuffer.Size == 20, "Size %Iu\n", (size_t)String.ByteBuffer.Size);
     ok(String.String.Length == 18 && String.String.MaximumLength == 20, "Length %u of %u\n", String.String.Length, String.String.MaximumLength);
     RtlFreeBuffer(&String.ByteBuffer);
 }

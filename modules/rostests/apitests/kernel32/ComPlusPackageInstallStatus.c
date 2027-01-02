@@ -13,6 +13,17 @@ typedef BOOL (WINAPI *PFN_SET_COMPLUS_STATUS)(ULONG);
 #define USER_SHARED_DATA_ADDRESS 0x7FFE0000
 #define USER_SHARED_DATA_COMPLUS_PACKAGE 0x2E0
 
+/* The system account keeps its access without the administrators group */
+static BOOL
+IsLocalSystem(HANDLE Token)
+{
+    BYTE Buffer[sizeof(TOKEN_USER) + SECURITY_MAX_SID_SIZE];
+    DWORD Length;
+
+    return GetTokenInformation(Token, TokenUser, Buffer, sizeof(Buffer), &Length) &&
+           IsWellKnownSid(((PTOKEN_USER)Buffer)->User.Sid, WinLocalSystemSid);
+}
+
 static
 VOID
 TestRestricted(
@@ -38,9 +49,11 @@ TestRestricted(
         HANDLE Impersonation;
         if (DuplicateToken(Restricted, SecurityImpersonation, &Impersonation) && SetThreadToken(NULL, Impersonation))
         {
+            BOOL Refused = DisableAdministrators && !IsLocalSystem(Token);
+
             SetLastError(0xdeadbeef);
             Ret = pSetComPlusPackageInstallStatus(Status);
-            if (DisableAdministrators)
+            if (Refused)
                 ok(!Ret && GetLastError() == ERROR_ACCESS_DENIED, "%s: ret %d error %lu\n", What, Ret, GetLastError());
             else
                 ok(Ret && GetLastError() == 0xdeadbeef, "%s: ret %d error %lu\n", What, Ret, GetLastError());

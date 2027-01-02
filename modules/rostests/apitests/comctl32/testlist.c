@@ -13,17 +13,20 @@ extern void func_ComboCloseSelect(void);
 extern void func_ControlBackground(void);
 extern void func_EditCreateNotify(void);
 extern void func_ButtonImeContext(void);
+extern void func_ButtonThemeHandle(void);
 extern void func_EditImeContext(void);
 extern void func_ImageListApi(void);
 extern void func_ImageListOverlay(void);
 extern void func_ImageListResize(void);
 extern void func_ImageListResizeEdges(void);
 extern void func_ImageListStatistics(void);
+extern void func_ListBoxScrollTimer(void);
 extern void func_ListViewActivate(void);
 extern void func_ListViewEmptyMarkup(void);
 extern void func_ListViewArrangeScroll(void);
 extern void func_ListViewFirstPaint(void);
 extern void func_ListViewFocusCues(void);
+extern void func_MonthCalGridInfo(void);
 extern void func_StatusBarHeight(void);
 extern void func_ListViewGroupCells(void);
 extern void func_ListViewGroups(void);
@@ -51,9 +54,11 @@ extern void func_PropSheetRecalc(void);
 extern void func_PropSheetTitle(void);
 extern void func_PropSheetWizardInit(void);
 extern void func_RebarColors(void);
+extern void func_RebarRowHeight(void);
 extern void func_RtlReading(void);
 extern void func_ScrollBarControl(void);
 extern void func_TabControlKeys(void);
+extern void func_TabItemExtra(void);
 extern void func_StatusBarResize(void);
 extern void func_SysLinkIdealSize(void);
 extern void func_ButtonIdealFont(void);
@@ -88,17 +93,20 @@ const struct test winetest_testlist[] =
     { "ControlBackground", func_ControlBackground },
     { "EditCreateNotify", func_EditCreateNotify },
     { "ButtonImeContext", func_ButtonImeContext },
+    { "ButtonThemeHandle", func_ButtonThemeHandle },
     { "EditImeContext", func_EditImeContext },
     { "ImageListApi", func_ImageListApi },
     { "ImageListOverlay", func_ImageListOverlay },
     { "ImageListResize", func_ImageListResize },
     { "ImageListResizeEdges", func_ImageListResizeEdges },
     { "ImageListStatistics", func_ImageListStatistics },
+    { "ListBoxScrollTimer", func_ListBoxScrollTimer },
     { "ListViewActivate", func_ListViewActivate },
     { "ListViewEmptyMarkup", func_ListViewEmptyMarkup },
     { "ListViewArrangeScroll", func_ListViewArrangeScroll },
     { "ListViewFirstPaint", func_ListViewFirstPaint },
     { "ListViewFocusCues", func_ListViewFocusCues },
+    { "MonthCalGridInfo", func_MonthCalGridInfo },
     { "StatusBarHeight", func_StatusBarHeight },
     { "ListViewGroupCells", func_ListViewGroupCells },
     { "ListViewGroups", func_ListViewGroups },
@@ -126,9 +134,11 @@ const struct test winetest_testlist[] =
     { "PropSheetTitle", func_PropSheetTitle },
     { "PropSheetWizardInit", func_PropSheetWizardInit },
     { "RebarColors", func_RebarColors },
+    { "RebarRowHeight", func_RebarRowHeight },
     { "RtlReading", func_RtlReading },
     { "ScrollBarControl", func_ScrollBarControl },
     { "TabControlKeys", func_TabControlKeys },
+    { "TabItemExtra", func_TabItemExtra },
     { "StatusBarResize", func_StatusBarResize },
     { "SysLinkIdealSize", func_SysLinkIdealSize },
     { "ButtonIdealFont", func_ButtonIdealFont },

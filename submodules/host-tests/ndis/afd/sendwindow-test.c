@@ -7,7 +7,6 @@
 #include "drivers/network/afd/afd/sendwindow.c"
 #include <hostrt.h>
 
-DWORD DebugTraceLevel = MIN_TRACE;
 static LONG Outstanding;
 static BOOLEAN FailAllocation, FailResident;
 static POOL_TYPE LastPool;
@@ -65,7 +64,7 @@ int main(void)
     for (ULONG i = 0; i < 48; ++i)
         Fcb.Send.Window[i] = (char)i;
     Fcb.Send.BytesUsed = 48;
-    Fcb.SendIrp.InFlightRequest = (PIRP)&Fcb;
+    Fcb.SendRequest.Irp = (PIRP)&Fcb;
     TransportWindow = Fcb.Send.Window;
 
     HOST_CHECK(AfdSetSendWindowSize(&Fcb, 8) == STATUS_SUCCESS);
@@ -82,7 +81,7 @@ int main(void)
     HOST_CHECK(AfdSetSendWindowSize(&Fcb, 8) == STATUS_SUCCESS);
 
     TransportWindow = NULL;
-    Fcb.SendIrp.InFlightRequest = NULL;
+    Fcb.SendRequest.Irp = NULL;
     AfdApplySendWindow(&Fcb);
     HOST_CHECK(Fcb.Send.Size == 32 && Fcb.Send.BytesUsed == 48);
     memmove(Fcb.Send.Window, Fcb.Send.Window + 32, 16);
@@ -100,12 +99,12 @@ int main(void)
     Fcb.Flags = 0;
     HOST_CHECK(AfdSetSendWindowSize(&Fcb, MAXULONG) == STATUS_SUCCESS);
     HOST_CHECK(Fcb.Send.Size == 128 && Outstanding == 1);
-    Fcb.SendIrp.InFlightRequest = (PIRP)&Fcb;
+    Fcb.SendRequest.Irp = (PIRP)&Fcb;
     TransportWindow = Fcb.Send.Window;
     HOST_CHECK(AfdSetSendWindowSize(&Fcb, 1024 * 1024) == STATUS_SUCCESS);
     HOST_CHECK(Fcb.Send.Window == TransportWindow && Fcb.PendingSendWindowSize == 1024 * 1024);
     TransportWindow = NULL;
-    Fcb.SendIrp.InFlightRequest = NULL;
+    Fcb.SendRequest.Irp = NULL;
     AfdApplySendWindow(&Fcb);
     HOST_CHECK(Fcb.Send.Size == 1024 * 1024 && Outstanding == 1);
     for (ULONG i = 0; i < 16; ++i)

@@ -7,47 +7,42 @@
 
 #include "precomp.h"
 
-#if 0
-static void DumpBinary(LPCVOID pv, size_t cb)
-{
-    const BYTE *pb = pv;
-    while (cb--)
-    {
-        printf("%02X ", (BYTE)*pb++);
-    }
-    printf("\n");
-}
-#endif
-
 START_TEST(clientimc)
 {
-    DWORD dwCode;
-    CLIENTIMC *pClientImc = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, sizeof(CLIENTIMC));
+    CLIENTIMC *Client, *Again;
+    HWND Window;
+    HIMC Context;
+    LONG Count;
 
-    pClientImc->hInputContext = (HANDLE)ImmCreateIMCC(4);
-    pClientImc->cLockObj = 2;
-    pClientImc->dwFlags = 0x40;
-    RtlInitializeCriticalSection(&pClientImc->cs);
-    ok_long(ImmGetIMCCSize((HIMCC)pClientImc->hInputContext), 4);
+    SetLastError(0xbeef);
+    ok(ImmLockClientImc(NULL) == NULL, "no context was locked\n");
+    ok(GetLastError() == 0xbeef, "error %lu\n", GetLastError());
+    ok(ImmLockClientImc((HIMC)0x1234) == NULL, "a bad context was locked\n");
+    ok(GetLastError() == ERROR_INVALID_HANDLE, "error %lu\n", GetLastError());
 
-    ImmUnlockClientImc(pClientImc);
-    ok_long(pClientImc->cLockObj, 1);
-    ok_long(ImmGetIMCCSize((HIMCC)pClientImc->hInputContext), 4);
+    Window = CreateWindowW(L"EDIT", L"", WS_OVERLAPPEDWINDOW, 0, 0, 100, 50, NULL, NULL, NULL, NULL);
+    ok(Window != NULL, "CreateWindowW failed with %lu\n", GetLastError());
+    Context = ImmCreateContext();
+    ok(Context != NULL, "ImmCreateContext failed\n");
+    Client = ImmLockClientImc(Context);
+    ok(Client != NULL, "ImmLockClientImc failed\n");
+    if (!Client)
+        return;
+    Count = Client->cLockObj;
+    ok_long(Client->dwFlags & (CLIENTIMC_WIDE | CLIENTIMC_DESTROY), 0);
+    Again = ImmLockClientImc(Context);
+    ok(Again == Client, "another client context %p, expected %p\n", Again, Client);
+    ok_long(Client->cLockObj, Count + 1);
+    ImmUnlockClientImc(Again);
+    ok_long(Client->cLockObj, Count);
 
-    dwCode = 0;
-    _SEH2_TRY
-    {
-        ImmUnlockClientImc(pClientImc);
-    }
-    _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
-    {
-        dwCode = _SEH2_GetExceptionCode();
-    }
-    _SEH2_END;
-    ok_long(dwCode, STATUS_ACCESS_VIOLATION);
+    ok(ImmLockIMC(Context) != NULL, "ImmLockIMC failed\n");
+    ImmUnlockIMC(Context);
+    ok_long(Client->dwFlags & CLIENTIMC_WIDE, CLIENTIMC_WIDE);
 
-    ok_long(pClientImc->cLockObj, 0);
-    ok_long(ImmGetIMCCSize((HIMCC)pClientImc->hInputContext), 0);
-
-    HeapFree(GetProcessHeap(), 0, pClientImc);
+    ok(ImmDestroyContext(Context), "ImmDestroyContext failed\n");
+    ok_long(Client->dwFlags & CLIENTIMC_DESTROY, CLIENTIMC_DESTROY);
+    ok(ImmLockClientImc(Context) == NULL, "a destroyed context was locked\n");
+    ImmUnlockClientImc(Client);
+    DestroyWindow(Window);
 }

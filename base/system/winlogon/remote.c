@@ -11,7 +11,6 @@
 #include <sddl.h>
 #include <wtsapi32.h>
 #include <winsvc_undoc.h>
-#include <libernt/wtssession.h>
 #include <remoteconsole.h>
 
 /* MS-RDPBCGR 2.2.1.11.1.1.1 and 2.2.10.1.1.4 */
@@ -44,7 +43,8 @@ VOID
 NotifyWindows(
     _In_ DWORD Event)
 {
-    NtUserCallTwoParam(Event, RemoteSessionId, ROS_WTS_NOTIFY);
+    /* TODO: deliver WM_WTSSESSION_CHANGE to the session's registered windows (NtUserRemoteNotify through winsrv) */
+    UNREFERENCED_PARAMETER(Event);
 }
 
 /* FIXME: Windows 11 sends the windows of a session that connects WM_TIMECHANGE twice; where the second comes from is unknown */
@@ -431,7 +431,8 @@ ConnectRemote(
     if (bConsole && lRet == ERROR_SUCCESS)
     {
         /* The console gets a session of its own, as on Windows */
-        lRet = (LONG)NtUserCallTwoParam(RemoteSessionId, 0, ROS_CONSOLE_DETACH);
+        /* TODO: hand the console displays over (NtUserRemoteDisconnect through winsrv) */
+        lRet = ERROR_CALL_NOT_IMPLEMENTED;
         if (lRet != ERROR_SUCCESS)
             ERR("WL: Cannot give the console away: %ld\n", lRet);
     }
@@ -527,7 +528,8 @@ LeaveConsole(
         NotifyServices(WTS_SESSION_LOCK, RemoteSessionId);
     }
     SetRemoteRecord(TRUE, FALSE, 0);
-    lRet = (LONG)NtUserCallTwoParam(RemoteSessionId, 0, ROS_CONSOLE_DETACH);
+    /* TODO: hand the console displays over (NtUserRemoteDisconnect through winsrv) */
+    lRet = ERROR_CALL_NOT_IMPLEMENTED;
     if (lRet != ERROR_SUCCESS)
         ERR("WL: Session %lu cannot leave the console: %ld\n", RemoteSessionId, lRet);
     RemoteLeftSession = TRUE;
@@ -793,7 +795,8 @@ TakeConsole(VOID)
     {
         if (Try)
             Sleep(500);
-        lRet = (LONG)NtUserCallTwoParam(RemoteSessionId, 0, ROS_CONSOLE_ATTACH);
+        /* TODO: take the console displays back (NtUserRemoteReconnect through winsrv) */
+        lRet = ERROR_CALL_NOT_IMPLEMENTED;
     }
     if (lRet != ERROR_SUCCESS)
     {

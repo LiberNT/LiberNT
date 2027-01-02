@@ -3,6 +3,7 @@ spec2def(bcrypt.dll bcrypt.spec ADD_IMPORTLIB)
 
 list(APPEND SOURCE
     bcrypt_main.c
+    eccfullblob.c
     rsaencrypt.c
     rsalegacy.c
     version.rc

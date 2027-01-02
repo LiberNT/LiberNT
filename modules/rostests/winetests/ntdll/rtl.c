@@ -4378,6 +4378,13 @@ static void test_RtlGenerate8dot3Name(void)
         {L"..a", L""},
         {L".aaa", L""},
         {L"long file name.txt", L".TXT"},
+        {L"test.abc", L".ABC"},
+        {L"test.abcd", L".AB~"},
+        {L"test.abc ", L".ABC"},
+        {L"test.abc d", L".AB~"},
+        {L"test.abc\x4e2d", L".ABC"},
+        {L"test.ab\x4e2d" L"cd", L".AB~"},
+        {L"test.a,bc", L".A_~"},
         {L"a+b,c;d.txt", L".TXT"},
         {L"a.b.c", L".C"},
         {L".a.b", L".B"}
@@ -4434,7 +4441,7 @@ static void test_RtlGenerate8dot3Name(void)
         ok(bounded, "generation wrote outside the 12-character buffer at %u\n", j);
         ok(valid, "generation produced an invalid short name at %u\n", j);
         ok(unique, "collision retries repeated a short name\n");
-        ok(extension, "leading periods changed the file extension\n");
+        ok(extension, "expected extension %s\n", wine_dbgstr_w(names[i].extension));
         winetest_pop_context();
     }
 

@@ -273,10 +273,10 @@ ROSDATA VK_TO_WCHARS5 key_to_chars_5mod[] = {
 #define vk_master(n, x) { (PVK_TO_WCHARS1)x, n, sizeof(x[0]) }
 
 ROSDATA VK_TO_WCHAR_TABLE vk_to_wchar_master_table[] = {
-  vk_master(1, keypad_numbers),
   vk_master(2, key_to_chars_2mod),
   vk_master(3, key_to_chars_3mod),
   vk_master(5, key_to_chars_5mod),
+  vk_master(1, keypad_numbers),
   { 0, 0, 0 }
 };
 

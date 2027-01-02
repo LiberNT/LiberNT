@@ -193,7 +193,7 @@ OslFinalizeLoaderBlock(
         RtlStringCbCopyA(OslSystemBlock->ArcBootDeviceName,
                          sizeof(OslSystemBlock->ArcBootDeviceName),
                          OSL_RAMDISK_ARC_NAME);
-        if (DkLocateBootPartition(&BootPartition))
+        if (DkLocateBootPartition(&BootPartition) && !FwIsVirtualDisk(BootPartition.Firmware))
             RtlStringCbPrintfA(OslSystemBlock->ArcHalDeviceName,
                                sizeof(OslSystemBlock->ArcHalDeviceName),
                                "multi(0)disk(0)rdisk(%lu)partition(%lu)",

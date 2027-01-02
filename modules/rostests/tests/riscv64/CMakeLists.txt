@@ -1,7 +1,7 @@
 add_executable(riscv64_porttest main.c seh.c cxx.cpp smp.c)
 set_target_cpp_properties(riscv64_porttest WITH_EXCEPTIONS WITH_RTTI)
 target_link_libraries(riscv64_porttest cppstl)
-target_include_directories(riscv64_porttest PRIVATE ${LIBERNT_SOURCE_DIR}/sdk/lib/rtl)
+target_include_directories(riscv64_porttest PRIVATE ${LIBERNT_SOURCE_DIR}/sdk/lib/rtl ${LIBERNT_SOURCE_DIR}/sdk/lib/rtl/riscv64)
 set_module_type(riscv64_porttest win32cui)
 add_importlibs(riscv64_porttest advapi32 dbghelp msvcrt kernel32 ntdll)
 add_cd_file(TARGET riscv64_porttest DESTINATION libernt/system32 FOR livecd)

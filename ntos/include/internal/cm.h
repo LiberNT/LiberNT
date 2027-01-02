@@ -723,7 +723,7 @@ NTSTATUS
 NTAPI
 CmpAcceptBoot(VOID);
 
-VOID
+BOOLEAN
 NTAPI
 CmpAddToDelayedClose(
     _In_ PCM_KEY_CONTROL_BLOCK Kcb,
@@ -863,6 +863,15 @@ CmpDeepCopyKey(
     _In_ PHHIVE DestinationHive,
     _In_ HSTORAGE_TYPE StorageType,
     _Out_opt_ PHCELL_INDEX DestKeyCell);
+
+NTSTATUS
+NTAPI
+CmpDeepCopySubKey(
+    _In_ PHHIVE SourceHive,
+    _In_ HCELL_INDEX SourceCell,
+    _In_ PHHIVE DestinationHive,
+    _In_ HCELL_INDEX ParentCell,
+    _In_ HSTORAGE_TYPE StorageType);
 
 NTSTATUS
 NTAPI
@@ -1060,6 +1069,17 @@ NTAPI
 CmRenameKey(
     _In_ PCM_KEY_CONTROL_BLOCK Kcb,
     _In_ PUNICODE_STRING NewName);
+
+BOOLEAN
+NTAPI
+CmpIsDescendantKcb(
+    _In_ PCM_KEY_CONTROL_BLOCK Kcb,
+    _In_ PCM_KEY_CONTROL_BLOCK Root);
+
+ULONG
+NTAPI
+CmpGetDeepestDescendantLevel(
+    _In_ PCM_KEY_CONTROL_BLOCK Root);
 
 ULONG
 NTAPI
@@ -1533,6 +1553,7 @@ CmpInitNotify(VOID);
 NTSTATUS
 NTAPI
 CmpNotifyChangeKey(
+    HANDLE KeyHandle,
     PCM_KEY_BODY KeyBody,
     PCM_KEY_BODY SlaveKeyBody,
     PKEVENT Event,

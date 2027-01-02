@@ -167,7 +167,9 @@ CmpDrainDelayDerefList(VOID)
         KeReleaseGuardedMutex(&CmpDelayDerefKCBLock);
 
         Item = CONTAINING_RECORD(Entry, CM_DELAY_DEREF_KCB_ITEM, ListEntry);
+        CmpLockRegistry();
         CmpDereferenceKeyControlBlock(Item->Kcb);
+        CmpUnlockRegistry();
         CmpFreeDelayItem(Item);
     }
 }
@@ -262,7 +264,7 @@ CmpArmDelayedCloseTimer(VOID)
     KeSetTimer(&CmpDelayCloseTimer, Due, &CmpDelayCloseDpc);
 }
 
-VOID
+BOOLEAN
 NTAPI
 CmpAddToDelayedClose(
     _In_ PCM_KEY_CONTROL_BLOCK Kcb,
@@ -274,20 +276,12 @@ CmpAddToDelayedClose(
     ASSERT_KCB_VALID(Kcb);
     ASSERT(Kcb->RefCount == 0);
 
-    if (Kcb->InDelayClose != 0) return;
+    if (Kcb->InDelayClose != 0) return TRUE;
 
-    if (!CmpDelayCloseEngineRunning)
-    {
-        CmpCleanUpKcbCacheWithLock(Kcb, LockHeldExclusively);
-        return;
-    }
+    if (!CmpDelayCloseEngineRunning) return FALSE;
 
     Entry = CmpAllocateDelayItem();
-    if (Entry == NULL)
-    {
-        CmpCleanUpKcbCacheWithLock(Kcb, LockHeldExclusively);
-        return;
-    }
+    if (Entry == NULL) return FALSE;
 
     Entry->KeyControlBlock = Kcb;
     Kcb->DelayCloseEntry = Entry;
@@ -301,13 +295,15 @@ CmpAddToDelayedClose(
     if (Elements <= CmpDelayedCloseSize)
     {
         CmpArmDelayedCloseTimer();
-        return;
+        return TRUE;
     }
 
     if (InterlockedCompareExchange(&CmpDelayCloseWorkItemActive, 1, 0) == 0)
     {
         ExQueueWorkItem(&CmpDelayCloseWorkItem, DelayedWorkQueue);
     }
+
+    return TRUE;
 }
 
 VOID

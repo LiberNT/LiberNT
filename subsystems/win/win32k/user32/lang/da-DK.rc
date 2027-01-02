@@ -1,0 +1,74 @@
+/*
+ * PROJECT:     LiberNT user32
+ * LICENSE:     LGPL-2.1-or-later (https://spdx.org/licenses/LGPL-2.1-or-later)
+ * PURPOSE:     da-DK resources, from the translations of Wine
+ * COPYRIGHT:   Copyright the authors of the Wine da.po translation
+ */
+
+LANGUAGE LANG_DANISH, SUBLANG_DEFAULT
+
+SYSMENU MENU
+{
+    MENUITEM "&Gendan", 61728
+    MENUITEM "&Flyt", 61456
+    MENUITEM "&Størrelse", 61440
+    MENUITEM "Mi&nimer", 61472
+    MENUITEM "Ma&ksimer", 61488
+    MENUITEM SEPARATOR
+    MENUITEM "&Luk\tAlt+F4", 61536
+}
+
+SYSMENUMDI MENU
+{
+    MENUITEM "&Gendan", 61728
+    MENUITEM "&Flyt", 61456
+    MENUITEM "&Størrelse", 61440
+    MENUITEM "Mi&nimer", 61472
+    MENUITEM "Ma&ksimer", 61488
+    MENUITEM SEPARATOR
+    MENUITEM "&Luk\tCtrl+F4", 61536
+    MENUITEM SEPARATOR
+    MENUITEM "Næs&te/tCtrl+F6", 61504
+}
+
+EDITMENU MENU
+{
+    POPUP ""
+    BEGIN
+        MENUITEM "&Fortryd", EM_UNDO
+        MENUITEM SEPARATOR
+        MENUITEM "&Klip", WM_CUT
+        MENUITEM "&Kopier", WM_COPY
+        MENUITEM "&Indsæt", WM_PASTE
+        MENUITEM "&Slet", WM_CLEAR
+        MENUITEM SEPARATOR
+        MENUITEM "Markér &alt", EM_SETSEL
+    END
+}
+
+STRINGTABLE
+{
+    IDS_ERROR "Fejl"
+    IDS_MDI_MOREWINDOWS "&Flere vinduer..."
+    IDS_STRING_OK, "OK"
+    IDS_STRING_CANCEL, "Annuller"
+    IDS_STRING_ABORT, "Af&bryd"
+    IDS_STRING_RETRY, "&Gentag"
+    IDS_STRING_IGNORE, "&Ignorer"
+    IDS_STRING_YES, "&Ja"
+    IDS_STRING_NO, "&Nej"
+    IDS_STRING_CLOSE, "&Luk"
+    IDS_STRING_HELP, "Hjælp"
+    IDS_STRING_TRYAGAIN, "&Prøv igen"
+    IDS_STRING_CONTINUE, "&Fortsæt"
+}
+
+MDI_MOREWINDOWS DIALOG 20, 20, 232, 122
+STYLE DS_MODALFRAME | WS_POPUP | WS_CAPTION | WS_SYSMENU
+CAPTION "Vælg vindue"
+FONT 8, "MS Shell Dlg"
+BEGIN
+    LISTBOX         MDI_IDC_LISTBOX, 5, 7, 222, 90, WS_VSCROLL | WS_HSCROLL /* defined in mdi.h */
+    DEFPUSHBUTTON   "OK", IDOK, 75, 100, 35, 14
+    PUSHBUTTON      "Annuller", IDCANCEL, 120, 100, 35, 14
+END

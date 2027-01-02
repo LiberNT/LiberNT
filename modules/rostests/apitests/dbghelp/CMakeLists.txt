@@ -6,13 +6,18 @@ include_directories(
 )
 
 list(APPEND SOURCE
+    DebugFileNames.c
     LegacyHelpers.c
+    LongImageName.c
+    LongPaths.c
+    MakePath.c
     MiniDumpModules.c
     MiniDumpSelf.c
     MiniDumpSnapshot.c
     MiniDumpThreads.c
     pdb.c
     SymGetSymbolFile.c
+    SymSessions.c
     TypeFromName.c
     data.c
     testlist.c)

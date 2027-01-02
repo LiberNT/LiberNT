@@ -33,6 +33,7 @@ static VOID (*OnRelease)(VOID);
 static VOID (*OnWait)(VOID);
 static NTSTATUS SecondStatus;
 static LONG FailAllocation = -1;
+static ULONG Attached;
 
 KIRQL ExAcquireSpinLockExclusive(PEX_SPIN_LOCK SpinLock)
 {
@@ -73,6 +74,25 @@ PEPROCESS NTAPI PsGetCurrentProcess(VOID)
     return CurrentProcess;
 }
 
+/* A console host answers at once that a process attached */
+static VOID AnswerAttached(VOID)
+{
+    PLIST_ENTRY Entry, Next;
+
+    for (Entry = Server->Queue.Flink; Entry != &Server->Queue; Entry = Next)
+    {
+        PCD_REQUEST Request = CONTAINING_RECORD(Entry, CD_REQUEST, Entry);
+
+        Next = Entry->Flink;
+        if (Request->Code != IOCTL_CONDRV_PROCESS_ATTACHED)
+            continue;
+        HOST_CHECK(Server->Legacy);
+        RemoveEntryList(Entry);
+        Attached++;
+        CdFinishFastRequest(Request, STATUS_SUCCESS, 0);
+    }
+}
+
 NTSTATUS NTAPI KeWaitForSingleObject(PVOID Object, KWAIT_REASON WaitReason, KPROCESSOR_MODE WaitMode, BOOLEAN Alertable,
                                      PLARGE_INTEGER Timeout)
 {
@@ -81,6 +101,7 @@ NTSTATUS NTAPI KeWaitForSingleObject(PVOID Object, KWAIT_REASON WaitReason, KPRO
     OnWait = NULL;
     if (Hook)
         Hook();
+    AnswerAttached();
     if (!((PKEVENT)Object)->Header.SignalState)
         HostFail("a connection waits for a server that never answers");
     return STATUS_SUCCESS;
@@ -147,6 +168,7 @@ static VOID Start(BOOLEAN Legacy)
     HOST_CHECK(ConsoleFile.Console != NULL);
     ConsoleFileObject.FsContext = &ConsoleFile;
     SecondStatus = STATUS_PENDING;
+    Attached = 0;
 }
 
 static VOID QueueMarker(VOID)
@@ -412,6 +434,7 @@ static VOID TestUnneededTitle(BOOLEAN Windows)
     HOST_CHECK(HostPoolFailAfter == -1);
     HOST_CHECK(OnWait == NULL);
     HOST_CHECK(IsListEmpty(&Server->Queue));
+    HOST_CHECK_MSG(Attached == (Windows ? 0 : 2), "Windows %u: the console host heard of %u processes", Windows, Attached);
     Finish("title of a later connection");
 }
 

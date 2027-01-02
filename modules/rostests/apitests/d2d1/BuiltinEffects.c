@@ -7,10 +7,12 @@
 
 #define COBJMACROS
 #include <apitest.h>
+#include <float.h>
 #include <initguid.h>
 #include <d2d1_3.h>
 #include <d2d1effects_2.h>
 #include <wincodec.h>
+#include <math.h>
 
 typedef struct _EFFECT_NAMES
 {
@@ -23,9 +25,13 @@ typedef struct _EFFECT_NAMES
 
 static const EFFECT_NAMES Registrations[] =
 {
+    { "3DTransform", &CLSID_D2D13DTransform, 3, 1, { L"InterpolationMode", L"BorderMode", L"TransformMatrix" } },
+    { "Atlas", &CLSID_D2D1Atlas, 2, 1, { L"InputRect", L"InputPaddingRect" } },
+    { "Tile", &CLSID_D2D1Tile, 1, 1, { L"Rect" } },
     { "Histogram", &CLSID_D2D1Histogram, 3, 1, { L"NumBins", L"ChannelSelect", L"HistogramOutput" } },
     { "ColorManagement", &CLSID_D2D1ColorManagement, 6, 1,
-      { L"SourceContext", L"SourceIntent", L"DestinationContext", L"DestinationIntent", L"AlphaMode", L"Quality" } },
+      { L"SourceColorContext", L"SourceRenderingIntent", L"DestinationColorContext", L"DestinationRenderingIntent",
+        L"AlphaMode", L"Quality" } },
     { "ConvolveMatrix", &CLSID_D2D1ConvolveMatrix, 11, 1,
       { L"KernelUnitLength", L"ScaleMode", L"KernelSizeX", L"KernelSizeY", L"KernelMatrix", L"Divisor", L"Bias",
         L"KernelOffset", L"PreserveAlpha", L"BorderMode", L"ClampOutput" } },
@@ -125,6 +131,55 @@ static UINT32 GetEffectUInt32(ID2D1Effect *Effect, UINT32 Index, D2D1_PROPERTY_T
     return Value;
 }
 
+static void Test3DTransform(ID2D1DeviceContext *Context)
+{
+    static const D2D1_MATRIX_4X4_F Identity = {{{1.0f, 0.0f, 0.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f,
+                                                 0.0f, 0.0f, 1.0f, 0.0f, 0.0f, 0.0f, 0.0f, 1.0f}}};
+    ID2D1Effect *Effect = CreateEffect(Context, &CLSID_D2D13DTransform, "3DTransform");
+    D2D1_MATRIX_4X4_F Matrix;
+    HRESULT hr;
+
+    if (!Effect)
+        return;
+    ok(GetEffectUInt32(Effect, D2D1_3DTRANSFORM_PROP_INTERPOLATION_MODE, D2D1_PROPERTY_TYPE_ENUM) ==
+       D2D1_3DTRANSFORM_INTERPOLATION_MODE_LINEAR, "default InterpolationMode %u\n",
+       GetEffectUInt32(Effect, D2D1_3DTRANSFORM_PROP_INTERPOLATION_MODE, D2D1_PROPERTY_TYPE_ENUM));
+    ok(GetEffectUInt32(Effect, D2D1_3DTRANSFORM_PROP_BORDER_MODE, D2D1_PROPERTY_TYPE_ENUM) == D2D1_BORDER_MODE_SOFT,
+       "default BorderMode %u\n", GetEffectUInt32(Effect, D2D1_3DTRANSFORM_PROP_BORDER_MODE, D2D1_PROPERTY_TYPE_ENUM));
+    ok(ID2D1Effect_GetType(Effect, D2D1_3DTRANSFORM_PROP_TRANSFORM_MATRIX) == D2D1_PROPERTY_TYPE_MATRIX_4X4,
+       "TransformMatrix type %u\n", ID2D1Effect_GetType(Effect, D2D1_3DTRANSFORM_PROP_TRANSFORM_MATRIX));
+    FillMemory(&Matrix, sizeof(Matrix), 0xCC);
+    hr = ID2D1Effect_GetValue(Effect, D2D1_3DTRANSFORM_PROP_TRANSFORM_MATRIX, D2D1_PROPERTY_TYPE_MATRIX_4X4,
+                              (BYTE *)&Matrix, sizeof(Matrix));
+    ok(hr == S_OK, "GetValue returned %#lx\n", hr);
+    ok(!memcmp(&Matrix, &Identity, sizeof(Matrix)), "the default TransformMatrix is not the identity\n");
+    ID2D1Effect_Release(Effect);
+}
+
+static void CheckRect(ID2D1DeviceContext *Context, const CLSID *Clsid, PCSTR Name, UINT32 Index, float Left, float Top,
+                      float Right, float Bottom)
+{
+    ID2D1Effect *Effect = CreateEffect(Context, Clsid, Name);
+    D2D1_VECTOR_4F Rect = { 0.0f };
+    HRESULT hr;
+
+    if (!Effect)
+        return;
+    hr = ID2D1Effect_GetValue(Effect, Index, D2D1_PROPERTY_TYPE_VECTOR4, (BYTE *)&Rect, sizeof(Rect));
+    ok(hr == S_OK, "%s: GetValue(%u) returned %#lx\n", Name, Index, hr);
+    ok(Rect.x == Left && Rect.y == Top && Rect.z == Right && Rect.w == Bottom, "%s: property %u is %g,%g,%g,%g\n",
+       Name, Index, Rect.x, Rect.y, Rect.z, Rect.w);
+    ID2D1Effect_Release(Effect);
+}
+
+static void TestAtlasAndTile(ID2D1DeviceContext *Context)
+{
+    CheckRect(Context, &CLSID_D2D1Atlas, "Atlas", D2D1_ATLAS_PROP_INPUT_RECT, 0.0f, 0.0f, INFINITY, INFINITY);
+    CheckRect(Context, &CLSID_D2D1Atlas, "Atlas", D2D1_ATLAS_PROP_INPUT_PADDING_RECT, 0.0f, 0.0f, INFINITY,
+              INFINITY);
+    CheckRect(Context, &CLSID_D2D1Tile, "Tile", D2D1_TILE_PROP_RECT, 0.0f, 0.0f, 100.0f, 100.0f);
+}
+
 static void TestHistogram(ID2D1DeviceContext *Context)
 {
     ID2D1Effect *Effect = CreateEffect(Context, &CLSID_D2D1Histogram, "Histogram");
@@ -138,16 +193,16 @@ static void TestHistogram(ID2D1DeviceContext *Context)
        GetEffectUInt32(Effect, D2D1_HISTOGRAM_PROP_NUM_BINS, D2D1_PROPERTY_TYPE_UINT32));
     ok(GetEffectUInt32(Effect, D2D1_HISTOGRAM_PROP_CHANNEL_SELECT, D2D1_PROPERTY_TYPE_ENUM) == D2D1_CHANNEL_SELECTOR_R,
        "default ChannelSelect %u\n", GetEffectUInt32(Effect, D2D1_HISTOGRAM_PROP_CHANNEL_SELECT, D2D1_PROPERTY_TYPE_ENUM));
-    ok(ID2D1Effect_GetValueSize(Effect, D2D1_HISTOGRAM_PROP_HISTOGRAM_OUTPUT) == 256 * sizeof(float),
-       "HistogramOutput holds %u bytes for 256 bins\n",
+    ok(ID2D1Effect_GetValueSize(Effect, D2D1_HISTOGRAM_PROP_HISTOGRAM_OUTPUT) == 0,
+       "HistogramOutput holds %u bytes before drawing\n",
        ID2D1Effect_GetValueSize(Effect, D2D1_HISTOGRAM_PROP_HISTOGRAM_OUTPUT));
 
     Bins = 64;
     hr = ID2D1Effect_SetValue(Effect, D2D1_HISTOGRAM_PROP_NUM_BINS, D2D1_PROPERTY_TYPE_UINT32, (const BYTE *)&Bins,
                               sizeof(Bins));
     ok_hr(hr, S_OK);
-    ok(ID2D1Effect_GetValueSize(Effect, D2D1_HISTOGRAM_PROP_HISTOGRAM_OUTPUT) == 64 * sizeof(float),
-       "HistogramOutput holds %u bytes for 64 bins\n",
+    ok(ID2D1Effect_GetValueSize(Effect, D2D1_HISTOGRAM_PROP_HISTOGRAM_OUTPUT) == 0,
+       "HistogramOutput holds %u bytes for 64 bins before drawing\n",
        ID2D1Effect_GetValueSize(Effect, D2D1_HISTOGRAM_PROP_HISTOGRAM_OUTPUT));
 
     hr = ID2D1Effect_SetValue(Effect, D2D1_HISTOGRAM_PROP_HISTOGRAM_OUTPUT, D2D1_PROPERTY_TYPE_UNKNOWN,
@@ -205,13 +260,16 @@ static void TestConvolveMatrix(ID2D1DeviceContext *Context)
     static const float Identity[9] = { 0.0f, 0.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f, 0.0f, 0.0f };
     ID2D1Effect *Effect = CreateEffect(Context, &CLSID_D2D1ConvolveMatrix, "ConvolveMatrix");
     float Kernel[9];
+    D2D1_VECTOR_2F UnitLength = { 0.0f, 0.0f };
     D2D1_VECTOR_2F Offset = { -1.0f, -1.0f };
     HRESULT hr;
 
     if (!Effect)
         return;
-    ok(GetFloat(Effect, D2D1_CONVOLVEMATRIX_PROP_KERNEL_UNIT_LENGTH) == 1.0f, "default KernelUnitLength %f\n",
-       GetFloat(Effect, D2D1_CONVOLVEMATRIX_PROP_KERNEL_UNIT_LENGTH));
+    hr = ID2D1Effect_GetValue(Effect, D2D1_CONVOLVEMATRIX_PROP_KERNEL_UNIT_LENGTH, D2D1_PROPERTY_TYPE_VECTOR2,
+                              (BYTE *)&UnitLength, sizeof(UnitLength));
+    ok_hr(hr, S_OK);
+    ok(UnitLength.x == 1.0f && UnitLength.y == 1.0f, "default KernelUnitLength %f,%f\n", UnitLength.x, UnitLength.y);
     ok(GetEffectUInt32(Effect, D2D1_CONVOLVEMATRIX_PROP_SCALE_MODE, D2D1_PROPERTY_TYPE_ENUM) ==
        D2D1_CONVOLVEMATRIX_SCALE_MODE_LINEAR, "default ScaleMode %u\n",
        GetEffectUInt32(Effect, D2D1_CONVOLVEMATRIX_PROP_SCALE_MODE, D2D1_PROPERTY_TYPE_ENUM));
@@ -298,6 +356,8 @@ static void TestEffects(ID2D1Factory1 *Factory, IWICImagingFactory *Wic)
     }
     else
     {
+        Test3DTransform(Context);
+    TestAtlasAndTile(Context);
         TestHistogram(Context);
         TestColorManagement(Context);
         TestConvolveMatrix(Context);

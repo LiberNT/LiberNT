@@ -32,6 +32,7 @@
 @ cdecl png_set_filter(ptr long long)
 @ cdecl png_set_error_fn(ptr ptr ptr ptr)
 @ cdecl png_set_filler(ptr long long)
+@ cdecl png_set_expand(ptr)
 @ cdecl png_set_gray_to_rgb(ptr)
 @ cdecl png_set_IHDR(ptr ptr long long long long long long long)
 @ cdecl png_set_interlace_handling(ptr)

@@ -1120,6 +1120,15 @@ WCHAR * WINAPI StrCpyNXW(WCHAR *dst, const WCHAR *src, int len)
     return dst;
 }
 
+#ifdef __LIBERNT__
+static BOOL is_nonspacing_mark( WCHAR ch )
+{
+    WORD type;
+
+    return GetStringTypeW( CT_CTYPE3, &ch, 1, &type ) && (type & (C3_NONSPACING | C3_ALPHA)) == C3_NONSPACING;
+}
+#endif
+
 LPSTR WINAPI CharLowerA(char *str)
 {
     if (IS_INTRESOURCE(str))
@@ -1201,12 +1210,22 @@ LPSTR WINAPI CharNextExA(WORD codepage, const char *ptr, DWORD flags)
 LPWSTR WINAPI CharNextW(const WCHAR *x)
 {
     if (*x) x++;
+#ifdef __LIBERNT__
+    while (*x && is_nonspacing_mark( *x )) x++;
+#endif
 
     return (WCHAR *)x;
 }
 
 LPSTR WINAPI CharPrevA(const char *start, const char *ptr)
 {
+#ifdef __LIBERNT__
+    CPINFO info;
+
+    if (ptr <= start) return (LPSTR)ptr;
+    if (!GetCPInfo( CP_ACP, &info ) || info.MaxCharSize != 2) return (LPSTR)(ptr - 1);
+    return CharPrevExA( CP_ACP, start, ptr, 0 );
+#else
     while (*start && (start < ptr))
     {
         LPCSTR next = CharNextA(start);
@@ -1214,10 +1233,19 @@ LPSTR WINAPI CharPrevA(const char *start, const char *ptr)
         start = next;
     }
     return (LPSTR)start;
+#endif
 }
 
 LPSTR WINAPI CharPrevExA(WORD codepage, const char *start, const char *ptr, DWORD flags)
 {
+#ifdef __LIBERNT__
+    const char *lead;
+
+    if (ptr <= start) return (LPSTR)ptr;
+    lead = --ptr;
+    while (lead > start && IsDBCSLeadByteEx( codepage, lead[-1] )) lead--;
+    return (LPSTR)(ptr - ((ptr - lead) & 1));
+#else
     while (*start && (start < ptr))
     {
         LPCSTR next = CharNextExA(codepage, start, flags);
@@ -1225,12 +1253,18 @@ LPSTR WINAPI CharPrevExA(WORD codepage, const char *start, const char *ptr, DWOR
         start = next;
     }
     return (LPSTR)start;
+#endif
 }
 
 LPWSTR WINAPI CharPrevW(const WCHAR *start, const WCHAR *x)
 {
+#ifdef __LIBERNT__
+    while (x > start && is_nonspacing_mark( *--x )) ;
+    return (LPWSTR)x;
+#else
     if (x > start) return (LPWSTR)(x - 1);
     else return (LPWSTR)x;
+#endif
 }
 
 LPSTR WINAPI CharUpperA(LPSTR str)

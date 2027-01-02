@@ -1890,13 +1890,45 @@ static void codeview_xform_range(const struct msc_debug_info* msc_dbg,
     locinfo->rangelen = adrange->cbRange;
 }
 
+#ifdef __LIBERNT__
+static BOOL codeview_is_defrange(const union codeview_symbol* symrange, const BYTE* end)
+{
+    ptrdiff_t available = end - (const BYTE*)symrange;
+    size_t minimum;
+
+    if (available < (ptrdiff_t)sizeof(symrange->generic) ||
+        available < (ptrdiff_t)(symrange->generic.len + sizeof(symrange->generic.len)))
+        return FALSE;
+    switch (symrange->generic.id)
+    {
+    case S_DEFRANGE: minimum = sizeof(symrange->defrange_v3); break;
+    case S_DEFRANGE_SUBFIELD: minimum = sizeof(symrange->defrange_subfield_v3); break;
+    case S_DEFRANGE_REGISTER: minimum = sizeof(symrange->defrange_register_v3); break;
+    case S_DEFRANGE_FRAMEPOINTER_REL: minimum = sizeof(symrange->defrange_frameptrrel_v3); break;
+    case S_DEFRANGE_SUBFIELD_REGISTER: minimum = sizeof(symrange->defrange_subfield_register_v3); break;
+    case S_DEFRANGE_FRAMEPOINTER_REL_FULL_SCOPE: minimum = sizeof(symrange->defrange_frameptr_relfullscope_v3); break;
+    case S_DEFRANGE_REGISTER_REL: minimum = sizeof(symrange->defrange_registerrel_v3); break;
+    default: return FALSE;
+    }
+    if (symrange->generic.len + sizeof(symrange->generic.len) < minimum) return FALSE;
+    return symrange->generic.id == S_DEFRANGE_FRAMEPOINTER_REL_FULL_SCOPE ||
+           !((symrange->generic.len + sizeof(symrange->generic.len) - minimum) % sizeof(struct cv_addr_gap));
+}
+
+static unsigned codeview_defrange_length(const union codeview_symbol* sym, const BYTE* end)
+#else
 static unsigned codeview_defrange_length(const union codeview_symbol* sym)
+#endif
 {
     const union codeview_symbol* first_symrange = get_next_sym(sym);
     const union codeview_symbol* symrange;
 
     for (symrange = first_symrange;
+#ifdef __LIBERNT__
+         codeview_is_defrange(symrange, end);
+#else
          symrange->generic.id >= S_DEFRANGE && symrange->generic.id <= S_DEFRANGE_REGISTER_REL;
+#endif
          symrange = get_next_sym(symrange)) {}
     return (const char*)symrange - (const char*)first_symrange;
 }
@@ -1904,6 +1936,9 @@ static unsigned codeview_defrange_length(const union codeview_symbol* sym)
 static unsigned codeview_transform_defrange(const struct msc_debug_info* msc_dbg,
                                             struct symt_function* curr_func,
                                             const union codeview_symbol* sym,
+#ifdef __LIBERNT__
+                                            const BYTE* end,
+#endif
                                             struct location* loc)
 {
     const union codeview_symbol* first_symrange = get_next_sym(sym);
@@ -1914,7 +1949,11 @@ static unsigned codeview_transform_defrange(const struct msc_debug_info* msc_dbg
 
     /* we need to transform the cv_addr_range into cv_local_info */
     for (symrange = first_symrange;
+#ifdef __LIBERNT__
+         codeview_is_defrange(symrange, end);
+#else
          symrange->generic.id >= S_DEFRANGE && symrange->generic.id <= S_DEFRANGE_REGISTER_REL;
+#endif
          symrange = get_next_sym(symrange))
     {
         gap = codeview_get_gaps(symrange);
@@ -1933,7 +1972,11 @@ static unsigned codeview_transform_defrange(const struct msc_debug_info* msc_dbg
         loc->offset = (DWORD_PTR)ptr;
         /* transform the cv_addr_range into cv_local_info */
         for (symrange = first_symrange;
+#ifdef __LIBERNT__
+             codeview_is_defrange(symrange, end);
+#else
              symrange->generic.id >= S_DEFRANGE && symrange->generic.id <= S_DEFRANGE_REGISTER_REL;
+#endif
              symrange = get_next_sym(symrange))
         {
             locinfo->kind = symrange->generic.id;
@@ -2689,7 +2732,11 @@ static BOOL codeview_snarf(const struct msc_debug_info* msc_dbg,
              */
             if (!sym->local_v3.varflags.enreg_global && !sym->local_v3.varflags.enreg_static)
             {
+#ifdef __LIBERNT__
+                length += codeview_transform_defrange(msc_dbg, curr_func, sym, root + size, &loc);
+#else
                 length += codeview_transform_defrange(msc_dbg, curr_func, sym, &loc);
+#endif
                 symt_add_func_local(msc_dbg->module, curr_func,
                                     sym->local_v3.varflags.is_param ? DataIsParam : DataIsLocal,
                                     &loc, block,
@@ -2697,7 +2744,11 @@ static BOOL codeview_snarf(const struct msc_debug_info* msc_dbg,
                                     sym->local_v3.name);
             }
             else
+#ifdef __LIBERNT__
+                length += codeview_defrange_length(sym, root + size);
+#else
                 length += codeview_defrange_length(sym);
+#endif
             break;
         case S_INLINESITE:
             {
@@ -4235,10 +4286,46 @@ typedef struct _FPO_DATA
     return ret;
 }
 
+#ifdef __LIBERNT__
+static void msc_copy_debug_name(WCHAR* target, unsigned count, const void* name, DWORD size, BOOL unicode)
+{
+    memset(target, 0, count * sizeof(target[0]));
+    if (unicode)
+    {
+        const WCHAR* source = name;
+        unsigned i;
+
+        for (i = 0; i < count - 1 && i < size / sizeof(source[0]) && source[i]; i++)
+            target[i] = source[i];
+    }
+    else
+    {
+        const char* end = memchr(name, '\0', size);
+        DWORD length = end ? end - (const char*)name : size;
+        WCHAR converted[4 * (MAX_PATH + 1)];
+        unsigned used = 0;
+
+        if (length)
+            used = MultiByteToWideChar(CP_ACP, 0, name, min(length, ARRAY_SIZE(converted)), converted, ARRAY_SIZE(converted));
+        if (used > count - 1) used = count - 1;
+        if (used && IS_HIGH_SURROGATE(converted[used - 1])) used--;
+        memcpy(target, converted, used * sizeof(converted[0]));
+    }
+}
+
+DWORD msc_get_file_indexinfo(void* image, DWORD size, const IMAGE_DEBUG_DIRECTORY* debug_dir, DWORD num_dir, SYMSRV_INDEX_INFOW* info)
+#else
 DWORD msc_get_file_indexinfo(void* image, const IMAGE_DEBUG_DIRECTORY* debug_dir, DWORD num_dir, SYMSRV_INDEX_INFOW* info)
+#endif
 {
     DWORD i;
     unsigned num_misc_records = 0;
+#ifdef __LIBERNT__
+    ULONG_PTR dir_offset = (ULONG_PTR)debug_dir - (ULONG_PTR)image;
+
+    if (num_dir && (dir_offset > size || num_dir > (size - dir_offset) / sizeof(*debug_dir)))
+        num_dir = 0;
+#endif
 
     info->age = 0;
     memset(&info->guid, 0, sizeof(info->guid));
@@ -4248,6 +4335,38 @@ DWORD msc_get_file_indexinfo(void* image, const IMAGE_DEBUG_DIRECTORY* debug_dir
 
     for (i = 0; i < num_dir; i++)
     {
+#ifdef __LIBERNT__
+        DWORD available = debug_dir[i].PointerToRawData < size ? size - debug_dir[i].PointerToRawData : 0;
+
+        if (debug_dir[i].Type == IMAGE_DEBUG_TYPE_CODEVIEW)
+        {
+            const CODEVIEW_PDB_DATA* data = (const CODEVIEW_PDB_DATA*)((char*)image + debug_dir[i].PointerToRawData);
+            const OMFSignatureRSDS* rsds_data = (const OMFSignatureRSDS*)data;
+            if (available >= FIELD_OFFSET(CODEVIEW_PDB_DATA, name) && !memcmp(data->Signature, "NB10", 4))
+            {
+                info->age = data->age;
+                info->sig = data->timestamp;
+                msc_copy_debug_name(info->pdbfile, ARRAY_SIZE(info->pdbfile), data->name,
+                                    available - FIELD_OFFSET(CODEVIEW_PDB_DATA, name), FALSE);
+            }
+            if (available >= FIELD_OFFSET(OMFSignatureRSDS, name) && !memcmp(rsds_data->Signature, "RSDS", 4))
+            {
+                info->age = rsds_data->age;
+                info->guid = rsds_data->guid;
+                msc_copy_debug_name(info->pdbfile, ARRAY_SIZE(info->pdbfile), rsds_data->name,
+                                    available - FIELD_OFFSET(OMFSignatureRSDS, name), FALSE);
+            }
+        }
+        else if (debug_dir[i].Type == IMAGE_DEBUG_TYPE_MISC && info->stripped &&
+                 available >= FIELD_OFFSET(IMAGE_DEBUG_MISC, Data))
+        {
+            const IMAGE_DEBUG_MISC* misc = (const IMAGE_DEBUG_MISC*)
+                ((const char*)image + debug_dir[i].PointerToRawData);
+            msc_copy_debug_name(info->dbgfile, ARRAY_SIZE(info->dbgfile), misc->Data,
+                                available - FIELD_OFFSET(IMAGE_DEBUG_MISC, Data), misc->Unicode);
+            num_misc_records++;
+        }
+#else
         if (debug_dir[i].Type == IMAGE_DEBUG_TYPE_CODEVIEW)
         {
             const CODEVIEW_PDB_DATA* data = (const CODEVIEW_PDB_DATA*)((char*)image + debug_dir[i].PointerToRawData);
@@ -4275,6 +4394,7 @@ DWORD msc_get_file_indexinfo(void* image, const IMAGE_DEBUG_DIRECTORY* debug_dir
                 MultiByteToWideChar(CP_ACP, 0, (const char*)misc->Data, -1, info->dbgfile, ARRAY_SIZE(info->dbgfile));
             num_misc_records++;
         }
+#endif
     }
     return (!num_dir || (info->stripped && !num_misc_records)) ? ERROR_BAD_EXE_FORMAT : ERROR_SUCCESS;
 }
@@ -4306,7 +4426,11 @@ DWORD dbg_get_file_indexinfo(void* image, DWORD size, SYMSRV_INDEX_INFOW* info)
                                    header->ExportedNamesSize);
     num_directories = header->DebugDirectorySize / sizeof(IMAGE_DEBUG_DIRECTORY);
 
+#ifdef __LIBERNT__
+    return msc_get_file_indexinfo(image, size, dbg, num_directories, info);
+#else
     return msc_get_file_indexinfo(image, dbg, num_directories, info);
+#endif
 }
 
 BOOL old_pdb_virtual_unwind(struct cpu_stack_walk *csw, DWORD_PTR ip, union ctx *context)

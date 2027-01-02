@@ -64,6 +64,9 @@ endif()
 include(${NVS_ROOT}/check-standalone.cmake)
 nvs_assert_standalone(${MM_CORE} ${CC_ENGINE})
 
+list(APPEND MM_TESTS ${CC_ROOT}/api/cccopy.c)
+set_source_files_properties(${CC_ROOT}/api/cccopy.c PROPERTIES COMPILE_OPTIONS "-include;${CMAKE_CURRENT_SOURCE_DIR}/ntcopyshim.h")
+
 function(mm_test_variant NAME ARCH MACHINE)
     add_executable(${NAME} ${MM_TESTS} ${MM_CORE}
         ${NVS_ROOT}/arch/${ARCH}/pte.c ${NVS_ROOT}/arch/${ARCH}/descriptor.c)

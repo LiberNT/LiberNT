@@ -1010,3 +1010,102 @@ Done:
         DestroyWindow(g_Host.Window);
     OleUninitialize();
 }
+
+static VOID CheckOverflow(const CHAR *Mode, const CHAR *Style, BOOL Placed, const CHAR *Box, COLORREF Expected)
+{
+    static UINT Pages;
+    COLORREF Marker = RGB(0, 4 * ++Pages, 128), Pixel, Seen;
+    IHTMLElement *Body = NULL;
+    LONG Height = -1;
+    CHAR Text[1024];
+    UINT Attempt;
+    HDC Dc;
+
+    StringCchPrintfA(Text, ARRAYSIZE(Text),
+                     "<!doctype html><html><head><meta http-equiv='X-UA-Compatible' content='IE=%s'><style>"
+                     "html, body { margin: 0; padding: 0; background: #ffffff; } "
+                     "body { height: 20px; border-top: 10px solid #00%02x80; } %s"
+                     "</style></head><body>%s</body></html>", Mode, 4 * Pages, Style, Box);
+    LoadText(g_Document, Text);
+    IHTMLDocument2_get_body(g_Document, &Body);
+    if (Body)
+    {
+        IHTMLElement_get_offsetHeight(Body, &Height);
+        IHTMLElement_Release(Body);
+    }
+    ok(Height == 30, "IE=%s \"%s\": body height %ld\n", Mode, Style, Height);
+    for (Attempt = 0; Attempt < 500; Attempt++)
+    {
+        Pump();
+        RedrawWindow(g_View, NULL, NULL, RDW_INVALIDATE | RDW_UPDATENOW);
+        Dc = GetDC(g_View);
+        Seen = GetPixel(Dc, 20, 6);
+        Pixel = GetPixel(Dc, 120, 120);
+        ReleaseDC(g_View, Dc);
+        if (Seen == Marker)
+            break;
+        Sleep(10);
+    }
+    ok(Seen == Marker, "IE=%s \"%s\": the page is not on the screen, %06lx\n", Mode, Style, Seen);
+    ok(Pixel == Expected, "IE=%s \"%s\" %s: pixel %06lx, expected %06lx\n", Mode, Style, Placed ? "placed" : "in flow",
+       Pixel, Expected);
+}
+
+START_TEST(DocumentPageOverflow)
+{
+    static const CHAR Placed[] =
+        "<div style='position: absolute; left: 100px; top: 100px; width: 50px; height: 50px; background: #ff0000'></div>";
+    static const CHAR Flow[] = "<div style='height: 150px; background: #ff0000'></div>";
+    static const CHAR Inner[] =
+        "<div style='height: 20px; overflow: hidden'><div style='height: 150px; background: #ff0000'></div></div>";
+    static const CHAR *const Modes[] = { "7", "8", "9", "10", "11" };
+    const COLORREF Red = RGB(255, 0, 0), White = RGB(255, 255, 255);
+    RECT Rect = { 0, 0, 200, 200 };
+    IOleObject *Object = NULL;
+    IOleWindow *OleWindow = NULL;
+    HRESULT hr;
+    UINT Index;
+
+    OleInitialize(NULL);
+    InitHost();
+    hr = CoCreateInstance(&CLSID_HTMLDocument, NULL, CLSCTX_INPROC_SERVER, &IID_IHTMLDocument2, (VOID **)&g_Document);
+    ok(hr == S_OK, "CoCreateInstance(CLSID_HTMLDocument) returned %08lx\n", hr);
+    if (g_Document)
+        IHTMLDocument2_QueryInterface(g_Document, &IID_IOleObject, (VOID **)&Object);
+    ok(Object != NULL, "no IOleObject\n");
+    if (Object)
+    {
+        IOleObject_SetClientSite(Object, &g_Host.IOleClientSite);
+        LoadText(g_Document, Page);
+        ShowWindow(g_Host.Window, SW_SHOWNA);
+        hr = IOleObject_DoVerb(Object, OLEIVERB_INPLACEACTIVATE, NULL, &g_Host.IOleClientSite, 0, g_Host.Window, &Rect);
+        ok(hr == S_OK, "DoVerb(OLEIVERB_INPLACEACTIVATE) returned %08lx\n", hr);
+        IHTMLDocument2_QueryInterface(g_Document, &IID_IOleWindow, (VOID **)&OleWindow);
+        if (OleWindow)
+        {
+            IOleWindow_GetWindow(OleWindow, &g_View);
+            IOleWindow_Release(OleWindow);
+        }
+        ok(g_View != NULL, "no view window\n");
+        for (Index = 0; Index < ARRAYSIZE(Modes); Index++)
+        {
+            CheckOverflow(Modes[Index], "", TRUE, Placed, Red);
+            CheckOverflow(Modes[Index], "html, body { overflow: hidden; }", TRUE, Placed, Red);
+            CheckOverflow(Modes[Index], "html { overflow: hidden; }", TRUE, Placed, Red);
+            CheckOverflow(Modes[Index], "body { overflow: hidden; }", TRUE, Placed, Red);
+            CheckOverflow(Modes[Index], "html { overflow: hidden; }", FALSE, Flow, Red);
+            CheckOverflow(Modes[Index], "body { overflow: hidden; }", FALSE, Flow, Index ? Red : White);
+            CheckOverflow(Modes[Index], "html, body { overflow: hidden; }", FALSE, Flow, White);
+            CheckOverflow(Modes[Index], "", FALSE, Inner, White);
+        }
+        IOleObject_Close(Object, OLECLOSE_NOSAVE);
+        IOleObject_SetClientSite(Object, NULL);
+        IOleObject_Release(Object);
+    }
+    if (g_Document)
+        IHTMLDocument2_Release(g_Document);
+    g_Document = NULL;
+    if (g_Host.Window)
+        DestroyWindow(g_Host.Window);
+    OleUninitialize();
+}

@@ -1,10 +1,8 @@
 /*
- * COPYRIGHT:       See COPYING in the top level directory
- * PROJECT:         ReactOS system libraries
- * FILE:            lib/rtl/heappage.c
- * PURPOSE:         RTL Page Heap implementation
- * PROGRAMMERS:     Copyright 2011 Aleksey Bragin
- * COPYRIGHT:       Copyright 2026 LiberNT
+ * PROJECT:     LiberNT Runtime Library
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     Heaps that give every block its own pages
+ * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
 #include <rtl.h>
@@ -49,7 +47,7 @@ C_ASSERT(sizeof(PAGE_HEAP) <= PAGE_SIZE);
 
 VOID NTAPI AVrfInternalHeapFreeNotification(PVOID AllocationBase, SIZE_T AllocationSize);
 
-BOOLEAN RtlpPageHeapEnabled = FALSE;
+BOOLEAN RtlpPageHeapEnabled;
 ULONG RtlpDphGlobalFlags;
 
 static RTL_GENERIC_COMPARE_RESULTS NTAPI
