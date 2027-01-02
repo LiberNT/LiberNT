@@ -1326,6 +1326,7 @@ BOOLEAN W32kPostQueueImeDestroy(_In_ PW32K_THREAD W32Thread, _In_ HWND ImeWindow
 VOID W32kShellWindowGone(_In_ PW32K_WINDOW Window);
 VOID W32kShellThreadWindowGone(_In_ PW32K_WINDOW Window);
 BOOLEAN W32kIsTaskWindow(_In_ PW32K_WINDOW Window);
+VOID W32kPostShellHookWindows(_In_ PW32K_DESKTOP Desktop, _In_ INT Code, _In_ LPARAM WindowLParam, _In_ BOOLEAN HighBit);
 BOOLEAN W32kIsFullScreenWindow(_In_ PW32K_WINDOW Window);
 BOOLEAN W32kAskShellMinimizeRect(_In_ PW32K_WINDOW Window, _In_ UINT Timeout, _Out_ PRECT Rect);
 VOID W32kShellNotifyActivated(_In_ PW32K_WINDOW Window);
