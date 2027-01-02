@@ -163,6 +163,46 @@ W32kClipChildWindows(
     return TRUE;
 }
 
+static
+BOOLEAN
+W32kIsClippedToSiblings(
+    _In_ PW32K_WINDOW Window)
+{
+    return (Window->Style & WS_CLIPSIBLINGS) && Window->Parent != NULL && !W32kHasLayer(Window) &&
+           !W32kIsInCompositedWindow(Window);
+}
+
+BOOLEAN
+W32kClipToPlace(
+    _In_ PW32K_WINDOW Window,
+    _Inout_ PW32K_RGN Region)
+{
+    PAGED_CODE();
+    ASSERT(W32kIsUserLocked());
+
+    if (Window->WindowRegion != NULL && !W32kClipWindowRegion(Window, Region, RGN_AND))
+        return FALSE;
+    return !W32kIsClippedToSiblings(Window) || W32kClipChildWindows(Window->Parent, Window, Region);
+}
+
+BOOLEAN
+W32kClipSiblingWindow(
+    _In_ PW32K_WINDOW Window,
+    _Inout_ PW32K_RGN Region)
+{
+    PAGED_CODE();
+    ASSERT(W32kIsUserLocked());
+
+    if (!W32kIsClippedToSiblings(Window) || !(Window->Style & WS_VISIBLE) ||
+        (Window->ExStyle & WS_EX_TRANSPARENT) || W32kIsLayeredWithoutPicture(Window))
+    {
+        return TRUE;
+    }
+    if (Window->WindowRegion != NULL)
+        return W32kClipWindowRegion(Window, Region, RGN_DIFF);
+    return W32kRgnCombineRect(Region, Region, &Window->WindowRect, RGN_DIFF);
+}
+
 /* Whatever the styles say, for a window that the compositor draws over the bitmap of the windows above it */
 #define W32K_DCX_CLIPABOVE 0x00020000UL
 
@@ -1077,6 +1117,18 @@ W32kGetWindowVisibleRegion(
         return TRUE;
     W32kRgnFree(Region);
     return FALSE;
+}
+
+BOOLEAN
+W32kGetWindowPlaceRegion(
+    _In_ PW32K_WINDOW Window,
+    _Out_ PW32K_RGN Region)
+{
+    PAGED_CODE();
+    ASSERT(W32kIsUserLocked());
+
+    return W32kGetWindowVisibleRegion(Window, DCX_WINDOW | (W32kIsClippedToSiblings(Window) ? DCX_CLIPSIBLINGS : 0),
+                                      Region);
 }
 
 /* The client pixels of a window that the windows above it in its top-level window leave visible */

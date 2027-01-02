@@ -1054,6 +1054,9 @@ HDC W32kGetDcEx(_In_ PW32K_WINDOW Window, _In_opt_ HRGN ClipRegion, _In_ ULONG F
 BOOLEAN W32kReleaseDc(_In_ HDC Handle, _In_ BOOLEAN EndPaint);
 BOOLEAN W32kGetWindowFrameRegion(_In_ PW32K_WINDOW Window, _Out_ PW32K_RGN Region);
 BOOLEAN W32kGetLayerRegion(_In_ PW32K_WINDOW Window, _Out_ PW32K_RGN Region);
+BOOLEAN W32kClipToPlace(_In_ PW32K_WINDOW Window, _Inout_ PW32K_RGN Region);
+BOOLEAN W32kClipSiblingWindow(_In_ PW32K_WINDOW Window, _Inout_ PW32K_RGN Region);
+BOOLEAN W32kGetWindowPlaceRegion(_In_ PW32K_WINDOW Window, _Out_ PW32K_RGN Region);
 BOOLEAN W32kGetWindowVisibleRegion(_In_ PW32K_WINDOW Window, _In_ ULONG Flags, _Out_ PW32K_RGN Region);
 VOID W32kChangeRedirectionParentInDces(_In_ PW32K_WINDOW Holder);
 VOID W32kReleaseRedirectedDces(_In_ PW32K_SURFACE Surface);

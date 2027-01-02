@@ -292,6 +292,24 @@ W32kCropRegionToWindow(
 
 static
 BOOLEAN
+W32kClipRegionToChildren(
+    _In_ PW32K_WINDOW Window,
+    _Inout_ PW32K_RGN Region)
+{
+    PLIST_ENTRY Entry;
+
+    W32kRgnOffset(Region, Window->WindowRect.left, Window->WindowRect.top);
+    for (Entry = Window->Children.Flink; Entry != &Window->Children; Entry = Entry->Flink)
+    {
+        if (!W32kClipSiblingWindow(CONTAINING_RECORD(Entry, W32K_WINDOW, SiblingLink), Region))
+            return FALSE;
+    }
+    W32kRgnOffset(Region, -Window->WindowRect.left, -Window->WindowRect.top);
+    return TRUE;
+}
+
+static
+BOOLEAN
 W32kIsClientEmpty(
     _In_ PW32K_WINDOW Window)
 {
@@ -431,8 +449,12 @@ W32kRedrawWindowLocked(
     W32K_RGN ChildRegion;
     RECT ChildRect;
     BOOLEAN TopLevel;
+    BOOLEAN Divided;
 
     ASSERT(W32kIsUserLockedExclusive());
+
+    Divided = Region != NULL && (Window->Style & WS_CLIPCHILDREN) && !(Window->Style & WS_MINIMIZE) &&
+              (Flags & (RDW_INVALIDATE | RDW_ALLCHILDREN | RDW_NOCHILDREN)) == (RDW_INVALIDATE | RDW_ALLCHILDREN);
 
     if (Flags & RDW_INVALIDATE)
     {
@@ -443,15 +465,27 @@ W32kRedrawWindowLocked(
         {
             return;
         }
-        if (!W32kAddUpdateRegion(Window, &Crop))
+        if (Divided && !W32kClipRegionToChildren(Window, &Crop))
+        {
+            W32kRgnFree(&Crop);
             return;
-        Window->PaintFlags &= ~W32K_PAINT_BORDER_ONLY;
-        if (Nested && Region != NULL)
-            W32kAddParentUpdate(Window, Region);
-        if (Flags & RDW_FRAME)
-            Window->PaintFlags |= W32K_PAINT_NONCLIENT;
-        if (Flags & RDW_ERASE)
-            Window->PaintFlags |= W32K_PAINT_ERASE;
+        }
+        if (Divided && Crop.Count == 0)
+        {
+            W32kRgnFree(&Crop);
+        }
+        else
+        {
+            if (!W32kAddUpdateRegion(Window, &Crop))
+                return;
+            Window->PaintFlags &= ~W32K_PAINT_BORDER_ONLY;
+            if (Nested && Region != NULL)
+                W32kAddParentUpdate(Window, Region);
+            if (Flags & RDW_FRAME)
+                Window->PaintFlags |= W32K_PAINT_NONCLIENT;
+            if (Flags & RDW_ERASE)
+                Window->PaintFlags |= W32K_PAINT_ERASE;
+        }
     }
     else if (Flags & RDW_VALIDATE)
     {
@@ -522,6 +556,13 @@ W32kRedrawWindowLocked(
                       Window->ClientRect.top - Child->ClientRect.top);
         W32kRedrawWindowLocked(Child, &ChildRegion, Flags, TRUE);
         W32kRgnFree(&ChildRegion);
+        if (Divided)
+        {
+            W32kRgnOffset(&Crop, Window->ClientRect.left, Window->ClientRect.top);
+            if (!W32kClipSiblingWindow(Child, &Crop))
+                break;
+            W32kRgnOffset(&Crop, -Window->ClientRect.left, -Window->ClientRect.top);
+        }
     }
     W32kRgnFree(&Crop);
 }
@@ -1731,9 +1772,12 @@ W32kExposeWindowPos(
     W32K_RGN Exposed;
     W32K_RGN Uncovered;
     W32K_RGN Kept;
+    W32K_RGN Pending;
     W32K_RGN OldPart;
     PW32K_WINDOW Parent = Window->Parent;
     BOOLEAN Layer = W32kHasLayer(Window);
+    BOOLEAN InParent;
+    BOOLEAN KeepsNothing = FALSE;
     BOOLEAN RectChanged;
     BOOLEAN Composed;
     BOOLEAN Moved;
@@ -1744,6 +1788,8 @@ W32kExposeWindowPos(
 
     RectChanged = (SwpFlags & SWP_FRAMECHANGED) || !RtlEqualMemory(OldWindow, &Window->WindowRect, sizeof(RECT)) ||
                   !RtlEqualMemory(OldClient, &Window->ClientRect, sizeof(RECT));
+    InParent = !Layer && (Window->Style & WS_CHILD) && Parent != NULL && !W32kIsDesktopWindow(Parent) &&
+               W32kIsPaintVisible(Parent);
     Composed = Layer || (Parent != NULL && W32kIsDesktopWindow(Parent) && W32kIsComposedTopLevel(Window));
     Moved = Composed && !(SwpFlags & (SWP_FRAMECHANGED | SWP_SHOWWINDOW)) &&
             OldWindow->right - OldWindow->left == Window->WindowRect.right - Window->WindowRect.left &&
@@ -1759,7 +1805,7 @@ W32kExposeWindowPos(
     W32kRgnInitialize(&OldPart);
     if (!(SwpFlags & SWP_NOREDRAW))
     {
-        W32kGetWindowVisibleRegion(Window, DCX_WINDOW, &NewVisible);
+        W32kGetWindowPlaceRegion(Window, &NewVisible);
         if (Layer)
         {
             if (W32kRgnCopy(&OldPart, OldVisible))
@@ -1771,10 +1817,11 @@ W32kExposeWindowPos(
             Uncovered.Count != 0)
         {
             W32kRgnOffset(&Uncovered, -Parent->ClientRect.left, -Parent->ClientRect.top);
-            if (W32kIsPaintVisible(Parent))
+            if (W32kIsPaintVisible(Parent) && (!InParent || !(Window->Style & WS_VISIBLE)))
                 W32kRedrawWindowLocked(Parent, &Uncovered, RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN, FALSE);
         }
-        W32kRgnFree(&Uncovered);
+        if (!InParent || !(Window->Style & WS_VISIBLE))
+            W32kRgnFree(&Uncovered);
     }
 
     if (!(Window->Style & WS_VISIBLE))
@@ -1828,31 +1875,31 @@ W32kExposeWindowPos(
         {
             W32kRgnSetRect(&Exposed, Window->WindowRect.left, Window->WindowRect.top, Window->WindowRect.right,
                            Window->WindowRect.bottom);
+            if (InParent && !W32kClipToPlace(Window, &Exposed))
+            {
+                W32kRgnSetRect(&Exposed, Window->WindowRect.left, Window->WindowRect.top, Window->WindowRect.right,
+                               Window->WindowRect.bottom);
+            }
             W32kRgnInitialize(&Kept);
-            if (Valid != NULL)
+            KeepsNothing = Valid == NULL ||
+                           (InParent && (Window->ExStyle & WS_EX_TRANSPARENT) && (SwpFlags & SWP_FRAMECHANGED));
+            if (!KeepsNothing)
                 W32kKeepWindowBits(Window, OldWindow, OldVisible, &NewVisible, Valid, &Kept);
             /* What still waits to be painted is not worth keeping: it is erased again with the rest */
             if (Kept.Count != 0 && W32kHasUpdate(Window))
             {
-                W32kRgnInitialize(&Uncovered);
-                if (!W32kRgnCopy(&Uncovered, &Window->Update))
+                W32kRgnInitialize(&Pending);
+                if (!W32kRgnCopy(&Pending, &Window->Update))
                 {
                     W32kRgnFree(&Kept);
                 }
                 else
                 {
-                    W32kRgnOffset(&Uncovered, Window->WindowRect.left, Window->WindowRect.top);
-                    if (!W32kRgnCombine(&Kept, &Kept, &Uncovered, RGN_DIFF))
+                    W32kRgnOffset(&Pending, Window->WindowRect.left, Window->WindowRect.top);
+                    if (!W32kRgnCombine(&Kept, &Kept, &Pending, RGN_DIFF))
                         W32kRgnFree(&Kept);
-                    /* A parent that clips its children repaints with the unpainted area its child moved */
-                    if (!Layer && (Window->Style & WS_CHILD) && Parent != NULL && !W32kIsDesktopWindow(Parent) &&
-                        (Parent->Style & WS_CLIPCHILDREN) && W32kIsPaintVisible(Parent))
-                    {
-                        W32kRgnOffset(&Uncovered, -Parent->ClientRect.left, -Parent->ClientRect.top);
-                        W32kRedrawWindowLocked(Parent, &Uncovered, RDW_INVALIDATE | RDW_ERASE | RDW_NOCHILDREN, FALSE);
-                    }
                 }
-                W32kRgnFree(&Uncovered);
+                W32kRgnFree(&Pending);
             }
             if (Kept.Count != 0 && !W32kRgnCombine(&Exposed, &Exposed, &Kept, RGN_DIFF))
             {
@@ -1872,23 +1919,25 @@ W32kExposeWindowPos(
         {
             W32kRgnFree(&Exposed);
         }
-        if (Exposed.Count != 0)
+        if (InParent && (KeepsNothing || (SwpFlags & SWP_SHOWWINDOW)))
+            W32kRedrawWindowLocked(Window, NULL, RDW_INVALIDATE | RDW_ERASE | RDW_FRAME | RDW_ALLCHILDREN, FALSE);
+        if (Exposed.Count != 0 && InParent)
         {
-            /* A parent that does not clip its children draws below them first */
-            if (!Layer && (Window->Style & WS_CHILD) && Parent != NULL && !W32kIsDesktopWindow(Parent) &&
-                (!(Parent->Style & WS_CLIPCHILDREN) || (Window->ExStyle & WS_EX_TRANSPARENT) ||
-                 W32kIsInCompositedWindow(Window)) &&
-                W32kIsPaintVisible(Parent))
-            {
-                W32kRgnOffset(&Exposed, -Parent->ClientRect.left, -Parent->ClientRect.top);
-                W32kRedrawWindowLocked(Parent, &Exposed, RDW_INVALIDATE | RDW_ERASE | RDW_NOCHILDREN, FALSE);
-                W32kRgnOffset(&Exposed, Parent->ClientRect.left, Parent->ClientRect.top);
-            }
+            W32kRgnOffset(&Exposed, -Parent->ClientRect.left, -Parent->ClientRect.top);
+            if (!W32kRgnCombine(&Uncovered, &Uncovered, &Exposed, RGN_OR))
+                W32kRgnFree(&Uncovered);
+        }
+        else if (Exposed.Count != 0)
+        {
             W32kRgnOffset(&Exposed, -Window->ClientRect.left, -Window->ClientRect.top);
             W32kRedrawWindowLocked(Window, &Exposed, RDW_INVALIDATE | RDW_ERASE | RDW_FRAME | RDW_ALLCHILDREN, FALSE);
         }
         W32kRgnFree(&Exposed);
     }
+    /* The window and its siblings get their share of it from the parent */
+    if (InParent && Uncovered.Count != 0)
+        W32kRedrawWindowLocked(Parent, &Uncovered, RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN, FALSE);
+    W32kRgnFree(&Uncovered);
     W32kRgnFree(&NewVisible);
     W32kRgnFree(&OldPart);
 }
