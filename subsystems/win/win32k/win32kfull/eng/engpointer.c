@@ -23,6 +23,48 @@ W32kPointerOf(
 }
 
 static
+BOOLEAN
+W32kIsRectlEmpty(
+    _In_ const RECTL *Rect)
+{
+    return Rect->left >= Rect->right || Rect->top >= Rect->bottom;
+}
+
+static
+VOID
+W32kAddRectl(
+    _Inout_ RECTL *Total,
+    _In_ const RECTL *Rect)
+{
+    if (W32kIsRectlEmpty(Rect))
+        return;
+    if (W32kIsRectlEmpty(Total))
+    {
+        *Total = *Rect;
+        return;
+    }
+    Total->left = min(Total->left, Rect->left);
+    Total->top = min(Total->top, Rect->top);
+    Total->right = max(Total->right, Rect->right);
+    Total->bottom = max(Total->bottom, Rect->bottom);
+}
+
+/* A device that keeps its own copy of the screen shows what was drawn only when it is told to */
+static
+VOID
+W32kSendPointer(
+    _In_ SURFOBJ *Screen,
+    _Inout_ PW32K_POINTER Pointer)
+{
+    RECTL Unsent = Pointer->Unsent;
+
+    if (Pointer->Users != 0 || W32kIsRectlEmpty(&Unsent))
+        return;
+    RtlZeroMemory(&Pointer->Unsent, sizeof(Pointer->Unsent));
+    W32kEngFlushSurface(Screen, &Unsent);
+}
+
+static
 VOID
 W32kHidePointer(
     _In_ SURFOBJ *Screen,
@@ -35,7 +77,7 @@ W32kHidePointer(
     if (!Pointer->Visible)
         return;
     Pointer->Visible = FALSE;
-    if (Pointer->Saved.left >= Pointer->Saved.right || Pointer->Saved.top >= Pointer->Saved.bottom)
+    if (W32kIsRectlEmpty(&Pointer->Saved))
         return;
 
     Save = EngLockSurface(Pointer->SaveSurface);
@@ -44,6 +86,7 @@ W32kHidePointer(
     Saved = Pointer->Saved;
     W32kEngSurfaceBitBlt(Screen, Save, NULL, NULL, NULL, &Saved, &Origin, NULL, NULL, NULL, W32K_ROP4_SRCCOPY);
     EngUnlockSurface(Save);
+    W32kAddRectl(&Pointer->Unsent, &Saved);
 }
 
 static
@@ -67,18 +110,16 @@ static
 VOID
 W32kShowPointer(
     _In_ SURFOBJ *Screen,
-    _Inout_ PW32K_POINTER Pointer,
-    _In_ LONG X,
-    _In_ LONG Y)
+    _Inout_ PW32K_POINTER Pointer)
 {
+    LONG X = Pointer->X, Y = Pointer->Y;
     RECTL Area, ScreenRect = {0, 0, Screen->sizlBitmap.cx, Screen->sizlBitmap.cy}, Local;
     SURFOBJ *Save, *Compose;
     POINTL Origin = {0, 0}, From;
     LONG Px, Py;
 
-    Pointer->X = X;
-    Pointer->Y = Y;
-    if (Pointer->And == NULL || Pointer->Xor == NULL)
+    ASSERT(!Pointer->Visible);
+    if (!Pointer->Placed || Pointer->Users != 0 || Pointer->And == NULL || Pointer->Xor == NULL)
         return;
 
     Area.left = X - Pointer->HotX;
@@ -129,6 +170,74 @@ W32kShowPointer(
     EngUnlockSurface(Compose);
     EngUnlockSurface(Save);
     Pointer->Visible = TRUE;
+    W32kAddRectl(&Pointer->Unsent, &Pointer->Saved);
+}
+
+static
+VOID
+W32kPlacePointer(
+    _Inout_ PW32K_POINTER Pointer,
+    _In_ LONG X,
+    _In_ LONG Y)
+{
+    Pointer->Placed = (X != -1);
+    if (!Pointer->Placed)
+        return;
+    Pointer->X = X;
+    Pointer->Y = Y;
+}
+
+/* Takes the pointer off the part of the screen that is drawn or read; without bounds that is the whole screen */
+BOOLEAN
+W32kOpenScreenSurface(
+    _In_ SURFOBJ *Surface,
+    _In_opt_ const RECTL *Bounds)
+{
+    PW32K_PDEV Pdev = W32K_SURFACE_OF(Surface)->Pdev;
+    PW32K_POINTER Pointer;
+    RECTL Met;
+
+    PAGED_CODE();
+
+    if (Pdev == NULL || Pdev->PrimarySurface != W32K_SURFACE_OF(Surface))
+        return FALSE;
+    Pointer = &Pdev->Pointer;
+    EngAcquireSemaphore(Pdev->Lock);
+    Pointer->Users++;
+    ASSERT(Pointer->Users != 0);
+    if (Pointer->Visible && (Bounds == NULL || W32kEngIntersectRect(&Met, &Pointer->Saved, Bounds)))
+        W32kHidePointer(Surface, Pointer);
+    EngReleaseSemaphore(Pdev->Lock);
+    return TRUE;
+}
+
+VOID
+W32kCloseScreenSurface(
+    _In_ SURFOBJ *Surface,
+    _In_opt_ const RECTL *Drawn)
+{
+    PW32K_PDEV Pdev = W32K_SURFACE_OF(Surface)->Pdev;
+    PW32K_POINTER Pointer = &Pdev->Pointer;
+    RECTL Changed = {0, 0, 0, 0};
+
+    PAGED_CODE();
+    ASSERT(Pdev->PrimarySurface == W32K_SURFACE_OF(Surface));
+
+    EngAcquireSemaphore(Pdev->Lock);
+    ASSERT(Pointer->Users != 0);
+    Pointer->Users--;
+    if (Pointer->Users == 0)
+    {
+        if (!Pointer->Visible)
+            W32kShowPointer(Surface, Pointer);
+        Changed = Pointer->Unsent;
+        RtlZeroMemory(&Pointer->Unsent, sizeof(Pointer->Unsent));
+    }
+    if (Drawn != NULL)
+        W32kAddRectl(&Changed, Drawn);
+    if (!W32kIsRectlEmpty(&Changed))
+        W32kEngFlushSurface(Surface, &Changed);
+    EngReleaseSemaphore(Pdev->Lock);
 }
 
 static
@@ -177,8 +286,12 @@ EngSetPointerShape(
 
     W32kHidePointer(Screen, Pointer);
     W32kFreePointerShape(Pointer);
+    W32kPlacePointer(Pointer, X, Y);
     if (Mask == NULL && Color == NULL)
+    {
+        W32kSendPointer(Screen, Pointer);
         return SPS_ACCEPT_NOEXCLUDE;
+    }
 
     if (Color != NULL)
     {
@@ -230,8 +343,8 @@ EngSetPointerShape(
         }
     }
 
-    if (X != -1)
-        W32kShowPointer(Screen, Pointer, X, Y);
+    W32kShowPointer(Screen, Pointer);
+    W32kSendPointer(Screen, Pointer);
     if (Bounds != NULL)
         *Bounds = Pointer->Saved;
     return SPS_ACCEPT_NOEXCLUDE;
@@ -251,10 +364,10 @@ EngMovePointer(
     if (Pointer == NULL)
         return;
 
-    /* FIXME: drawing under the software pointer does not refresh the area it saved */
     W32kHidePointer(Screen, Pointer);
-    if (X != -1)
-        W32kShowPointer(Screen, Pointer, X, Y);
+    W32kPlacePointer(Pointer, X, Y);
+    W32kShowPointer(Screen, Pointer);
+    W32kSendPointer(Screen, Pointer);
     if (Bounds != NULL)
         *Bounds = Pointer->Saved;
 }
