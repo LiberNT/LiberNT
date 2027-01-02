@@ -46,6 +46,7 @@
 #include "mshtmhst.h"
 #ifdef __LIBERNT__
     #include <shlwapi_undoc.h>
+    BOOL WINAPI GUIDFromStringW(_In_ PCWSTR psz, _Out_ LPGUID pguid);
     ULONG WINAPI GetProcessOsVersion(void);
 #endif
 #include "wine/debug.h"
@@ -2531,36 +2532,6 @@ VOID WINAPI SHWeakReleaseInterface(IUnknown *lpDest, IUnknown **lppUnknown)
     IUnknown_Release(*lppUnknown); /* Release existing interface */
     *lppUnknown = NULL;
   }
-}
-
-/*************************************************************************
- *      @	[SHLWAPI.269]
- *
- * Convert an ANSI string of a CLSID into a CLSID.
- *
- * PARAMS
- *  idstr [I] String representing a CLSID in registry format
- *  id    [O] Destination for the converted CLSID
- *
- * RETURNS
- *  Success: TRUE. id contains the converted CLSID.
- *  Failure: FALSE.
- */
-BOOL WINAPI GUIDFromStringA(LPCSTR idstr, CLSID *id)
-{
-  WCHAR wClsid[40];
-  MultiByteToWideChar(CP_ACP, 0, idstr, -1, wClsid, ARRAY_SIZE(wClsid));
-  return SUCCEEDED(CLSIDFromString(wClsid, id));
-}
-
-/*************************************************************************
- *      @	[SHLWAPI.270]
- *
- * Unicode version of GUIDFromStringA.
- */
-BOOL WINAPI GUIDFromStringW(LPCWSTR idstr, CLSID *id)
-{
-    return SUCCEEDED(CLSIDFromString((LPCOLESTR)idstr, id));
 }
 
 /*************************************************************************
