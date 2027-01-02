@@ -107,6 +107,18 @@ SeAccessCheckEx(
     _Inout_opt_ PSE_AUDIT_INFO AuditInfo,
     _In_ KPROCESSOR_MODE AccessMode);
 
+_Must_inspect_result_
+NTSYSAPI
+NTSTATUS
+NTAPI
+ZwGetCachedSigningLevel(
+    _In_ HANDLE File,
+    _Out_ PULONG Flags,
+    _Out_ PSE_SIGNING_LEVEL SigningLevel,
+    _Out_writes_bytes_to_opt_(*ThumbprintSize, *ThumbprintSize) PUCHAR Thumbprint,
+    _Inout_opt_ PULONG ThumbprintSize,
+    _Out_opt_ PULONG ThumbprintAlgorithm);
+
 #endif
 
 //

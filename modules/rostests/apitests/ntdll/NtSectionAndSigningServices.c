@@ -93,7 +93,7 @@ START_TEST(NtSectionAndSigningServices)
         WriteFile(File, "plain", 5, &Written, NULL);
 
         Status = pGetLevel(File, &Flags, &Level, NULL, NULL, NULL);
-        ok_ntstatus(Status, STATUS_NOT_IMPLEMENTED);
+        ok_ntstatus(Status, STATUS_NOT_FOUND);
         ok(Flags == 0xA5A5A5A5, "flags 0x%lx\n", Flags);
         ok(Level == 0xA5, "level %u\n", Level);
 
@@ -107,6 +107,12 @@ START_TEST(NtSectionAndSigningServices)
         ok_ntstatus(Status, STATUS_INVALID_PARAMETER_2);
         Status = pSetLevel(0, 4, &File, 1, NULL);
         ok_ntstatus(Status, STATUS_INVALID_PARAMETER_2);
+
+        Status = pSetLevel(0, 1, &File, 1, File);
+        ok_ntstatus(Status, STATUS_INVALID_PARAMETER_2);
+        Status = pGetLevel(File, &Flags, &Level, NULL, NULL, NULL);
+        ok_ntstatus(Status, STATUS_NOT_FOUND);
+        ok(Flags == 0xA5A5A5A5 && Level == 0xA5, "failed writes changed the cache outputs\n");
 
         CloseHandle(File);
     }

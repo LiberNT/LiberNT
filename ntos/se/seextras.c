@@ -378,52 +378,6 @@ SeCompareSigningLevels(
     return (BOOLEAN)((Dominated[First] >> Second) & 1);
 }
 
-/*
- * TODO: no code integrity module caches a signing level on files. A file is
- * answered as one that carries none, and a level is never stored.
- */
-NTSTATUS
-NTAPI
-NtGetCachedSigningLevel(
-    _In_ HANDLE File,
-    _Out_ PULONG Flags,
-    _Out_ PSE_SIGNING_LEVEL SigningLevel,
-    _Out_writes_bytes_to_opt_(*ThumbprintSize, *ThumbprintSize) PUCHAR Thumbprint,
-    _Inout_opt_ PULONG ThumbprintSize,
-    _Out_opt_ PULONG ThumbprintAlgorithm)
-{
-    KPROCESSOR_MODE PreviousMode = ExGetPreviousMode();
-    PFILE_OBJECT FileObject;
-    NTSTATUS Status;
-
-    PAGED_CODE();
-
-    UNREFERENCED_PARAMETER(Thumbprint);
-
-    if (PreviousMode != KernelMode)
-    {
-        _SEH2_TRY
-        {
-            ProbeForWriteUlong(Flags);
-            ProbeForWriteUchar(SigningLevel);
-            if (ThumbprintSize != NULL) ProbeForWriteUlong(ThumbprintSize);
-            if (ThumbprintAlgorithm != NULL) ProbeForWriteUlong(ThumbprintAlgorithm);
-        }
-        _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
-        {
-            _SEH2_YIELD(return _SEH2_GetExceptionCode());
-        }
-        _SEH2_END;
-    }
-
-    Status = ObReferenceObjectByHandle(File, 0, IoFileObjectType, PreviousMode, (PVOID *)&FileObject, NULL);
-    if (!NT_SUCCESS(Status))
-        return Status;
-    ObDereferenceObject(FileObject);
-
-    return STATUS_NOT_IMPLEMENTED;
-}
-
 #define SEP_CACHED_LEVEL_REFUSED_FLAG 0x00000002
 
 NTSTATUS
