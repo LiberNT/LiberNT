@@ -165,6 +165,8 @@ W32kPostInputMessage(
         W32kForegroundInputEvent(Window->Thread,
                                  (Message == WM_KEYDOWN || Message == WM_SYSKEYDOWN) && WParam == VK_MENU);
     InsertTailList(&Input->Messages, &Entry->Link);
+    if (WakeBit & (QS_KEY | QS_MOUSEBUTTON))
+        W32kKeyStateChanged();
     W32kWakeQueue(Queue, WakeBit);
     return Entry;
 }
@@ -661,6 +663,8 @@ W32kFreeInputMessage(
     if (Entry->Delegated == W32kInputDelegated)
         W32kForgetDelegatedMessage(Entry);
     RemoveEntryList(&Entry->Link);
+    if (Entry->WakeBit & (QS_KEY | QS_MOUSEBUTTON))
+        W32kKeyStateChanged();
     W32kReleaseRawInput(Entry->RawInput);
     ExFreePoolWithTag(Entry, W32K_TAG_INPUT_MESSAGE);
 }

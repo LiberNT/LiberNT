@@ -3506,6 +3506,33 @@ W32kPublishWindowProcHook(
     DBG_UNREFERENCED_LOCAL_VARIABLE(Count);
 }
 
+/* A thread that cached key states has to ask again */
+VOID
+NTAPI
+W32kKeyStateChanged(VOID)
+{
+    PW32K_USER_SYSTEM_INFO System = W32kGetSharedSystemInfo();
+
+    ASSERT(W32kIsUserLockedExclusive());
+
+    if (System == NULL)
+        return;
+    if (InterlockedIncrement(&System->KeyStateGeneration) == 0)
+        InterlockedIncrement(&System->KeyStateGeneration);
+}
+
+/* 0 before the first change, when nothing may be cached */
+LONG
+NTAPI
+W32kGetKeyStateGeneration(VOID)
+{
+    PW32K_USER_SYSTEM_INFO System = W32kGetSharedSystemInfo();
+
+    ASSERT(W32kIsUserLocked());
+
+    return System != NULL ? ReadNoFence(&System->KeyStateGeneration) : 0;
+}
+
 VOID
 NTAPI
 W32kGetNonClientMetricsLocked(

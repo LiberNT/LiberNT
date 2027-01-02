@@ -11,6 +11,8 @@ const W32K_USER_HANDLE_ENTRY *W32kClientWindowEntry(HWND Window);
 const W32K_USER_SYSTEM_INFO *W32kClientSystemInfo(VOID);
 const W32K_WINDOW_VIEW *W32kClientWindowView(HWND Window);
 const W32K_MENU_VIEW *W32kClientMenuView(HMENU Menu);
+SHORT WINAPI W32kClientGetKeyState(INT Vk);
+SHORT WINAPI W32kClientGetAsyncKeyState(INT Vk);
 HANDLE WINAPI NtUserCreateEmptyCursorObject(BOOL IsIcon);
 BOOL W32kClientUseLightColors(BOOL Light);
 HWND W32kClientDesktopWindow(ULONG Which);

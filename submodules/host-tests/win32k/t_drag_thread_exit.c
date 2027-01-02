@@ -20,6 +20,7 @@ static ULONG Sends;
 static ULONG CaptureSets;
 static BOOLEAN Dying;
 static jmp_buf ThreadDeath;
+static LONG KeyStateChanges;
 
 static W32K_THREAD Thread;
 static W32K_INPUT_QUEUE Input;
@@ -109,6 +110,7 @@ static LONG *ReferencesOf(PVOID Object)
     return &References[2];
 }
 
+VOID NTAPI W32kKeyStateChanged(VOID) { KeyStateChanges++; }
 
 VOID NTAPI W32kReferenceUserObject(PVOID Object) { (*ReferencesOf(Object))++; }
 
@@ -161,6 +163,7 @@ int main(void)
         DragBelowPad();
     HOST_CHECK(Sends == 1);
     HOST_CHECK(CaptureSets == 1);
+    HOST_CHECK_MSG(KeyStateChanges != 0, "the threads keep cached key states over a change of the capture");
 
     Dying = TRUE;
     LockDepth = 0;

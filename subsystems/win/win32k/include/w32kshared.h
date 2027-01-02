@@ -177,6 +177,30 @@ typedef struct _W32K_CLIENT_INFO
 
 C_ASSERT(sizeof(W32K_CLIENT_INFO) == 0x28);
 
+/*
+ * The key states a thread has read, behind the W32K_CLIENT_INFO. They hold while the KeyStateGeneration of the
+ * session does.
+ */
+#define W32K_KEY_CACHE_OFFSET (W32K_CLIENT_INFO_OFFSET + 0x28)
+#define W32K_KEY_CACHE_SIZE 32
+
+#define W32K_KEY_CACHE_STATE 0x01
+#define W32K_KEY_CACHE_STATE_DOWN 0x02
+#define W32K_KEY_CACHE_STATE_TOGGLED 0x04
+#define W32K_KEY_CACHE_ASYNC 0x08
+#define W32K_KEY_CACHE_ASYNC_DOWN 0x10
+
+typedef struct _W32K_KEY_CACHE
+{
+    LONG Generation;
+    UCHAR Keys[W32K_KEY_CACHE_SIZE];
+    UCHAR States[W32K_KEY_CACHE_SIZE];
+} W32K_KEY_CACHE, *PW32K_KEY_CACHE;
+
+/* The last slot of TEB.Win32ClientInfo belongs to the message dispatcher */
+C_ASSERT(W32K_KEY_CACHE_OFFSET == W32K_CLIENT_INFO_OFFSET + sizeof(W32K_CLIENT_INFO));
+C_ASSERT(W32K_KEY_CACHE_OFFSET + sizeof(W32K_KEY_CACHE) <= 61 * 4);
+
 /* The first block of every desktop heap */
 typedef struct _W32K_DESKTOP_INFO
 {
@@ -807,6 +831,8 @@ typedef struct _W32K_USER_SYSTEM_INFO
     LONG ThemeActive;
     /* The WH_CALLWNDPROC and WH_CALLWNDPROCRET hooks of the session: user32 calls its own windows itself while there are none */
     LONG WindowProcHooks;
+    /* Changes whenever a key state a thread has read may read differently, never 0 */
+    LONG KeyStateGeneration;
     /* The system DPI while the windows of DPI unaware threads are scaled from 96 DPI to it, 0 while they are not */
     ULONG VirtualDpi;
     /* The metrics as a DPI unaware thread sees them while VirtualDpi is set */
