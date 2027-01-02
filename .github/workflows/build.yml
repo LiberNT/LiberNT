@@ -165,7 +165,7 @@ jobs:
         [ "${{matrix.compiler}}" = "gcc" ] && FLAGS="$FLAGS --gcc"
         [ -n "${{matrix.profile}}" ] && FLAGS="$FLAGS -DLNTCONFIG_PROFILE=${{matrix.profile}}"
         [ "$BUILD_TYPE" = "release" ] && case "${{matrix.arch}}" in i386|amd64) FLAGS="$FLAGS -DBOOTLOADER_WIM_RAMDISK=ON" ;; esac
-        [ "$BUILD_TYPE" = "release" ] && FLAGS="$FLAGS -DENABLE_LNTWEB=ON"
+        if [ "$BUILD_TYPE" = "release" ] || [ "${{matrix.compiler}}-${{matrix.arch}}" = "gcc-i386" ]; then FLAGS="$FLAGS -DENABLE_LNTWEB=ON"; fi
         FLAGS="$FLAGS -DBOOTLOADER_DEBUG_PORT=FILE"
         case "${{matrix.compiler}}-${{matrix.arch}}" in gcc-i386|clang-amd64) FLAGS="$FLAGS -DENABLE_RDPSERVER=ON -DRDPSERVER_FROM_SOURCE=ON" ;; esac
         [ "$LIVE_CD" = "true" ] || FLAGS="$FLAGS -DPREINSTALL_IMAGE_SIZE_MB=4096"
@@ -179,6 +179,12 @@ jobs:
       run: |
         . "$HOME/.local/opt/rosbe/rosbe-env.sh"
         ninja -C ${{steps.configure.outputs.outdir}} submodules
+
+    - name: Build the web view
+      if: ${{ matrix.compiler == 'gcc' && matrix.arch == 'i386' }}
+      run: |
+        . "$HOME/.local/opt/rosbe/rosbe-env.sh"
+        ninja -C ${{steps.configure.outputs.outdir}} -k 0 iexplore lntweb
 
     - name: Build images
       run: |
